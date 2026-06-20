@@ -1,0 +1,1703 @@
+{
+  "title": "Launch Academy",
+  "visible_classroom_id": "667075b0",
+  "internal_root_id": "11370ea1ca9b46b984e534d49730382f",
+  "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0",
+  "modules": [
+    {
+      "title": "Essential Onboarding",
+      "id": "ed293b49d80a4de88caec56a7a023123",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 1,
+          "title": "Stay Updated",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=f4361f6f0dd14438b3f4fcaa819a6eaf",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "f4361f6f0dd14438b3f4fcaa819a6eaf"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 2,
+          "title": "Stay On Track",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=465c4fccced742a59092fd0be1eaf4eb",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "465c4fccced742a59092fd0be1eaf4eb"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 3,
+          "title": "Meet The Staff Members",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=eafe3a15b9e641ed85937de0be8bef8a",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "eafe3a15b9e641ed85937de0be8bef8a"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 4,
+          "title": "Using Categories",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=e74a942203a94dc69ebc29f50e4023c4",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "e74a942203a94dc69ebc29f50e4023c4"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 5,
+          "title": "Check Your Messages",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=ee7f235b5c164f8487851856e17cd43c",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "ee7f235b5c164f8487851856e17cd43c"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 6,
+          "title": "Coaching Calls",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=eab1861ef3d94dcf80466cbc5521802a",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Coaching Call",
+              "link": "https://jt6bsj3d8lh.typeform.com/to/GR0ic0WX"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "eab1861ef3d94dcf80466cbc5521802a"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 7,
+          "title": "Search & Fast Help",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=bdf3dce9d81a414baf0b231b76034463",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "bdf3dce9d81a414baf0b231b76034463"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 8,
+          "title": "Why Dropshipping",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=3d7edec240034843b38710368ea519bf",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "3d7edec240034843b38710368ea519bf"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 9,
+          "title": "The Philosophy",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=c03a37dfae0b408c92cdb75a109caabd",
+          "video_url": "https://yen.wistia.com/medias/q6vbmaz5pj",
+          "duration": "9:26",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/b400c435dc4eff9caadc9f012f23fb5eada05b33.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/1WYot27NtMdoCHvegCpN-sOqRz9bniGyA0pu2rn9lRv4/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "c03a37dfae0b408c92cdb75a109caabd"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 10,
+          "title": "Discounted Resources",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=59e80e361135470c8165c481005606c4",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "$1 - Shopify Subscription",
+              "link": "https://shopify.pxf.io/yengub"
+            },
+            {
+              "title": "Recommended Page Builder",
+              "link": "https://pagefly.io?ref=vub5J6Ph"
+            },
+            {
+              "title": "HotJar Extended Trial",
+              "link": "https://invite.hotjar.com/l75yrjiv2ryy"
+            }
+          ],
+          "action_items": "",
+          "desc": "[v2][{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"These resources are essential for following what I do, step-by-step. \"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"I've added these resources in the parts that were needed, but to make sure you don't miss anything they will be all be linked here.\"}]}]",
+          "lesson_id": "59e80e361135470c8165c481005606c4"
+        },
+        {
+          "module_order": 1,
+          "module": "Essential Onboarding",
+          "lesson_order": 11,
+          "title": "Complete Your Onboarding",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=e37226079ee14bd2b050e002ff7e694b",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "e37226079ee14bd2b050e002ff7e694b"
+        }
+      ]
+    },
+    {
+      "title": "The Most Essential Module",
+      "id": "52a7264dfb084432849c0c70a301fb39",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 1,
+          "title": "The Most Essential Video",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=016e2ee2fd344285a83cced9c542b048",
+          "video_url": "https://yen.wistia.com/medias/m24deob4sp",
+          "duration": "26:56",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/ce47ca4b9a1019bb930cae52938ce6a9acd22368.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "016e2ee2fd344285a83cced9c542b048"
+        },
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 2,
+          "title": "The Paradox Of Success",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=85a57f577fe24f0fa1af19a807a80091",
+          "video_url": "https://yen.wistia.com/medias/su7jmc9eb2",
+          "duration": "18:56",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/a38384dc9626b081ab2e921a9d291b9ab09d7a16.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/1yxRpTxQDuuRLDeBWthe1Mu7qGmU87Otw_xJIdY33Axg/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "85a57f577fe24f0fa1af19a807a80091"
+        },
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 3,
+          "title": "Energy & Body Optimization",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=4b743049ed614856a16413e8fede448d",
+          "video_url": "https://yen.wistia.com/medias/fu75qiq8sa",
+          "duration": "12:32",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/e0b419effd2c7b04d5c4a32ec2707664ec7c0320.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/1FpeFZQMUoCIc7e84WrPyqq3VtIhBwJKhxj-BjZtv9M0/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "4b743049ed614856a16413e8fede448d"
+        },
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 4,
+          "title": "Maximizing Output",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=a6230c3dbc7f4242b0c3a9a43313b413",
+          "video_url": "https://yen.wistia.com/medias/uhohqj8fvt",
+          "duration": "18:11",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/096dffa16df22b806c6df19918aa64bc19901f48.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "a6230c3dbc7f4242b0c3a9a43313b413"
+        },
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 5,
+          "title": "Prepare For The Numbers Game",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=58b028a5ee9240c5a879a055ff10b72c",
+          "video_url": "https://yen.wistia.com/medias/76v6iln002",
+          "duration": "5:06",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/ea7db648cb5ca437865eedc8f941bc6685c1980f.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "58b028a5ee9240c5a879a055ff10b72c"
+        },
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 6,
+          "title": "Manifesting Breakthroughs",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=92f04b0bb7f04cc6a19ef242139b6dfa",
+          "video_url": "https://yen.wistia.com/medias/4o7ya19ao7",
+          "duration": "21:48",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/4ed126b4689ccd6b715d958ec88fea2c43c53bc0.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "92f04b0bb7f04cc6a19ef242139b6dfa"
+        },
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 7,
+          "title": "Videos & Books",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=10c4452151d7422da55d4c28c41e2d25",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Marketing Book Recommendations",
+              "link": "https://docs.google.com/document/d/1XJB2kPlChC-c8OUgd_SOJ-g_I7sX6MsTLRSzaTAshHU/edit#"
+            },
+            {
+              "title": "More Books",
+              "link": "https://docs.google.com/spreadsheets/d/1_zjzrKG-69NKsqtSX0WETATvy7pPXG8oBRGgHuk_jzI/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "10c4452151d7422da55d4c28c41e2d25"
+        },
+        {
+          "module_order": 2,
+          "module": "The Most Essential Module",
+          "lesson_order": 8,
+          "title": "Foreward",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=8129d8797ab9466b8045444c2313c630",
+          "video_url": "https://yen.wistia.com/medias/60ftveh179",
+          "duration": "8:43",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f575b1b678b9dd8f00ab5d81dc28128006e4b05d.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "8129d8797ab9466b8045444c2313c630"
+        }
+      ]
+    },
+    {
+      "title": "Essential Mindset Recommendations",
+      "id": "bc714700158a49c2849c7819b1d47668",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 3,
+          "module": "Essential Mindset Recommendations",
+          "lesson_order": 1,
+          "title": "Every Successful Person Has These Traits",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=18d1031fe0f04529a468e65737c8ceaf",
+          "video_url": "https://www.youtube.com/watch?v=UzO3ToJyFVo",
+          "duration": "1:09:27",
+          "thumbnail": "https://i.ytimg.com/vi/UzO3ToJyFVo/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "18d1031fe0f04529a468e65737c8ceaf"
+        },
+        {
+          "module_order": 3,
+          "module": "Essential Mindset Recommendations",
+          "lesson_order": 2,
+          "title": "How Billionaires Think",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=89a52bd66420496caec27fc4e22c5d64",
+          "video_url": "https://www.youtube.com/watch?v=rcxiCDNHJpM",
+          "duration": "39:42",
+          "thumbnail": "https://i.ytimg.com/vi/rcxiCDNHJpM/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "89a52bd66420496caec27fc4e22c5d64"
+        },
+        {
+          "module_order": 3,
+          "module": "Essential Mindset Recommendations",
+          "lesson_order": 3,
+          "title": "10 Common Criticisms Of Entrepreneurs",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=975c770c37b74e5eb3076674b9f2b66b",
+          "video_url": "https://www.youtube.com/watch?v=THsfkR7YTGA",
+          "duration": "20:18",
+          "thumbnail": "https://i.ytimg.com/vi/THsfkR7YTGA/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "975c770c37b74e5eb3076674b9f2b66b"
+        },
+        {
+          "module_order": 3,
+          "module": "Essential Mindset Recommendations",
+          "lesson_order": 4,
+          "title": "Use Your Ego",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=83b3444327594be7aa0f1be968cc9ae0",
+          "video_url": "https://www.youtube.com/watch?v=sJiVEaAeTOc",
+          "duration": "23:49",
+          "thumbnail": "https://i.ytimg.com/vi/sJiVEaAeTOc/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "83b3444327594be7aa0f1be968cc9ae0"
+        },
+        {
+          "module_order": 3,
+          "module": "Essential Mindset Recommendations",
+          "lesson_order": 5,
+          "title": "Don't Give In",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=f6c6a942c1a040908093780fcab9c009",
+          "video_url": "https://www.youtube.com/watch?v=pePYG-cCuuY",
+          "duration": "17:24",
+          "thumbnail": "https://i.ytimg.com/vi/pePYG-cCuuY/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "f6c6a942c1a040908093780fcab9c009"
+        },
+        {
+          "module_order": 3,
+          "module": "Essential Mindset Recommendations",
+          "lesson_order": 6,
+          "title": "You Vs. Your Dream",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=3601deecd6b543119426daa73e218dcf",
+          "video_url": "https://www.youtube.com/watch?v=32_y5-VmOzA",
+          "duration": "12:56",
+          "thumbnail": "https://i.ytimg.com/vi/32_y5-VmOzA/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "3601deecd6b543119426daa73e218dcf"
+        },
+        {
+          "module_order": 3,
+          "module": "Essential Mindset Recommendations",
+          "lesson_order": 7,
+          "title": "How To Guarantee Success",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=20ee21c279894f648ee4be64b738a01b",
+          "video_url": "https://www.youtube.com/watch?v=EEClJ6EC54Y",
+          "duration": "4:23",
+          "thumbnail": "https://i.ytimg.com/vi/EEClJ6EC54Y/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "20ee21c279894f648ee4be64b738a01b"
+        }
+      ]
+    },
+    {
+      "title": "Success Stories",
+      "id": "a606a12e5c68412fae0a89ced4bf0c90",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 1,
+          "title": "Building, Scaling & Selling A Store For $100,000+",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=ec26eed8b0294da1b970cb8fe0fe2088",
+          "video_url": "https://www.youtube.com/watch?v=4WOlsyoDyuc&ab_channel=BrandonNguyen",
+          "duration": "22:57",
+          "thumbnail": "https://i.ytimg.com/vi/4WOlsyoDyuc/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "ec26eed8b0294da1b970cb8fe0fe2088"
+        },
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 2,
+          "title": "From Nothing To $100,000/mo (Roman Story)",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=079264527bfe43749a95c86f2a77975d",
+          "video_url": "https://www.youtube.com/watch?v=lNNx_qC-iU0&ab_channel=BrandonNguyen",
+          "duration": "24:43",
+          "thumbnail": "https://i.ytimg.com/vi/lNNx_qC-iU0/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "079264527bfe43749a95c86f2a77975d"
+        },
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 3,
+          "title": "From Nothing To $50,000/mo (Bastian Story)",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=583ac29dbb9945dcb987c9628a764270",
+          "video_url": "https://www.youtube.com/watch?v=kXDZNrC4NzA&ab_channel=BrandonNguyen",
+          "duration": "14:45",
+          "thumbnail": "https://i.ytimg.com/vi/kXDZNrC4NzA/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "583ac29dbb9945dcb987c9628a764270"
+        },
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 4,
+          "title": "Retired Pro Soccer Player To 8-Figures",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=23cc6d7249a14832a4513a778fa66893",
+          "video_url": "https://yen.wistia.com/medias/tsrsg3wtyv",
+          "duration": "1:04",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/cb9f3f20e41fa0603c4136821ae1aa7ae578cc45.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "23cc6d7249a14832a4513a778fa66893"
+        },
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 5,
+          "title": "Zero To Thousands Per Day",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=7aef455157b7479b84bd0d8ee191c231",
+          "video_url": "https://yen.wistia.com/medias/kecqpq9rrc",
+          "duration": "1:09",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/65cbd086c86c3bc4bd7b940970055b983209f4b2.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "7aef455157b7479b84bd0d8ee191c231"
+        },
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 6,
+          "title": "The Holistic Approach",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=54a8680f8958434ea67bd7c385b58b59",
+          "video_url": "https://yen.wistia.com/medias/x0gfvlwjki",
+          "duration": "1:10",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/e4f346aebde03ca7e8e5a499459148214ee46fff.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "54a8680f8958434ea67bd7c385b58b59"
+        },
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 7,
+          "title": "The Deepest Program",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=b6509c0e95864c5191eeebf8455d41f2",
+          "video_url": "https://yen.wistia.com/medias/71h2jvgde6",
+          "duration": "1:12",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/d28097f8a72812d74f6622e7efa857fe0863e2ae.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "b6509c0e95864c5191eeebf8455d41f2"
+        },
+        {
+          "module_order": 4,
+          "module": "Success Stories",
+          "lesson_order": 8,
+          "title": "6-Figures A Year",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=d0f03816becd468faca73aa30f44d473",
+          "video_url": "https://yen.wistia.com/medias/g5luwjd91h",
+          "duration": "1:52",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/0f917af8012ed15f1745a24a24dbbfd40f3ff4d7.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "d0f03816becd468faca73aa30f44d473"
+        }
+      ]
+    },
+    {
+      "title": "Practical Fundamentals",
+      "id": "2c5d0cef2b37434e9aba0db56313d9cd",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 1,
+          "title": "The Fundamentals",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=f82bed1d82e245ee954065586f7bdc47",
+          "video_url": "https://yen.wistia.com/medias/jk8ediyzpc",
+          "duration": "3:08",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f575b1b678b9dd8f00ab5d81dc28128006e4b05d.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "f82bed1d82e245ee954065586f7bdc47"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 2,
+          "title": "Selling Wants Vs. Needs",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=38f32eb9c7d442f7a5e3a9f08550ce41",
+          "video_url": "https://yen.wistia.com/medias/g2an1jwnad",
+          "duration": "12:00",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/e610635f78bfeabc27f59d30f188ed7c4cdddd07.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/1dS2_6gvPmBmT8cAI6u5Rtf27doorMz4qpEl1O2P12Og/edit?usp=sharing"
+            },
+            {
+              "title": "Example",
+              "link": "https://docs.google.com/document/d/19k4y7KGZi8WJ0Amo423XO4Xf1YeknyxD0b_qZMhh0Ys/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "38f32eb9c7d442f7a5e3a9f08550ce41"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 3,
+          "title": "Building A Business For Ads",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=c741992823fb482bad53a0bbb256ca5c",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/1gu8pAufxtms3nE9X6p0jKn5lHr__5rO72KjPuUZ4Jwk/edit#"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "c741992823fb482bad53a0bbb256ca5c"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 4,
+          "title": "Reverse Engineering",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=d2ef6c00ce714df1850d18c3555739a8",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/1_6XUbEya5UyzR_sPvmezlHpyHNxs3yMKoKV_R7OV7aA/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "d2ef6c00ce714df1850d18c3555739a8"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 5,
+          "title": "Creating Excitement",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=cb8fa0e1ecd34102b6e063cffcafa4bd",
+          "video_url": "https://yen.wistia.com/medias/vgrjg4u9fp",
+          "duration": "30:53",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f09c0c5e4a50c65cc8208bdd733028763d8eae79.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "cb8fa0e1ecd34102b6e063cffcafa4bd"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 6,
+          "title": "Creating Excitement Coaching Call",
+          "completed": true,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=1b4be215b05b48a3931f4f8daa81368d",
+          "video_url": "https://yen.wistia.com/medias/c8pgo7nsda",
+          "duration": "1:01:16",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/20ec27d7e8f280f3c28a901b77f44d07b9fcd66b.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "1b4be215b05b48a3931f4f8daa81368d"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 7,
+          "title": "The Straight Line Concept",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=657922aeff014889810464ab3d6b95ea",
+          "video_url": "https://yen.wistia.com/medias/09c3zmgobj",
+          "duration": "14:05",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/cb9cffba2c182c4b889383e8548161e0fa4c01b0.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "657922aeff014889810464ab3d6b95ea"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 8,
+          "title": "Research Basics",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=7e078433fb674e72a133b8d55094c3da",
+          "video_url": "https://www.youtube.com/watch?v=zajwzsGabu4&t=180s&ab_channel=BrandonNguyen",
+          "duration": "20:14",
+          "thumbnail": "https://i.ytimg.com/vi/zajwzsGabu4/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "7e078433fb674e72a133b8d55094c3da"
+        },
+        {
+          "module_order": 5,
+          "module": "Practical Fundamentals",
+          "lesson_order": 9,
+          "title": "Foreward",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=1fb704ccef1e4598826e193018da6f4a",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "1fb704ccef1e4598826e193018da6f4a"
+        }
+      ]
+    },
+    {
+      "title": "Tapping Into Your Audience",
+      "id": "e03ff24a69264718ae80d977b0a2f38c",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 1,
+          "title": "Winning Product Pillars",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=939960d485eb4a59a53444d86fb222ec",
+          "video_url": "https://yen.wistia.com/medias/gbc0cfguz5",
+          "duration": "9:22",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/22d75bbd79153fe70309aa3f564e132711a9f67c.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Product Tracking Sheet",
+              "link": "https://docs.google.com/spreadsheets/d/1JMbKRfaFtHlvaNilDF_xguJwzNcziMJkDGRl7Uu1dY4/edit#gid=0"
+            },
+            {
+              "title": "Product Pillars",
+              "link": "https://docs.google.com/document/d/1_rAgbel5oNouonbWR9xNTlXPfkpY6ozGv9Vp7XX172w/edit#"
+            },
+            {
+              "title": "Product Pillars Simplified",
+              "link": "https://docs.google.com/document/d/1jVWgl4QlUWSCuMfN-H-w6EtcINsVYnF-e-xLmHwtwy4/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "939960d485eb4a59a53444d86fb222ec"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 2,
+          "title": "Winning Product Examples",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=80a66eb5760f433081a25e81268774c9",
+          "video_url": "https://yen.wistia.com/medias/zuz18opkub",
+          "duration": "19:04",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/374208246410d529f2345b50fc489c51daef470d.jpg?image_crop_resized=960x540",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "80a66eb5760f433081a25e81268774c9"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 3,
+          "title": "Starting With The Product",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=f57989401c0a4eca8f957881fd33fe2e",
+          "video_url": "https://yen.wistia.com/medias/jz99znfen9",
+          "duration": "24:40",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/d015a3a1da082b1bc17bd31ad59ca94698e0c3fd.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "Starting With The Product",
+              "link": "https://docs.google.com/document/d/1O8f2KUBEIjdrYor9_GQXta89zmXnJGkKilYHjgiWxes/edit#heading=h.eenu8ue78a11"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "f57989401c0a4eca8f957881fd33fe2e"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 4,
+          "title": "Starting With The Audience",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=6f7de4f8df4a4d2c9bda6ab59e10cb6c",
+          "video_url": "https://yen.wistia.com/medias/ya1vc4mdro",
+          "duration": "5:36",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f575b1b678b9dd8f00ab5d81dc28128006e4b05d.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "Starting With The Audience",
+              "link": "https://docs.google.com/document/d/1PB0pzG9uqlxFkeExUJMJF3FG0gAcv1ykD0tdVOVkiqw/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "6f7de4f8df4a4d2c9bda6ab59e10cb6c"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 5,
+          "title": "Sourcing Your Product",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=4c4c849473c1400cb38a678033be8e98",
+          "video_url": "https://www.loom.com/share/402e25c808a143ecbf75a933820ec76b",
+          "duration": "1:58",
+          "thumbnail": "https://cdn.loom.com/sessions/thumbnails/402e25c808a143ecbf75a933820ec76b-00001.gif",
+          "resources": [
+            {
+              "title": "Sourcing Your Product",
+              "link": "https://docs.google.com/document/d/1W10zPjpsxDYbFGYkfnBAhxhI1aERd-6L5mAN9KxaC_Y/edit#"
+            },
+            {
+              "title": "Private Labeling & Scaling",
+              "link": "https://www.lansilglobal.com/"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "4c4c849473c1400cb38a678033be8e98"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 6,
+          "title": "Stages Of Awareness",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=c7b7ff4e17ef4868951ac0c5273c6ff8",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Link",
+              "link": "https://docs.google.com/document/d/1TK9ZvguVUmLrfRDqNKHWTOtHy_CNObomx97CEME1yWM/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "c7b7ff4e17ef4868951ac0c5273c6ff8"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 7,
+          "title": "Product Research Breakthrough (Coaching)",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=e738b3a878f44604896fde877e4262d0",
+          "video_url": "https://yen.wistia.com/medias/nk5dxqxqtd",
+          "duration": "1:00:54",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/b560621db84481f374496861e7ad3219af092199.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "e738b3a878f44604896fde877e4262d0"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 8,
+          "title": "Product Research Breakthrough (Coaching) Pt. 2",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=17aa8f92a3944cc89a47a68f6569e0aa",
+          "video_url": "https://yen.wistia.com/medias/cuqy7eknho",
+          "duration": "1:06:40",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/38e327c54493ee9fbf414edec9cd3ca73745331f.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "17aa8f92a3944cc89a47a68f6569e0aa"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 9,
+          "title": "Product Research Breakthrough (Coaching) Pt. 3",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=3c299a2acccf4255a58ef6063c5ef23a",
+          "video_url": "https://yen.wistia.com/medias/sie7xk6940",
+          "duration": "1:10:00",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/e087aa52b55b9a36aa06bfae18d8d94d6568f247.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "3c299a2acccf4255a58ef6063c5ef23a"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 10,
+          "title": "Direct Response & The Hook",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=c8feb8e4a157432095630b9dd6f6fca9",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Link",
+              "link": "https://docs.google.com/document/d/1Gi_UkqVmTDOQBvWLCAdIzwl8lrMhGshQ7uP0XBOjx1Y/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "c8feb8e4a157432095630b9dd6f6fca9"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 11,
+          "title": "General Copy Guidelines",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=8c571ad814a74a749787af8c49effcb9",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Link",
+              "link": "https://docs.google.com/document/d/1TXJOh71WMoQ7QRaCr67uKYSOjuVbOGoyZsyR8iDNXJo/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "8c571ad814a74a749787af8c49effcb9"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 12,
+          "title": "Hooks & Body Examples",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=d18a4eb70d0f4f7ba466e0ce908a892a",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Link",
+              "link": "https://docs.google.com/document/d/1Te9ieVu9uJpr0tBvIgBhJTPXyi6amqZcGSlswfkqLsw/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "d18a4eb70d0f4f7ba466e0ce908a892a"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 13,
+          "title": "Crafting The Message",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=d112a81534d94b1f8ed56f385011ca59",
+          "video_url": "https://yen.wistia.com/medias/1dhnnjt8og",
+          "duration": "30:27",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/fd0dbaa1aaa7776df8bfb2e036e41f90724e83e2.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Crafting The Message",
+              "link": "https://docs.google.com/document/d/1JpQBgR2KQALHSLpMREnA7D_8SmiUSECLPSNpTmcUUQs/edit#"
+            },
+            {
+              "title": "Ad Copies Frameworks",
+              "link": "https://docs.google.com/document/d/1Te9ieVu9uJpr0tBvIgBhJTPXyi6amqZcGSlswfkqLsw/edit?usp=sharing"
+            },
+            {
+              "title": "Pillow Example",
+              "link": "https://docs.google.com/document/d/19k4y7KGZi8WJ0Amo423XO4Xf1YeknyxD0b_qZMhh0Ys/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "d112a81534d94b1f8ed56f385011ca59"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 14,
+          "title": "Crafting The Offer",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=a6c71b178f7044b1b085a775e5b874f3",
+          "video_url": "https://yen.wistia.com/medias/w4ttjzhmxt",
+          "duration": "18:04",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/a679c19fc0888aa8da4bb64473181772d8b6bbe4.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "Crafting The Offer",
+              "link": "https://docs.google.com/document/d/1mXQjf9MZBttNkPsI2n_Q-1aTrvuKmSImM28til-pO5A/edit#"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "a6c71b178f7044b1b085a775e5b874f3"
+        },
+        {
+          "module_order": 6,
+          "module": "Tapping Into Your Audience",
+          "lesson_order": 15,
+          "title": "Foreward",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=3a5dbbb5d86c433faf71814cf597895d",
+          "video_url": "https://yen.wistia.com/medias/01xx0d86kf",
+          "duration": "2:49",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f575b1b678b9dd8f00ab5d81dc28128006e4b05d.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "3a5dbbb5d86c433faf71814cf597895d"
+        }
+      ]
+    },
+    {
+      "title": "Converting Traffic",
+      "id": "5037186920a24fea883a63c82b0a65bb",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 1,
+          "title": "Setting Up Shopify",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=2c55b701640647738b2d6b08ae822eea",
+          "video_url": "https://yen.wistia.com/medias/hobpdu4cdb",
+          "duration": "13:01",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/5b9e2fb9f967a3e74d1a02a4f910f2157d7b44bc.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "$1 - Shopify Subscription",
+              "link": "https://shopify.pxf.io/yengub"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "2c55b701640647738b2d6b08ae822eea"
+        },
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 2,
+          "title": "Choosing & Buying A Domain",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=ea8ee7032453434bbd6ab4c77f324c66",
+          "video_url": "https://yen.wistia.com/medias/aukie9j3vz",
+          "duration": "6:07",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/bc322ab46e066a9ffb0e8550b338c4bae6ad58d4.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "ea8ee7032453434bbd6ab4c77f324c66"
+        },
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 3,
+          "title": "Choosing & Editing Your Theme",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=77b87db4866a41fc8e803f7505553e70",
+          "video_url": "https://yen.wistia.com/medias/vtnzt691ci",
+          "duration": "15:06",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/4a6a1d615182895743861c83c0a07ef10d5fb0e4.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "Dawn Theme",
+              "file_id": "cadfde68899049ba89670b459d630b71",
+              "file_name": "dawn-theme.zip",
+              "file_content_type": "application/x-zip-compressed"
+            },
+            {
+              "title": "Reference Site",
+              "link": "https://vanebrand.com/"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "77b87db4866a41fc8e803f7505553e70"
+        },
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 4,
+          "title": "Essential Shopify Apps",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=810de1d6abc2493b8b4e35879bfbb632",
+          "video_url": "https://yen.wistia.com/medias/7pajun83g9",
+          "duration": "16:30",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/7849860bc265eb3fa75c1699335f3912cdf99419.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Stamped",
+              "link": "https://docs.google.com/spreadsheets/d/1CYutHhYZOxOZ0lSeEdFyK8EnMR8gGI69M7rQLIIaoC4/edit#gid=1568847306"
+            },
+            {
+              "title": "Recommended Page Builder",
+              "link": "https://pagefly.io?ref=vub5J6Ph"
+            },
+            {
+              "title": "HotJar Extended Trial",
+              "link": "https://invite.hotjar.com/l75yrjiv2ryy"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "810de1d6abc2493b8b4e35879bfbb632"
+        },
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 5,
+          "title": "Product Page Duplication",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=34cf7e55eddf49bfb84f1ff8630c2dde",
+          "video_url": "https://yen.wistia.com/medias/lyhp8q32lw",
+          "duration": "10:21",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/9edf5e4d9a9561f2d74732ff4261e6960f2a349c.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "34cf7e55eddf49bfb84f1ff8630c2dde"
+        },
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 6,
+          "title": "Product Page Principles",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=b8387e12b612415f954653c3331fd49d",
+          "video_url": "https://yen.wistia.com/medias/oqgrx3diub",
+          "duration": "15:17",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/7c5c96ed481e355324898c70bedb225951047009.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/1pQGrPKYWNxqrxA19E0DrY1U69riChQHlizt79VylR7c/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "b8387e12b612415f954653c3331fd49d"
+        },
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 7,
+          "title": "Product Page Copywriting",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=e17c6782b1834d53b00b446daa18e57a",
+          "video_url": "https://yen.wistia.com/medias/xko93v18uo",
+          "duration": "22:55",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/fc05afd5b6112bb7ab0d629afd304ed5ea06c9a2.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Copywriting Document",
+              "link": "https://docs.google.com/document/d/1j0z0myVr5Yrtcdhv_XAhzIzMTlsA_q0IGzw0sNZcQz8/edit?usp=sharing"
+            },
+            {
+              "title": "Bonus Copywriting Document",
+              "link": "https://docs.google.com/document/d/1cdYs0VPq_15XL9AUIAJfEYS7WCOe46xM9ApQOtBETlw/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "e17c6782b1834d53b00b446daa18e57a"
+        },
+        {
+          "module_order": 7,
+          "module": "Converting Traffic",
+          "lesson_order": 8,
+          "title": "Foreward",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=04b2a7f33a6c481a8dae39feaf26a850",
+          "video_url": "https://yen.wistia.com/medias/ugtkm7vut5",
+          "duration": "11:59",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/6fb0ae480e759c18365b3a996592b96f93c4241e.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "04b2a7f33a6c481a8dae39feaf26a850"
+        }
+      ]
+    },
+    {
+      "title": "Facebook Ads",
+      "id": "0c43656240464edb8825f860535776a6",
+      "unitType": "set",
+      "lessons": [
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 1,
+          "title": "The Methodology",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=96e9bd7ab4ec4c33ae59eacbaa3c54e5",
+          "video_url": "https://yen.wistia.com/medias/nu4lyukxwe",
+          "duration": "8:39",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/7b02ec2994e8d71eda79748cc12efd2524bab587.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Methodology",
+              "link": "https://docs.google.com/document/d/1IJqkLsg73cE1sMaeTCE6E4uYT219o_2FJ-1wQOBIvCo/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "96e9bd7ab4ec4c33ae59eacbaa3c54e5"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 2,
+          "title": "Setting Up Facebook Ads",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=1dbfa5ce5f20451aaeb29e397a3ae68d",
+          "video_url": "https://www.loom.com/share/c150d44ff2e94a13b4ef21334edbf1e3",
+          "duration": "10:54",
+          "thumbnail": "https://cdn.loom.com/sessions/thumbnails/c150d44ff2e94a13b4ef21334edbf1e3-00001.gif",
+          "resources": [
+            {
+              "title": "Walkthrough Document",
+              "link": "https://docs.google.com/document/d/1BdYJYnwnMBzsnbdkmpfUEr_HcVMOIdfdzO9sc15i4D0/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "1dbfa5ce5f20451aaeb29e397a3ae68d"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 3,
+          "title": "Setting Up & Warming Your Page",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=864946a204cc4ae1b5933df283a9dd02",
+          "video_url": "https://yen.wistia.com/medias/9yuaiersxy",
+          "duration": "6:53",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f575b1b678b9dd8f00ab5d81dc28128006e4b05d.jpg?image_crop_resized=640x360",
+          "resources": [
+            {
+              "title": "Document",
+              "link": "https://docs.google.com/document/d/10VFCvdM82FAoeihRiNxAbxZm8Vech0mn-fKqG14ZEhs/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "864946a204cc4ae1b5933df283a9dd02"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 4,
+          "title": "Setting Up Tracking",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=5889d640ef054970b19a54fad1fe3d5c",
+          "video_url": "https://yen.wistia.com/medias/v39b5xqnv5",
+          "duration": "2:45",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f575b1b678b9dd8f00ab5d81dc28128006e4b05d.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "5889d640ef054970b19a54fad1fe3d5c"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 5,
+          "title": "Setting Up Columns",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=40e2115faae146e09b47f45fee6f2628",
+          "video_url": "https://yen.wistia.com/medias/d2pdfce4lj",
+          "duration": "5:47",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/7506028dc5fc514d88043c456c5b0095e2a4f313.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "40e2115faae146e09b47f45fee6f2628"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 6,
+          "title": "Avoiding Bans",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=e0594eb79dc44ed8be97765ef858ec8b",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Checklist",
+              "link": "https://www.facebook.com/business/help/757209948405699?id=434838534925385"
+            },
+            {
+              "title": "Personal Attributes",
+              "link": "https://www.facebook.com/business/help/2557868957763449?id=434838534925385"
+            },
+            {
+              "title": "In-Depth Dive",
+              "link": "https://jetskishaman.com/essential-facebook-ad-policies/#Ad_Copy_Above_the_Creative"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "e0594eb79dc44ed8be97765ef858ec8b"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 7,
+          "title": "High Converting Video Principles",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=1a73e4c1d6584286a4f04c927589e0a8",
+          "video_url": "https://yen.wistia.com/medias/k99jay1nah",
+          "duration": "19:52",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/86d1d279bd93da857378d6149d419d05e585ae60.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Script",
+              "link": "https://docs.google.com/document/d/1ZqDyAflywjCslH_SfQrSECtFhL3VJY9RMwE6qlmll1A/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "1a73e4c1d6584286a4f04c927589e0a8"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 8,
+          "title": "High Converting Image Principles",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=dc8dfc16f32a430fbf2e255e78de8411",
+          "video_url": "https://yen.wistia.com/medias/d70mexx7jc",
+          "duration": "6:29",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/f575b1b678b9dd8f00ab5d81dc28128006e4b05d.jpg?image_crop_resized=640x360",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "dc8dfc16f32a430fbf2e255e78de8411"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 9,
+          "title": "High Converting Video Principles Pt. 2",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=79657923287941f9b15aa745eee140a9",
+          "video_url": "https://www.youtube.com/watch?v=XvmU8PEaNuA&t=2148s&ab_channel=BrandonNguyen",
+          "duration": "44:15",
+          "thumbnail": "https://i.ytimg.com/vi/XvmU8PEaNuA/hqdefault.jpg",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "79657923287941f9b15aa745eee140a9"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 10,
+          "title": "Planning Your Creatives & Research (Important)",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=23b505c8021f417db0b036e3a499215d",
+          "video_url": "https://www.loom.com/share/3e32e9a7a5624d2d9aae75b59ee8f1eb",
+          "duration": "12:12",
+          "thumbnail": "https://cdn.loom.com/sessions/thumbnails/3e32e9a7a5624d2d9aae75b59ee8f1eb-00001.gif",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "23b505c8021f417db0b036e3a499215d"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 11,
+          "title": "Emphasize Product Demonstration",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=9cc8d49809244431a740df51c6cf6811",
+          "video_url": "https://www.loom.com/share/e6e1b1c8df904a62a82bd37a776f3500",
+          "duration": "10:53",
+          "thumbnail": "https://cdn.loom.com/sessions/thumbnails/e6e1b1c8df904a62a82bd37a776f3500-00001.gif",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "9cc8d49809244431a740df51c6cf6811"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 12,
+          "title": "Sourcing & Scripting Video",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=92921c1894a44f0ea0b8208eac8fe3af",
+          "video_url": "https://yen.wistia.com/medias/qvocchi734",
+          "duration": "36:38",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/098be3783e4749fddd74d087a08294a34f8e89b7.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Scripting",
+              "link": "https://docs.google.com/document/d/1cdYs0VPq_15XL9AUIAJfEYS7WCOe46xM9ApQOtBETlw/edit"
+            },
+            {
+              "title": "Recommended Coaching Call #1",
+              "link": "https://www.skool.com/ecomincubator/classroom/705bed94?md=17ace526ee144cc789ec239d729a4a7e"
+            },
+            {
+              "title": "Recommended Coaching Call #2",
+              "link": "https://www.skool.com/ecomincubator/classroom/705bed94?md=036eba176a744ef2b167a8ede3a55877"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "92921c1894a44f0ea0b8208eac8fe3af"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 13,
+          "title": "Editing Your Videos",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=9c488f52c912496caf134f4df8f1fe33",
+          "video_url": "https://yen.wistia.com/medias/3o3ov6x82l",
+          "duration": "52:14",
+          "thumbnail": "https://embed-ssl.wistia.com/deliveries/78540e200551d703754fd715495c42c2dbc7e4ba.jpg?image_crop_resized=960x540",
+          "resources": [
+            {
+              "title": "Example",
+              "link": "https://www.youtube.com/shorts/O7uSi3owcRI"
+            },
+            {
+              "title": "Examples",
+              "link": "https://www.youtube.com/watch?v=cmyiZKWp0Ns&list=PLXi6QycR2e9SzLLTkyqz5_5AexvsyJjSc&ab_channel=BrandonNguyen"
+            },
+            {
+              "title": "Solution Aware Ad",
+              "link": "https://www.youtube.com/shorts/JYcaeof3aiA"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "9c488f52c912496caf134f4df8f1fe33"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 14,
+          "title": "Ad Copies",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=7688e530f97d44e0b390d03394dad19c",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Link",
+              "link": "https://docs.google.com/document/d/1Te9ieVu9uJpr0tBvIgBhJTPXyi6amqZcGSlswfkqLsw/edit?usp=sharing"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "7688e530f97d44e0b390d03394dad19c"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 15,
+          "title": "Launching",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=4d8ebd2eda92454a9d53de3ba013737a",
+          "video_url": "https://www.loom.com/share/9143a62feaae4a38beda6c33127fd542",
+          "duration": "18:35",
+          "thumbnail": "https://cdn.loom.com/sessions/thumbnails/9143a62feaae4a38beda6c33127fd542-00001.gif",
+          "resources": [
+            {
+              "title": "Ad Copies",
+              "link": "https://docs.google.com/document/d/17-H9LaOtABjS1urrwsnC902uSvutN4KrvDqHWpOcbUc/edit?usp=sharing"
+            },
+            {
+              "title": "More Ad Copies",
+              "link": "https://docs.google.com/document/d/1cdYs0VPq_15XL9AUIAJfEYS7WCOe46xM9ApQOtBETlw/edit"
+            },
+            {
+              "title": "Launch Strategy [Updated]",
+              "link": "https://docs.google.com/document/d/1mHiRUha0OdeXeemQ_XLjZCs9vH1yFeiSJ4_IVUJE24k/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "4d8ebd2eda92454a9d53de3ba013737a"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 16,
+          "title": "Scaling",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=5d967bce9a5f49a9b0fb063e2b3c3e29",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [
+            {
+              "title": "Scaling",
+              "link": "https://docs.google.com/document/d/1SwpvdxLMEb5lEfIoWsr5Y65iCs3FQZJWPtoob3kv3TM/edit"
+            }
+          ],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "5d967bce9a5f49a9b0fb063e2b3c3e29"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 17,
+          "title": "Scaling Tool",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=a3905c787cc54eb78a0b8cfd01967685",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "a3905c787cc54eb78a0b8cfd01967685"
+        },
+        {
+          "module_order": 8,
+          "module": "Facebook Ads",
+          "lesson_order": 18,
+          "title": "Chargeback Mitigator",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=d7f0d155f57c49e1803a82e0f2262855",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "d7f0d155f57c49e1803a82e0f2262855"
+        }
+      ]
+    },
+    {
+      "title": "Standalone",
+      "id": null,
+      "unitType": "synthetic",
+      "lessons": [
+        {
+          "module_order": 9,
+          "module": "Standalone",
+          "lesson_order": 1,
+          "title": "Changelog",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=ee8c03bde87f47d98c3a621a7c5f2139",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "ee8c03bde87f47d98c3a621a7c5f2139"
+        },
+        {
+          "module_order": 9,
+          "module": "Standalone",
+          "lesson_order": 2,
+          "title": "New Program: 1:1",
+          "completed": false,
+          "has_access": 1,
+          "source_url": "https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=a45349760ec54c3095692ab6d1f3967c",
+          "video_url": "",
+          "duration": "",
+          "thumbnail": "",
+          "resources": [],
+          "action_items": "",
+          "desc": "",
+          "lesson_id": "a45349760ec54c3095692ab6d1f3967c"
+        }
+      ]
+    }
+  ]
+}
