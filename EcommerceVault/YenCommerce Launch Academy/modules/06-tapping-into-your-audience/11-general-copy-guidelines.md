@@ -29,3 +29,9 @@ No action items or written notes listed in embedded course metadata.
 - This file was generated from Skool's embedded classroom data.
 - Videos were not downloaded.
 - If a video does not play in-browser, use the preserved source URL only as a reference to the course-hosted video.
+
+## See Also
+
+- [[10-direct-response-the-hook]]
+- [[12-hooks-body-examples]]
+- [[14-ad-copies]]

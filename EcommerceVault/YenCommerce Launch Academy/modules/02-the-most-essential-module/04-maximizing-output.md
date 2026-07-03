@@ -29,3 +29,9 @@ No action items or written notes listed in embedded course metadata.
 - This file was generated from Skool's embedded classroom data.
 - Videos were not downloaded.
 - If a video does not play in-browser, use the preserved source URL only as a reference to the course-hosted video.
+
+## See Also
+
+- [[03-energy-body-optimization]]
+- [[05-prepare-for-the-numbers-game]]
+- [[07-how-to-guarantee-success]]

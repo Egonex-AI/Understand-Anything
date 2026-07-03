@@ -31,3 +31,9 @@ No action items or written notes listed in embedded course metadata.
 - This file was generated from Skool's embedded classroom data.
 - Videos were not downloaded.
 - If a video does not play in-browser, use the preserved source URL only as a reference to the course-hosted video.
+
+## See Also
+
+- [[07-high-converting-video-principles]]
+- [[13-editing-your-videos]]
+- [[10-planning-your-creatives-research-important]]

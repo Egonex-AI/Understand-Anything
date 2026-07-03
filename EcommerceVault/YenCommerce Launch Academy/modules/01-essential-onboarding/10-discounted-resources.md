@@ -31,3 +31,9 @@ https://www.skool.com/ecom-incubator-9099/classroom/667075b0?md=59e80e361135470c
 - This file was generated from Skool's embedded classroom data.
 - Videos were not downloaded.
 - If a video does not play in-browser, use the preserved source URL only as a reference to the course-hosted video.
+
+## See Also
+
+- [[01-stay-updated]]
+- [[04-essential-shopify-apps]]
+- [[01-setting-up-shopify]]

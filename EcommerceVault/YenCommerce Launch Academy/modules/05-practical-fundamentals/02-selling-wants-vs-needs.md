@@ -30,3 +30,9 @@ No action items or written notes listed in embedded course metadata.
 - This file was generated from Skool's embedded classroom data.
 - Videos were not downloaded.
 - If a video does not play in-browser, use the preserved source URL only as a reference to the course-hosted video.
+
+## See Also
+
+- [[01-the-fundamentals]]
+- [[05-creating-excitement]]
+- [[06-stages-of-awareness]]

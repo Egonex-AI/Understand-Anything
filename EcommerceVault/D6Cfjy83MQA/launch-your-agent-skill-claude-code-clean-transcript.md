@@ -69,3 +69,8 @@ So it actually was able to search the web and find a lot of really great relevan
 What's good about the system is that we have the core foundation in place. And this was sort of the whole point of running these managed agents in loop mode is that they are self-improving with every run. And with each run, we learn something new about how we can make an upgrade. And so now it's just asking me like, how do I want to fix the Reddit sourcing issue? Can I just use web search only and this will run in like two or three minutes as opposed to 30 minutes with a better response. And so just in setting this up for the first time today, I personally learned a lot of good lessons. If you want to continue learning Claude code, just check the link in the description.
 
 If you want to see how I built my own agentic OS, check out this video right here. I'll see you over there.
+
+## See Also
+
+- [[launch-your-agent-skill-claude-code-notes]]
+- [[launch-your-agent-skill-claude-code-timestamped-transcript]]

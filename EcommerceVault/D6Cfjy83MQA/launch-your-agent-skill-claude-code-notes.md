@@ -67,3 +67,8 @@ Before creating a managed agent:
 ## Important caution from the video
 
 The first managed-agent demo reportedly consumed around 27 million tokens and about $12 because it repeatedly tried to access Reddit and self-correct around errors. The main takeaway is to validate source access and success criteria before launching a cloud-hosted loop.
+
+## See Also
+
+- [[launch-your-agent-skill-claude-code-clean-transcript]]
+- [[launch-your-agent-skill-claude-code-timestamped-transcript]]

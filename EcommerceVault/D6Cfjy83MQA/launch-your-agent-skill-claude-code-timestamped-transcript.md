@@ -510,3 +510,8 @@ Segments: 492
 15:04 agentic OS, check out this video right
 15:06 here. I'll see you over there.
 ```
+
+## See Also
+
+- [[launch-your-agent-skill-claude-code-clean-transcript]]
+- [[launch-your-agent-skill-claude-code-notes]]
