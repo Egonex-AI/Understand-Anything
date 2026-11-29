@@ -165,6 +165,25 @@ describe("deriveContainers — container labels", () => {
     expect(c.name).toBe("Billing");
   });
 
+  it("matches labels that also name nodes outside the clustering basis", () => {
+    const { containers } = deriveContainers(nodes, edges, [
+      {
+        name: "Billing",
+        nodeIds: [
+          ...idsOf(0),
+          "document:billing-guide",
+          "document:payments",
+          "config:billing",
+          "config:payments",
+          "service:billing",
+          "service:payments",
+        ],
+      },
+    ]);
+    expect(containers.find((c) => c.nodeIds.includes("n0"))?.name).toBe("Billing");
+    expect(containers.find((c) => c.nodeIds.includes("n7"))?.name).toMatch(/^Cluster [A-Z]$/);
+  });
+
   it("keeps the fallback name when overlap is too low", () => {
     const { containers } = deriveContainers(nodes, edges, [
       { name: "Other", nodeIds: ["n0", "n5", "x1", "x2", "x3"] },
