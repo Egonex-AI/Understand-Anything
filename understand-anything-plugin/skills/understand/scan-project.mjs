@@ -136,6 +136,10 @@ const LANGUAGE_BY_EXT = Object.freeze({
   '.cs': 'csharp',
   '.swift': 'swift',
   '.lua': 'lua',
+  // Wolfram Language
+  '.wl': 'wolfram',
+  '.m': 'wolfram',
+  '.wls': 'wolfram',
   // Ruby / PHP
   '.rb': 'ruby',
   '.rake': 'ruby',

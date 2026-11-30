@@ -363,6 +363,12 @@ Static analysis and LLMs do what each does best:
 
 This split is why the graph is reproducible on the structural side (the same code always yields the same edges) while still capturing intent on the semantic side (what a file is *for*, not just what it imports).
 
+### Wolfram Language / Mathematica
+
+Understand Anything scans `.wl`, legacy `.m`, and WolframScript `.wls` files as source. It extracts package and context blocks, common symbol and function definitions, public `::usage` declarations, and direct calls in function bodies. The import map resolves literal `Needs`, `Get`, `<<`, and `BeginPackage` dependencies that match files in the project.
+
+Detection is extension-based, so `.m` is treated as Wolfram Language. Analysis is static and does not evaluate Wolfram code, resolve computed paths or the kernel's `$Path`, or interpret Mathematica notebook (`.nb`) cells.
+
 ### Multi-Agent Pipeline
 
 The `/understand` command orchestrates 5 specialized agents, `/understand-domain` adds a 6th, and `/understand-knowledge` adds a 7th:

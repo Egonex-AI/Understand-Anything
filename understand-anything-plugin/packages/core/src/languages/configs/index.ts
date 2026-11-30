@@ -15,6 +15,7 @@ import { cppConfig } from "./cpp.js";
 import { dartConfig } from "./dart.js";
 import { csharpConfig } from "./csharp.js";
 import { luaConfig } from "./lua.js";
+import { wolframConfig } from "./wolfram.js";
 // Non-code language configs
 import { markdownConfig } from "./markdown.js";
 import { yamlConfig } from "./yaml.js";
@@ -61,6 +62,7 @@ export const builtinLanguageConfigs: LanguageConfig[] = [
   cppConfig,
   dartConfig,
   csharpConfig,
+  wolframConfig,
   // Non-code languages
   markdownConfig,
   yamlConfig,
@@ -108,6 +110,7 @@ export {
   cppConfig,
   dartConfig,
   csharpConfig,
+  wolframConfig,
   // Non-code languages
   markdownConfig,
   yamlConfig,
