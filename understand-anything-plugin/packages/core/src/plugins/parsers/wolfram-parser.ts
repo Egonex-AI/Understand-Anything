@@ -30,7 +30,7 @@ const tokenPattern = [
   /<<[ \t]*(?<bareImport>[\p{L}\p{N}$`/\\.!_:\-*~?]+)/u,
   /(?<symbol>`?[\p{L}$][\p{L}\p{N}$]*(?:`[\p{L}$][\p{L}\p{N}$]*)*`?)/u,
   /\\(?:\r\n?|\n)|\s+/,
-  /:=|::|==|!=|<=|>=|->|:>|\/;|<>|&&|\|\||<<|<\||\|>/,
+  /:=|::|===|=!=|=\.(?!\d)|==|!=|<=|>=|->|:>|\/;|<>|&&|\|\||<<|<\||\|>/,
   /./,
 ].map(pattern => pattern.source).join("|");
 
@@ -192,6 +192,12 @@ function extractContext(
   }
 }
 
+function isPrivateSymbol(name: string, currentContext: string): boolean {
+  const qualifier = name.slice(0, name.lastIndexOf("`") + 1);
+  const context = qualifier.startsWith("`") ? currentContext + qualifier.slice(1) : qualifier || currentContext;
+  return context.split("`").includes("Private");
+}
+
 /** Extract common Wolfram source forms without evaluating the file. */
 export class WolframParser implements AnalyzerPlugin {
   name = "wolfram-parser";
@@ -220,12 +226,24 @@ export class WolframParser implements AnalyzerPlugin {
 
       if (!head.symbol) continue;
       if (next?.text === "::" && third?.text === "usage" && fourth?.text === "=" && tokens[4]?.literal !== undefined) {
-        structure.exports.push({ name: head.text, lineNumber: head.line });
+        const context = contexts[contexts.length - 1]?.name ?? "";
+        if (!isPrivateSymbol(head.text, context)) {
+          structure.exports.push({ name: head.text, lineNumber: head.line });
+        }
       } else if (next && assignments.has(next.text) && tokens.length > 2) {
         definitions.push({ name: head.text, kind: "variable", lineRange, fields: [] });
       } else if (next?.text === "[" && next.close !== undefined && third?.text !== "[") {
-        const operator = tokens[next.close + 1];
-        if (!operator || !assignments.has(operator.text) || next.close + 2 >= tokens.length) continue;
+        let assignment = next.close + 1;
+        if (tokens[assignment]?.text === "/;") {
+          // Skip the guard, including any assignments nested inside it.
+          const guardStart = assignment + 1;
+          assignment = (tokens[guardStart]?.close ?? guardStart) + 1;
+          while (assignment < tokens.length && !assignments.has(tokens[assignment].text)) {
+            assignment = (tokens[assignment].close ?? assignment) + 1;
+          }
+        }
+        const bodyStart = assignment + 1;
+        if (bodyStart >= tokens.length || !assignments.has(tokens[assignment].text)) continue;
         const args = argumentsOf(tokens, 1);
         const target = singleToken(tokens, args[0]);
         if (head.text === "Options" && args.length === 1 && target?.symbol) {
@@ -235,7 +253,7 @@ export class WolframParser implements AnalyzerPlugin {
         const params = args.filter(({ start, end }) => start < end)
           .map(({ start, end }) => content.slice(tokens[start].start, tokens[end - 1].end));
         structure.functions.push({ name: head.text, lineRange, params });
-        for (let i = next.close + 2; i + 1 < tokens.length; i++) {
+        for (let i = bodyStart; i + 1 < tokens.length; i++) {
           const callee = tokens[i];
           if (callee.symbol && tokens[i + 1].text === "[" && tokens[i + 2]?.text !== "[") {
             callGraph.push({ caller: head.text, callee: callee.text, lineNumber: callee.line });

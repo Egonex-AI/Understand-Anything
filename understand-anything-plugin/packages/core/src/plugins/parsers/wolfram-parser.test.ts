@@ -63,6 +63,29 @@ describe("WolframParser", () => {
     ]);
   });
 
+  it("uses the current context and explicit qualifiers to identify public usage declarations", () => {
+    const source = [
+      'BeginPackage["Example`"];',
+      'Public::usage = "public";',
+      'Example`Private`internal::usage = "private";',
+      '`Private`relative::usage = "private";',
+      'Begin["`Private`"];',
+      'helper::usage = "private";',
+      '`local::usage = "private";',
+      'Example`Qualified::usage = "public";',
+      'End[];',
+      'Another::usage = "public";',
+      'EndPackage[];',
+    ].join("\n");
+
+    const analysis = parser.analyzeFile("Example.wl", source);
+    expect(analysis.exports).toEqual([
+      { name: "Public", lineNumber: 2 },
+      { name: "Example`Qualified", lineNumber: 8 },
+      { name: "Another", lineNumber: 10 },
+    ]);
+  });
+
   it("ignores comments, strings, comparisons, and assignments within a function body", () => {
     const source = [
       '(* one " (* nested *)',
@@ -95,5 +118,36 @@ describe("WolframParser", () => {
     const analysis = parser.analyzeFile("Edit.wl", source);
     expect(analysis.functions.map(fn => fn.name)).toEqual(["kept"]);
     expect(analysis.imports).toEqual([]);
+  });
+
+  it("ignores UnsameQ and Unset in symbol and function forms", () => {
+    const source = ["x =!= y;", "f[x] =!= y;", "x =.;", "f[1] =.;", "decimal=.5;"].join("\n");
+
+    const { structure, callGraph } = parser.analyzeFileFull("Example.wl", source);
+    expect(structure.definitions).toEqual([
+      { name: "decimal", kind: "variable", lineRange: [5, 5], fields: [] },
+    ]);
+    expect(structure.functions).toEqual([]);
+    expect(callGraph).toEqual([]);
+  });
+
+  it("extracts guarded definitions and calls on the right-hand side", () => {
+    const source = [
+      "f[x_] /; x > 0 := helper[x];",
+      "g[x_] /; (value = x) === 1 :=",
+      "  helper[x];",
+      "h[x_] /; x === 1;",
+      "i[x_] /; (value = x);",
+    ].join("\n");
+
+    const { structure, callGraph } = parser.analyzeFileFull("Example.wl", source);
+    expect(structure.functions).toEqual([
+      { name: "f", lineRange: [1, 1], params: ["x_"] },
+      { name: "g", lineRange: [2, 3], params: ["x_"] },
+    ]);
+    expect(callGraph).toEqual([
+      { caller: "f", callee: "helper", lineNumber: 1 },
+      { caller: "g", callee: "helper", lineNumber: 3 },
+    ]);
   });
 });
