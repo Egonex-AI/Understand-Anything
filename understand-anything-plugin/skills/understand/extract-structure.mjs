@@ -3,7 +3,7 @@
  * extract-structure.mjs
  *
  * Deterministic structural extraction script for the file-analyzer agent.
- * Uses PluginRegistry (TreeSitterPlugin + non-code parsers) from @understand-anything/core
+ * Uses PluginRegistry (TreeSitterPlugin + standalone parsers) from @understand-anything/core
  * to replace the LLM-generated throwaway regex scripts in Phase 1.
  *
  * Usage:
