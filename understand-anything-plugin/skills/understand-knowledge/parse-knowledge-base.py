@@ -222,10 +222,25 @@ def _mask_markdown_code(text: str) -> str:
                 indented_code.pop(depth, None)
         previous_quote_depth = quote_depth
 
+        # A fence can open or close on a list-item line ("- ```md" / "- ```").
+        # Look past a leading list marker when matching fence delimiters.
+        list_prefix = re.match(
+            r"^( {0,3})(?:[-+*]|\d{1,9}[.)])([ \t]+|$)", quoted_content
+        )
+        fence_text = quoted_content[list_prefix.end():] if list_prefix else quoted_content
+
         if fence_char:
             if not fence_quote_depth or quote_depth == fence_quote_depth:
                 fence_content = content if not fence_quote_depth else quoted_content
-                closing = re.match(r"^ {0,3}(`+|~+)[ \t]*$", fence_content)
+                closing_prefix = re.match(
+                    r"^( {0,3})(?:[-+*]|\d{1,9}[.)])([ \t]+|$)", fence_content
+                )
+                closing_text = (
+                    fence_content[closing_prefix.end():]
+                    if closing_prefix
+                    else fence_content
+                )
+                closing = re.match(r"^ {0,3}(`+|~+)[ \t]*$", closing_text)
                 if (
                     closing
                     and closing.group(1)[0] == fence_char
@@ -243,7 +258,7 @@ def _mask_markdown_code(text: str) -> str:
             fence_size = 0
             fence_quote_depth = 0
 
-        opening = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", quoted_content)
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", fence_text)
         if opening and not (
             opening.group(1)[0] == "`" and "`" in opening.group(2)
         ):

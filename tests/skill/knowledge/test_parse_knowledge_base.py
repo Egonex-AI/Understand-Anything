@@ -114,6 +114,32 @@ class TestWikilinksIgnoreCode(unittest.TestCase):
 
         self.assertEqual(targets, ["real-link"])
 
+    def test_fence_opened_on_list_item_line_is_ignored(self) -> None:
+        for marker in ("- ", "-   ", "1. ", "* "):
+            with self.subTest(marker=marker):
+                text = (
+                    f"{marker}```md\n"
+                    "[[fenced-example]]\n"
+                    "```\n"
+                    "See [[real-link]]."
+                )
+
+                targets = [link["target"] for link in pkb.extract_wikilinks(text)]
+
+                self.assertEqual(targets, ["real-link"])
+
+    def test_fence_closed_on_list_item_line_is_ignored(self) -> None:
+        text = (
+            "- ```md\n"
+            "[[fenced-example]]\n"
+            "- ```\n"
+            "See [[real-link]]."
+        )
+
+        targets = [link["target"] for link in pkb.extract_wikilinks(text)]
+
+        self.assertEqual(targets, ["real-link"])
+
     def test_nested_lists_and_paragraph_continuations_keep_article_links(self) -> None:
         text = (
             "Some text\n    see [[lazy-continuation]].\n\n"
