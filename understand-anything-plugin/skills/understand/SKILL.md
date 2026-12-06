@@ -141,10 +141,7 @@ Determine whether to run a full analysis or incremental update.
    mkdir -p "$UA_DIR/intermediate"
    mkdir -p "$UA_DIR/tmp"
    ```
-3.1. **Purge stale trash dirs.** Phase 7 cleanup `mv`s scratch dirs into `.trash-<timestamp>/` rather than `rm -rf`ing them directly (see issue #301), so that destructive-action gates on hardened hosts don't trip on just-created paths. Reclaim the space here once the trash is older than 7 days — by this point any freshness-window check has long since stopped caring about those dirs:
-   ```bash
-   find "$UA_DIR/" -maxdepth 1 -type d -name '.trash-*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true
-   ```
+3.1. **Retain prior trash dirs.** Never delete `.trash-*` directories automatically: they can contain artifacts retained by an earlier run. If the user explicitly asks for cleanup, preview the exact directories and delete only the approved paths. If deletion is blocked or fails, leave those paths in place and report the outcome; do not change the operation or its timing to circumvent the host's controls.
 3.5. **Auto-update configuration:**
     - If `--auto-update` is in `$ARGUMENTS`: write `{"autoUpdate": true}` to `$UA_DIR/config.json`
     - If `--no-auto-update` is in `$ARGUMENTS`: write `{"autoUpdate": false}` to `$UA_DIR/config.json`
@@ -939,7 +936,7 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    }
    ```
 
-4. Clean up intermediate files, **preserving `scan-result.json`** so future incremental runs can skip Phase 1 SCAN (see issue #293). We `mv` scratch dirs into a timestamped `.trash-*` instead of `rm -rf`ing them directly — this avoids tripping destructive-action gates on hardened hosts (e.g. freshness-window checks) that flag deleting directories created moments earlier (see issue #301). The delayed-purge step in Phase 0 reclaims the space once the trash is older than 7 days.
+4. Clean up intermediate files, **preserving `scan-result.json`** so future incremental runs can skip Phase 1 SCAN (see issue #293). You may move only the current run's scratch entries into a timestamped `.trash-*` directory for retention. Moving or deleting artifacts is not a way to circumvent a host deletion block: if an operation is blocked or fails, leave that entry in place, record the failure in `$PHASE_WARNINGS`, and continue without suppressing the error. Never purge `.trash-*` directories automatically in a later run.
    ```bash
    # Preserve scan-result.json — Phase 1's deterministic file inventory.
    # Future incremental runs (Phase 2 compute-batches.mjs --changed-files=…)
@@ -949,10 +946,13 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    mkdir -p "$TRASH"
    INTER="$UA_DIR/intermediate"
    if [ -d "$INTER" ]; then
-     # Move every entry except scan-result.json into the trash dir.
-     find "$INTER" -mindepth 1 -maxdepth 1 -not -name 'scan-result.json' -exec mv {} "$TRASH/" \; 2>/dev/null || true
+     # Move every entry except scan-result.json into the trash dir. If mv fails,
+     # retain that entry, report the failure, and add it to PHASE_WARNINGS.
+     find "$INTER" -mindepth 1 -maxdepth 1 -not -name 'scan-result.json' -exec mv {} "$TRASH/" \;
    fi
-   mv "$UA_DIR/tmp" "$TRASH/" 2>/dev/null || true
+   if [ -d "$UA_DIR/tmp" ]; then
+     mv "$UA_DIR/tmp" "$TRASH/"
+   fi
    ```
 
 5. Report a summary to the user containing:
