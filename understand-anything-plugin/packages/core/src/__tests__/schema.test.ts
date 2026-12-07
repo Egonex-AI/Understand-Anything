@@ -739,6 +739,18 @@ describe("Extended node/edge types", () => {
     }
   });
 
+  it("swaps endpoints when aliasing documented_by to documents", () => {
+    const graph = structuredClone(validGraph);
+    const edge = graph.edges[0] as any;
+    const { source, target } = edge;
+    edge.type = "documented_by";
+    const result = validateGraph(graph);
+    expect(result.success).toBe(true);
+    expect(result.data!.edges[0].type).toBe("documents");
+    expect(result.data!.edges[0].source).toBe(target);
+    expect(result.data!.edges[0].target).toBe(source);
+  });
+
   it("accepts node with bare string ID (schema is lenient on format)", () => {
     const graph = structuredClone(validGraph);
     graph.nodes[0].id = "src/foo.ts";
