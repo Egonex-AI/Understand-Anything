@@ -39,6 +39,15 @@ function unwrapDeclaratorName(node: TreeSitterNode): string | null {
 function extractFuncDeclName(
   funcDecl: TreeSitterNode,
 ): { name: string; qualifier: string | null } | null {
+  // A conversion operator, `operator T()` or `C::operator T()`, is named "operator T"
+  const cast = funcDecl.type === "operator_cast" ? funcDecl : funcDecl.childForFieldName("name");
+  if (cast?.type === "operator_cast") {
+    return {
+      name: `operator ${cast.childForFieldName("type")?.text}`,
+      qualifier: cast === funcDecl ? null : findChild(funcDecl, "namespace_identifier")?.text ?? null,
+    };
+  }
+
   const declNode = funcDecl.childForFieldName("declarator");
   if (!declNode) return null;
 
@@ -57,6 +66,17 @@ function extractFuncDeclName(
   }
 
   return { name: declNode.text, qualifier: null };
+}
+
+/**
+ * Whether a declarator declares a function. A conversion operator has no
+ * function_declarator: its operator_cast (`operator T()`), or the qualified
+ * name holding it (`C::operator T()`), takes that place.
+ */
+function isFunctionDeclarator(node: TreeSitterNode | null): node is TreeSitterNode {
+  if (!node) return false;
+  return node.type === "function_declarator" || node.type === "operator_cast"
+    || (node.type === "qualified_identifier" && node.childForFieldName("name")?.type === "operator_cast");
 }
 
 /**
@@ -263,7 +283,7 @@ export class CppExtractor implements LanguageExtractor {
    */
   private extractFunctionName(node: TreeSitterNode): string | null {
     const declNode = node.childForFieldName("declarator");
-    if (!declNode || declNode.type !== "function_declarator") return null;
+    if (!isFunctionDeclarator(declNode)) return null;
 
     const info = extractFuncDeclName(declNode);
     return info ? info.name : null;
@@ -312,7 +332,8 @@ export class CppExtractor implements LanguageExtractor {
    * - Access specifiers (public/private/protected)
    *
    * Public members of classes and all members of structs (default public)
-   * are treated as exports.
+   * are treated as exports. A specifier without a body (`struct S;`,
+   * `struct tm t;`) only names a type declared elsewhere, so it adds nothing.
    */
   private extractClassOrStruct(
     node: TreeSitterNode,
@@ -322,14 +343,14 @@ export class CppExtractor implements LanguageExtractor {
     exports: StructuralAnalysis["exports"],
   ): void {
     const nameNode = node.childForFieldName("name");
-    if (!nameNode) return;
+    const body = node.childForFieldName("body");
+    if (!nameNode || !body) return;
 
     const className = nameNode.text;
     const methods: string[] = [];
     const properties: string[] = [];
 
-    const body = node.childForFieldName("body");
-    if (body && body.type === "field_declaration_list") {
+    if (body.type === "field_declaration_list") {
       // Default access: public for struct, private for class
       let currentAccess = kind === "struct" ? "public" : "private";
 
@@ -348,7 +369,7 @@ export class CppExtractor implements LanguageExtractor {
 
         if (member.type === "field_declaration") {
           const declNode = member.childForFieldName("declarator");
-          if (declNode && declNode.type === "function_declarator") {
+          if (isFunctionDeclarator(declNode)) {
             // Method declaration (no body)
             const info = extractFuncDeclName(declNode);
             if (info) {
@@ -372,7 +393,7 @@ export class CppExtractor implements LanguageExtractor {
         if (member.type === "function_definition") {
           // Inline method definition
           const funcDecl = member.childForFieldName("declarator");
-          if (funcDecl && funcDecl.type === "function_declarator") {
+          if (isFunctionDeclarator(funcDecl)) {
             const info = extractFuncDeclName(funcDecl);
             if (info) {
               methods.push(info.name);
@@ -436,7 +457,7 @@ export class CppExtractor implements LanguageExtractor {
     methodsByClass: Map<string, string[]>,
   ): void {
     const funcDecl = node.childForFieldName("declarator");
-    if (!funcDecl || funcDecl.type !== "function_declarator") return;
+    if (!isFunctionDeclarator(funcDecl)) return;
 
     const info = extractFuncDeclName(funcDecl);
     if (!info) return;
