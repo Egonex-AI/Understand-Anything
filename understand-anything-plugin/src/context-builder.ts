@@ -6,6 +6,19 @@ import type {
   Layer,
 } from "@understand-anything/core";
 
+/**
+ * Optional retrieval adapter. Return existing knowledge-graph node IDs in
+ * descending relevance order. Adapters own indexing and ID translation;
+ * Understand Anything owns graph expansion and prompt construction.
+ */
+export interface ChatRetrievalProvider {
+  retrieve(request: {
+    query: string;
+    limit: number;
+    project: Readonly<KnowledgeGraph["project"]>;
+  }): Promise<readonly string[]> | readonly string[];
+}
+
 export interface ChatContext {
   projectName: string;
   projectDescription: string;
@@ -33,8 +46,42 @@ export function buildChatContext(
   const engine = new SearchEngine(graph.nodes);
   const searchResults = engine.search(query, { limit });
 
-  // Build a set of matched node IDs
-  const matchedIds = new Set(searchResults.map((r) => r.nodeId));
+  return expandChatContext(graph, query, searchResults.map((r) => r.nodeId));
+}
+
+/**
+ * Opt-in asynchronous entry point for external retrieval providers.
+ * Unknown IDs and duplicates are ignored; only the current graph is trusted.
+ * Provider errors propagate so callers can choose their own fallback policy.
+ */
+export async function buildChatContextWithProvider(
+  graph: KnowledgeGraph,
+  query: string,
+  provider: ChatRetrievalProvider,
+  maxNodes = 15,
+): Promise<ChatContext> {
+  if (!Number.isSafeInteger(maxNodes) || maxNodes < 0) {
+    throw new RangeError("maxNodes must be a non-negative safe integer");
+  }
+  if (!query.trim() || maxNodes === 0) {
+    return expandChatContext(graph, query, []);
+  }
+  const ids = await provider.retrieve({
+    query: query.trim(),
+    limit: maxNodes,
+    project: graph.project,
+  });
+  const knownIds = new Set(graph.nodes.map((node) => node.id));
+  const matchedIds = [...new Set(ids.filter((id) => knownIds.has(id)))].slice(0, maxNodes);
+  return expandChatContext(graph, query, matchedIds);
+}
+
+function expandChatContext(
+  graph: KnowledgeGraph,
+  query: string,
+  seedIds: readonly string[],
+): ChatContext {
+  const matchedIds = new Set(seedIds);
 
   // 2. Expand to connected nodes (1 hop via edges)
   const expandedIds = new Set(matchedIds);
