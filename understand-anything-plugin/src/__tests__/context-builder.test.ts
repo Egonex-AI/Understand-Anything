@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { buildChatContext, formatContextForPrompt } from "../context-builder.js";
+import { describe, it, expect, vi } from "vitest";
+import { buildChatContext, buildChatContextWithProvider, formatContextForPrompt } from "../context-builder.js";
+import { buildChatPromptWithProvider } from "../understand-chat.js";
 import type { KnowledgeGraph, GraphNode, GraphEdge, Layer } from "@understand-anything/core";
 
 const makeNode = (
@@ -230,5 +231,49 @@ describe("formatContextForPrompt", () => {
     const formatted = formatContextForPrompt(ctx);
     expect(formatted).toContain("complex");
     expect(formatted).toContain("class");
+  });
+});
+
+describe("optional chat retrieval adapter", () => {
+  it("uses ranked provider IDs and expands existing graph relationships", async () => {
+    const retrieve = vi.fn(async () => ["unknown", "db-pool", "db-pool", "config"]);
+    const ctx = await buildChatContextWithProvider(sampleGraph, " remote query ", { retrieve }, 1);
+    expect(retrieve).toHaveBeenCalledWith({
+      query: "remote query", limit: 1, project: sampleGraph.project,
+    });
+    expect(ctx.relevantNodes.map((n) => n.id)).toEqual(["db-pool", "user-model"]);
+    expect(ctx.relevantEdges).toEqual([sampleEdges[2]]);
+    expect(ctx.relevantLayers).toEqual([sampleLayers[1]]);
+  });
+
+  it("does not call an adapter for empty queries or zero limits", async () => {
+    const retrieve = vi.fn(() => ["config"]);
+    expect((await buildChatContextWithProvider(sampleGraph, " ", { retrieve })).relevantNodes).toEqual([]);
+    expect((await buildChatContextWithProvider(sampleGraph, "config", { retrieve }, 0)).relevantNodes).toEqual([]);
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid limits before retrieval", async () => {
+    const retrieve = vi.fn(() => ["config"]);
+    for (const limit of [-1, 1.5, Infinity, NaN]) {
+      await expect(buildChatContextWithProvider(sampleGraph, "config", { retrieve }, limit)).rejects.toThrow(RangeError);
+    }
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it("propagates provider failures rather than silently switching providers", async () => {
+    const error = new Error("index unavailable");
+    await expect(buildChatContextWithProvider(sampleGraph, "config", {
+      retrieve: async () => { throw error; },
+    })).rejects.toBe(error);
+  });
+
+  it("accepts a synchronous adapter and builds the normal chat prompt", async () => {
+    const prompt = await buildChatPromptWithProvider(sampleGraph, "custom query", {
+      retrieve: () => ["config"],
+    });
+    expect(prompt).toContain("src/config.ts");
+    expect(prompt).toContain("**User question:** custom query");
+    expect(prompt).not.toContain("src/db/pool.ts");
   });
 });
