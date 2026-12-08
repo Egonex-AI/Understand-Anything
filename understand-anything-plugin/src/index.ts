@@ -1,9 +1,11 @@
 export {
   buildChatContext,
+  buildChatContextWithProvider,
+  type ChatRetrievalProvider,
   formatContextForPrompt,
   type ChatContext,
 } from "./context-builder.js";
-export { buildChatPrompt } from "./understand-chat.js";
+export { buildChatPrompt, buildChatPromptWithProvider } from "./understand-chat.js";
 export {
   buildDiffContext,
   formatDiffAnalysis,
