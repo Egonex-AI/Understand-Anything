@@ -80,8 +80,10 @@ export function parseDocument(doc: FigmaDocument, fileKey: string): { nodes: Gra
         }
         break;
       }
-      case "SECTION": {
-        for (const sub of child.children ?? []) handlePageChild(sub, pageId); // flatten sections in v1
+      case "SECTION":
+      case "GROUP": {
+        // Designers often keep screens inside groups; flatten like sections so those frames are visited
+        for (const sub of child.children ?? []) handlePageChild(sub, pageId);
         break;
       }
       default:

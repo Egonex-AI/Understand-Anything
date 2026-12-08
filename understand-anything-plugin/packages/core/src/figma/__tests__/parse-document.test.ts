@@ -57,4 +57,20 @@ describe("parseDocument", () => {
   it("emits validateGraph-ready nodes (summary/tags/complexity present)", () => {
     expect(nodes.every((n) => n.summary && n.tags.length > 0 && n.complexity)).toBe(true);
   });
+  it("discovers screens nested inside top-level GROUPs", () => {
+    const grouped: FigmaDocument = {
+      name: "G",
+      document: { id: "0:0", name: "Document", type: "DOCUMENT", children: [
+        { id: "9:0", name: "Page", type: "CANVAS", children: [
+          { id: "9:1", name: "Designs", type: "GROUP", children: [
+            { id: "9:2", name: "Home", type: "FRAME", children: [] },
+          ] },
+        ] },
+      ] },
+      components: {},
+    };
+    const r = parseDocument(grouped, "ABC123");
+    expect(r.nodes.some((n) => n.id === "screen:9:2")).toBe(true);
+    expect(r.edges.some((e) => e.source === "page:9:0" && e.target === "screen:9:2" && e.type === "contains")).toBe(true);
+  });
 });
