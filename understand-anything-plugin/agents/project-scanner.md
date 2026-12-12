@@ -127,7 +127,7 @@ If the script exits with a non-zero status, read stderr to diagnose. You have up
 
 ### Step C -- Import Resolution (bundled `extract-import-map.mjs`)
 
-After Step B has produced the file list, invoke the bundled `extract-import-map.mjs` script for deterministic import extraction across all supported code languages. It uses tree-sitter for parsing and applies language-specific resolution rules in code (see `<SKILL_DIR>/extract-import-map.mjs`).
+After Step B has produced the file list, invoke the bundled `extract-import-map.mjs` script for deterministic import extraction across all supported code languages. It uses the registered parsers and applies language-specific resolution rules in code (see `<SKILL_DIR>/extract-import-map.mjs`).
 
 **Do not** attempt to re-implement import patterns. Step B emits `path`/`language`/`fileCategory` for every file; this script consumes that list and produces the `importMap`.
 

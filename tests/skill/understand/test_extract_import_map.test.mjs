@@ -61,6 +61,76 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
   };
 }
 
+describe('Wolfram source pipeline', () => {
+  let projectRoot;
+
+  afterEach(() => {
+    if (projectRoot) rmSync(projectRoot, { recursive: true, force: true });
+  });
+
+  it('scans source files, resolves local package loads, and extracts function and usage facts', () => {
+    projectRoot = setupTree({
+      'scripts/run.WLS': [
+        'Needs["Packages`Core`"];',
+        'Needs["Legacy`"];',
+        'Get["../shared.wl"];',
+        '<<local.m;',
+        'Get["local.m"];',
+        'Needs["External`"];',
+        'Get["/ignored.wl"];',
+        '(* Get["../ignored.wl"]; *)',
+        'Run::usage = "Runs the example";',
+        'Run[x_] := helper[x];',
+      ].join('\n'),
+      'Packages/Core.wl': 'BeginPackage["Packages`Core`"]; EndPackage[];',
+      'Legacy/Kernel/init.m': 'BeginPackage["Legacy`"]; EndPackage[];',
+      'scripts/local.m': 'helper[x_] := x;',
+      'shared.wl': 'limit = 3;',
+      'ignored.wl': 'ignored = True;',
+    });
+    const skillDir = dirname(SCRIPT);
+    const scanOutput = join(projectRoot, 'scan-output.json');
+    const scan = spawnSync('node', [join(skillDir, 'scan-project.mjs'), projectRoot, scanOutput], {
+      encoding: 'utf-8',
+    });
+    expect(scan.status, scan.stderr).toBe(0);
+    const { files } = JSON.parse(readFileSync(scanOutput, 'utf-8'));
+    expect(files).toHaveLength(6);
+    for (const file of files) {
+      expect(file).toMatchObject({ language: 'wolfram', fileCategory: 'code' });
+    }
+
+    const runPath = 'scripts/run.WLS';
+    const imports = runScript(projectRoot, { projectRoot, files, analysisPaths: [runPath] });
+    expect(imports.status, imports.stderr).toBe(0);
+    expect(imports.output.failures).toEqual([]);
+    expect(imports.output.importMap).toEqual({
+      [runPath]: ['Legacy/Kernel/init.m', 'Packages/Core.wl', 'scripts/local.m', 'shared.wl'],
+    });
+
+    const structureInput = join(projectRoot, 'structure-input.json');
+    const structureOutput = join(projectRoot, 'structure-output.json');
+    writeFileSync(structureInput, JSON.stringify({
+      projectRoot,
+      batchFiles: files.filter(file => file.path === runPath),
+      batchImportData: imports.output.importMap,
+    }), 'utf-8');
+    const structure = spawnSync('node', [join(skillDir, 'extract-structure.mjs'), structureInput, structureOutput], {
+      encoding: 'utf-8',
+    });
+    expect(structure.status, structure.stderr).toBe(0);
+    const { results } = JSON.parse(readFileSync(structureOutput, 'utf-8'));
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      path: runPath,
+      exports: [{ name: 'Run', line: 9 }],
+      functions: [{ name: 'Run', startLine: 10, endLine: 10, params: ['x_'] }],
+      callGraph: [{ caller: 'Run', callee: 'helper', lineNumber: 10 }],
+      metrics: { importCount: 4 },
+    });
+  });
+});
+
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
   let projectRoot;
 

@@ -3,7 +3,7 @@
  * extract-import-map.mjs
  *
  * Deterministic import resolution script for the project-scanner agent.
- * Uses PluginRegistry (TreeSitterPlugin + non-code parsers) from
+ * Uses PluginRegistry (TreeSitterPlugin + standalone parsers) from
  * @understand-anything/core to extract raw import paths via tree-sitter,
  * then applies language-specific resolution rules to map them to
  * project-internal file paths.
@@ -1879,14 +1879,35 @@ export function resolveCppImport(rawImport, file, ctx) {
   return [];
 }
 
+// Probe literal paths and the package layouts used by Get for context names.
+// Only return matches in the scanned inventory.
+function resolveWolframImport(source, file, ctx) {
+  const src = source.replace(/\\/g, '/');
+  if (!src || src.startsWith('/') || /^[a-z][a-z\d+.-]*:/i.test(src)) return [];
+
+  let candidates = [src];
+  if (src.endsWith('`') && !src.startsWith('`')) {
+    const path = src.slice(0, -1).replace(/`/g, '/');
+    candidates = ['.wl', '/Kernel/init.wl', '/init.wl', '.m', '/Kernel/init.m', '/init.m']
+      .map(suffix => path + suffix);
+  }
+
+  const importer = toPosix(file.path);
+  for (const dir of new Set([dirOf(importer), ''])) {
+    for (const candidate of candidates) {
+      const path = resolveRelative(dir, candidate);
+      if (path && ctx.fileSet.has(path)) return path === importer ? [] : [path];
+    }
+  }
+  return [];
+}
+
 // ---------------------------------------------------------------------------
 // Dispatcher
 // ---------------------------------------------------------------------------
 
 /**
- * Languages recognized as "code" for resolver dispatch. Tree-sitter parses
- * these via the corresponding extractor; the dispatcher routes the import
- * source through the matching resolver.
+ * JS/TS language ids that share an import resolver.
  */
 const TS_JS_LANGS = new Set([
   'typescript', 'javascript', 'tsx', 'jsx', 'vue',
@@ -1931,6 +1952,9 @@ function resolveImport(imp, file, ctx) {
   }
   if (lang === 'php') {
     return resolvePhpImport(src, file, ctx);
+  }
+  if (lang === 'wolfram') {
+    return resolveWolframImport(src, file, ctx);
   }
   if (lang === 'rust') {
     return resolveRustImport(src, file, ctx);
