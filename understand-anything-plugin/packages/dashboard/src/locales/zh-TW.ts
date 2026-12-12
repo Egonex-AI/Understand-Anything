@@ -310,6 +310,11 @@ export const zhTW = {
       },
     ],
   },
+  cloud: {
+    sourceNotUploaded: "原始碼不會上傳到 Understand Anything Cloud，請在程式碼倉庫中查看該檔案。",
+    viewSource: "在程式碼倉庫中查看原始碼",
+    madeWith: "由 Understand Anything 產生",
+  },
 };
 
 export default zhTW;

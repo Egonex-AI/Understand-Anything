@@ -310,6 +310,11 @@ export const ru = {
       },
     ],
   },
+  cloud: {
+    sourceNotUploaded: "Исходный код не загружается в Understand Anything Cloud. Откройте файл в репозитории.",
+    viewSource: "Открыть исходный код в репозитории",
+    madeWith: "Создано с помощью Understand Anything",
+  },
 };
 
 export default ru;

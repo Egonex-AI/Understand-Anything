@@ -310,6 +310,11 @@ edgeLabels: {
       },
     ],
   },
+  cloud: {
+    sourceNotUploaded: "소스 코드는 Understand Anything Cloud에 업로드되지 않습니다. 저장소에서 파일을 확인하세요.",
+    viewSource: "저장소에서 소스 보기",
+    madeWith: "Understand Anything으로 제작",
+  },
 };
 
 export default ko;

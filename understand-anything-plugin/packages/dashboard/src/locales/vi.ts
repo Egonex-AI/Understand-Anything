@@ -310,6 +310,11 @@ export const vi = {
       },
     ],
   },
+  cloud: {
+    sourceNotUploaded: "Mã nguồn không được tải lên Understand Anything Cloud. Hãy mở tệp trong kho mã.",
+    viewSource: "Xem mã nguồn trong kho mã",
+    madeWith: "Tạo bằng Understand Anything",
+  },
 };
 
 export default vi;
