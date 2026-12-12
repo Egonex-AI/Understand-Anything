@@ -310,6 +310,11 @@ export const zh = {
       },
     ],
   },
+  cloud: {
+    sourceNotUploaded: "源码不会上传到 Understand Anything Cloud，请在代码仓库中查看该文件。",
+    viewSource: "在代码仓库中查看源码",
+    madeWith: "由 Understand Anything 生成",
+  },
 };
 
 export default zh;

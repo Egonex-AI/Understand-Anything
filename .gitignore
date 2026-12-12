@@ -19,3 +19,4 @@ venv/
 *.pyo
 Thumbs.db
 *.tgz
+understand-anything-plugin/packages/dashboard/dist-cloud

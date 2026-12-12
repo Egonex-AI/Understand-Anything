@@ -6,6 +6,7 @@ import type { CodeLessonSection, CodeLessons } from "@understand-anything/core/t
 import { useDashboardStore } from "../store";
 import { useI18n } from "../contexts/I18nContext";
 import { normalizeCodeLessons } from "../utils/codeLessons";
+import { CLOUD, CLOUD_TOKEN, cloudDataUrl, cloudSourceUrl } from "../cloud";
 
 interface CodeViewerProps {
   accessToken: string;
@@ -37,7 +38,10 @@ let lessonsPromise: Promise<CodeLessons | null> | null = null;
 function fetchCodeLessons(token: string): Promise<CodeLessons | null> {
   if (lessonsCache) return Promise.resolve(lessonsCache);
   if (!lessonsPromise) {
-    lessonsPromise = fetch(`/code-lessons.json?token=${encodeURIComponent(token)}`)
+    const url = CLOUD
+      ? cloudDataUrl(CLOUD, "code-lessons.json")
+      : `/code-lessons.json?token=${encodeURIComponent(token)}`;
+    lessonsPromise = fetch(url)
       .then(async (res) => {
         if (!res.ok) return null;
         // Lessons are agent-generated — validate/drop malformed shapes before
@@ -260,6 +264,11 @@ export default function CodeViewer({
       return;
     }
 
+    if (CLOUD) {
+      setState({ status: "error", source: null, error: CLOUD_TOKEN });
+      return;
+    }
+
     const controller = new AbortController();
     setState({ status: "loading", source: null, error: null });
     setLessonHighlight(null);
@@ -285,6 +294,7 @@ export default function CodeViewer({
   }, [accessToken, node?.filePath]);
 
   const lesson = node?.filePath ? lessons?.files[node.filePath] ?? null : null;
+  const cloudSource = node?.filePath ? cloudSourceUrl(CLOUD, node.filePath, node.lineRange) : null;
   // A lesson-section selection overrides the node's own lineRange highlight.
   const highlightedRange = useMemo(() => {
     if (lessonHighlight) return lessonHighlight;
@@ -427,7 +437,19 @@ export default function CodeViewer({
             <div className="p-5">
               <div className="rounded-lg border border-border-subtle bg-elevated p-4">
                 <div className="text-sm font-medium text-text-primary mb-2">{t.codeViewer.sourceUnavailable}</div>
-                <p className="text-sm text-text-secondary leading-relaxed">{state.error}</p>
+                <p className="text-sm text-text-secondary leading-relaxed">
+                  {state.error === CLOUD_TOKEN ? t.cloud.sourceNotUploaded : state.error}
+                </p>
+                {state.error === CLOUD_TOKEN && cloudSource && (
+                  <a
+                    href={cloudSource}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block mt-3 text-sm text-accent hover:underline"
+                  >
+                    {t.cloud.viewSource}
+                  </a>
+                )}
               </div>
             </div>
           )}
