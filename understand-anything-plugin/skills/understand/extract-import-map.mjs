@@ -855,6 +855,11 @@ function applyTsAlias(target, wildcard) {
  */
 const REQUIRE_LITERAL_RE = /\brequire\(\s*(['"])([^'"`\n]+?)\1\s*\)/g;
 
+// Dynamic import() appears in value position and in type positions
+// (`typeof import('./x')`, `import('./x').Type`). The TS extractor only emits
+// static import statements, so collect literal specifiers here as well.
+const DYNAMIC_IMPORT_LITERAL_RE = /\bimport\(\s*(['"])([^'"`\n]+?)\1\s*\)/g;
+
 /**
  * Strip JS/TS line and block comments before running text-pattern matchers.
  * Replaces with spaces (preserving offsets isn't critical here, but keeping
@@ -876,6 +881,103 @@ function extractRequireSources(content) {
   REQUIRE_LITERAL_RE.lastIndex = 0;
   while ((m = REQUIRE_LITERAL_RE.exec(stripped)) !== null) {
     sources.push(m[2]);
+  }
+  return sources;
+}
+
+/**
+ * Mark which offsets of comment-stripped JS/TS source are code, as opposed to
+ * the contents of a string or template literal. Returns a Uint8Array where a
+ * set byte means "this offset is outside any literal". Template `${...}`
+ * interpolations are code again, so each template frame tracks its current
+ * interpolation brace depth.
+ */
+function markJsCodePositions(content) {
+  const code = new Uint8Array(content.length);
+  // One frame per open template literal; `depth` is null while scanning the
+  // template's raw text and a brace count while inside `${...}`.
+  const templates = [];
+  let state = 'code';
+  let i = 0;
+  while (i < content.length) {
+    const ch = content[i];
+    if (state === 'code') {
+      code[i] = 1;
+      if (ch === "'") {
+        state = 'single';
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        state = 'double';
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        templates.push({ depth: null });
+        state = 'template';
+        i += 1;
+        continue;
+      }
+      const top = templates[templates.length - 1];
+      if (top && top.depth !== null) {
+        if (ch === '{') {
+          top.depth += 1;
+        } else if (ch === '}') {
+          if (top.depth === 0) {
+            top.depth = null;
+            state = 'template';
+          } else {
+            top.depth -= 1;
+          }
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if (state === 'single' || state === 'double') {
+      const quote = state === 'single' ? "'" : '"';
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) state = 'code';
+      i += 1;
+      continue;
+    }
+    // state === 'template'
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      templates.pop();
+      state = 'code';
+      i += 1;
+      continue;
+    }
+    if (ch === '$' && content[i + 1] === '{') {
+      const top = templates[templates.length - 1];
+      if (top) top.depth = 0;
+      state = 'code';
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+  return code;
+}
+
+function extractDynamicImportSources(content) {
+  const sources = [];
+  let m;
+  const stripped = stripJsLikeComments(content);
+  // A literal `import('./x')` inside a string or template literal is data, not
+  // a dependency edge, so only accept matches whose `import` token is code.
+  const code = markJsCodePositions(stripped);
+  DYNAMIC_IMPORT_LITERAL_RE.lastIndex = 0;
+  while ((m = DYNAMIC_IMPORT_LITERAL_RE.exec(stripped)) !== null) {
+    if (code[m.index]) sources.push(m[2]);
   }
   return sources;
 }
@@ -1951,7 +2053,7 @@ function resolveImport(imp, file, ctx) {
  */
 function extractExtraImportSources(file, content) {
   if (TS_JS_LANGS.has(file.language)) {
-    return extractRequireSources(content);
+    return [...extractRequireSources(content), ...extractDynamicImportSources(content)];
   }
   if (file.language === 'kotlin') {
     return extractKotlinSources(content);
