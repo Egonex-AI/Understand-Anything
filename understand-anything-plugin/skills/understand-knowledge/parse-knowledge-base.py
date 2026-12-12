@@ -429,7 +429,7 @@ def parse_wiki(root: Path) -> dict:
             "id": node_id,
             "type": "article",
             "name": h1 or basename,
-            "filePath": str(rel),
+            "filePath": str(md_file.relative_to(root)),
             "summary": summary or f"Wiki article: {h1 or basename}",
             "tags": tags,
             "complexity": complexity,
