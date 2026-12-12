@@ -7,12 +7,6 @@
 </p>
 
 <p align="center">
-  Understand Anything を手がけるチームから：<a href="https://www.egonex.ai/invite/UNDERSTAND"><strong>Ego をご紹介します</strong></a>。ストアを作り、あなたの代わりに売ってくれるパーソナルAIエージェントです。
-  <br />
-  作るのはあなた、売るのは Ego。無料で使えます。
-</p>
-
-<p align="center">
   <a href="https://trendshift.io/repositories/23482" target="_blank"><img src="https://trendshift.io/api/badge/repositories/23482" alt="Understand Anything | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 </p>
 
@@ -33,7 +27,6 @@
   <a href="#trae"><img src="https://img.shields.io/badge/Trae-7e22ce" alt="Trae" /></a>
   <a href="https://understand-anything.com"><img src="https://img.shields.io/badge/Homepage-d4a574" alt="ホームページ" /></a>
   <a href="https://understand-anything.com/demo/"><img src="https://img.shields.io/badge/Live_Demo-00c853" alt="ライブデモ" /></a>
-  <a href="https://egonex.ai"><img src="https://img.shields.io/badge/Understand_Anyone-egonex.ai-d4a574" alt="Understand Anyone" /></a>
 </p>
 
 <p align="center">
