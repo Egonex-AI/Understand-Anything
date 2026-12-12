@@ -11,11 +11,13 @@ const motherHomeUrl = configuredMotherSiteUrl
   : 'https://egonexai.com/#top';
 
 const navigation = {
-  home: '#top',
-  features: '#features',
-  liveDemo: '#live-demo',
-  community: '#community',
-  getStarted: '#install',
+  home: '/#top',
+  features: '/#features',
+  liveDemo: '/#live-demo',
+  community: '/#community',
+  pricing: '/pricing',
+  signIn: '/app',
+  getStarted: '/#install',
 };
 ---
 
@@ -64,9 +66,11 @@ const navigation = {
       <a href={navigation.features}>Features</a>
       <a href={navigation.liveDemo}>Live Demo</a>
       <a href={navigation.community}>Community</a>
+      <a href={navigation.pricing}>Pricing</a>
     </div>
 
     <div class="brand-desktop-actions">
+      <a class="brand-signin" href={navigation.signIn}>Sign in</a>
       <a
         class="brand-github"
         href={githubUrl}
@@ -119,6 +123,8 @@ const navigation = {
       <a href={navigation.features}>Features</a>
       <a href={navigation.liveDemo}>Live Demo</a>
       <a href={navigation.community}>Community</a>
+      <a href={navigation.pricing}>Pricing</a>
+      <a href={navigation.signIn}>Sign in</a>
 
       <div class="brand-mobile-actions">
         <a
@@ -489,6 +495,24 @@ const navigation = {
     flex: 0 0 auto;
     align-items: center;
     gap: 4px;
+  }
+
+  .brand-signin {
+    min-height: 42px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 12px;
+    border-radius: 12px;
+    color: #1a0b54;
+    font-size: 14px;
+    line-height: 1;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 180ms ease;
+  }
+
+  .brand-signin:hover {
+    background: rgba(88, 43, 232, 0.08);
   }
 
   .brand-github {

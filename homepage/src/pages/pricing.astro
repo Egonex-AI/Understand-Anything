@@ -1,0 +1,322 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Nav from '../components/Nav.astro';
+import Footer from '../components/Footer.astro';
+
+const plans = [
+  {
+    id: 'free',
+    name: 'Free',
+    price: '$0',
+    period: 'forever',
+    yearly: 'Open source, runs locally',
+    cta: { label: 'Get started', href: '/#install' },
+    features: [
+      'The full Understand Anything plugin',
+      'Unlimited local analysis with your own model',
+      'Publish public graphs with a share link',
+      'MCP access to your public graphs',
+    ],
+  },
+  {
+    id: 'pro',
+    name: 'Pro',
+    price: '$5',
+    period: 'per month',
+    yearly: 'or $48 per year',
+    cta: { label: 'Start Pro', href: '/app' },
+    highlight: true,
+    features: [
+      'Everything in Free',
+      'Private graphs',
+      'Sync graphs across your computers',
+      'Version history',
+      'Automatic updates from GitHub Actions',
+      'MCP access for your AI agents',
+    ],
+  },
+  {
+    id: 'team',
+    name: 'Team',
+    price: '$10',
+    period: 'per member / month',
+    yearly: 'or $96 per member / year',
+    cta: { label: 'Start a team', href: '/app' },
+    features: [
+      'Everything in Pro',
+      'Shared team workspace',
+      'Member and admin roles, invite links',
+      'Multi-repo views across services',
+      "MCP access for your team's agents",
+    ],
+  },
+  {
+    id: 'enterprise',
+    name: 'Enterprise',
+    price: 'Custom',
+    period: '',
+    yearly: 'Annual agreement',
+    cta: { label: 'Contact us', href: 'https://github.com/Egonex-AI/Understand-Anything/discussions' },
+    features: [
+      'Everything in Team',
+      'Single sign-on (OpenID Connect)',
+      'Audit log',
+      'Self-hosting in your own cloud',
+      'Invoice billing',
+    ],
+  },
+];
+
+const faqs = [
+  {
+    q: 'Is my source code uploaded?',
+    a: 'No. Only the knowledge graph files are uploaded. The hosted viewer links each file to your repository instead of storing it.',
+  },
+  {
+    q: 'Do I need the cloud to use Understand Anything?',
+    a: 'No. The plugin is free, open source and runs entirely on your machine. The cloud adds sharing, team workspaces and automatic updates.',
+  },
+  {
+    q: 'Who pays for the analysis?',
+    a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions. The cloud stores and serves the result.',
+  },
+  {
+    q: 'How are Team seats counted?',
+    a: 'Each member of a team workspace is one seat. Adding or removing members adjusts the subscription automatically, prorated by day.',
+  },
+  {
+    q: 'Can I cancel at any time?',
+    a: 'Yes. Manage or cancel your subscription from the billing page. Your graphs stay available as public graphs or can be deleted.',
+  },
+];
+---
+
+<Layout title="Pricing — Understand Anything">
+  <Nav />
+  <main class="pricing">
+    <section class="pricing-hero">
+      <p class="eyebrow">Understand Anything Cloud</p>
+      <h1>Share the graph with your whole team</h1>
+      <p class="lead">
+        Understand Anything stays free and open source. Cloud plans add private graphs, team workspaces,
+        multi-repo views and graphs that update on every push.
+      </p>
+    </section>
+
+    <section class="plans" aria-label="Plans">
+      {plans.map((plan) => (
+        <article class:list={['plan', { highlight: plan.highlight }]} id={plan.id}>
+          <h2>{plan.name}</h2>
+          <div class="price">
+            <span class="amount">{plan.price}</span>
+            {plan.period && <span class="period">{plan.period}</span>}
+          </div>
+          <p class="yearly">{plan.yearly}</p>
+          <a class:list={['plan-cta', { primary: plan.highlight }]} href={plan.cta.href}>{plan.cta.label}</a>
+          <ul>
+            {plan.features.map((f) => <li>{f}</li>)}
+          </ul>
+        </article>
+      ))}
+    </section>
+
+    <section class="faq" aria-label="Frequently asked questions">
+      <h2>Questions</h2>
+      {faqs.map((item) => (
+        <details>
+          <summary>{item.q}</summary>
+          <p>{item.a}</p>
+        </details>
+      ))}
+    </section>
+  </main>
+  <Footer />
+</Layout>
+
+<style>
+  .pricing {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 140px 24px 96px;
+  }
+
+  .pricing-hero {
+    text-align: center;
+    max-width: 720px;
+    margin: 0 auto 56px;
+  }
+
+  .eyebrow {
+    color: var(--accent);
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    margin: 0 0 12px;
+  }
+
+  .pricing-hero h1 {
+    font-family: var(--font-heading);
+    font-weight: 500;
+    font-size: clamp(34px, 5vw, 52px);
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    margin: 0 0 18px;
+  }
+
+  .lead {
+    color: var(--text-muted);
+    font-size: 18px;
+    line-height: 1.6;
+    margin: 0;
+  }
+
+  .plans {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .plan {
+    background: var(--surface-strong);
+    border: 1px solid var(--border-soft);
+    border-radius: 20px;
+    padding: 28px 24px;
+    box-shadow: var(--shadow-card);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .plan.highlight {
+    border-color: var(--accent);
+    box-shadow: var(--shadow-soft);
+  }
+
+  .plan h2 {
+    font-family: var(--font-heading);
+    font-weight: 500;
+    font-size: 20px;
+    margin: 0 0 14px;
+    color: var(--text);
+  }
+
+  .price {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .amount {
+    font-size: 38px;
+    font-weight: 500;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+
+  .period,
+  .yearly {
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+
+  .yearly {
+    margin: 6px 0 20px;
+  }
+
+  .plan-cta {
+    display: inline-flex;
+    justify-content: center;
+    padding: 11px 16px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    color: var(--accent-deep);
+    text-decoration: none;
+    font-size: 15px;
+    margin-bottom: 22px;
+    transition: background-color 180ms ease;
+  }
+
+  .plan-cta:hover {
+    background: var(--accent-soft);
+  }
+
+  .plan-cta.primary {
+    background: var(--gradient);
+    border-color: transparent;
+    color: #fff;
+    box-shadow: var(--egonex-button-glow);
+  }
+
+  .plan ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 10px;
+  }
+
+  .plan li {
+    color: var(--text-soft);
+    font-size: 15px;
+    line-height: 1.45;
+    padding-left: 22px;
+    position: relative;
+  }
+
+  .plan li::before {
+    content: '';
+    position: absolute;
+    left: 2px;
+    top: 7px;
+    width: 9px;
+    height: 5px;
+    border-left: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: rotate(-45deg);
+  }
+
+  .faq {
+    max-width: 760px;
+    margin: 80px auto 0;
+  }
+
+  .faq h2 {
+    font-family: var(--font-heading);
+    font-weight: 500;
+    font-size: 28px;
+    margin: 0 0 18px;
+    color: var(--text);
+  }
+
+  .faq details {
+    border-top: 1px solid var(--border-soft);
+    padding: 18px 0;
+  }
+
+  .faq summary {
+    cursor: pointer;
+    font-size: 17px;
+    color: var(--text);
+  }
+
+  .faq p {
+    color: var(--text-muted);
+    line-height: 1.6;
+    margin: 10px 0 0;
+  }
+
+  @media (max-width: 1040px) {
+    .plans {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 620px) {
+    .plans {
+      grid-template-columns: 1fr;
+    }
+
+    .pricing {
+      padding-top: 112px;
+    }
+  }
+</style>
