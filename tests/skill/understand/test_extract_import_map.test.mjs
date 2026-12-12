@@ -409,6 +409,32 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     ]);
   });
 
+  it('ignores import() text inside strings and template literals', () => {
+    projectRoot = setupTree({
+      'src/main.ts': [
+        'export const example = "import(\'./lazy\')";',
+        'export const template = `import(\'./lazy\')`;',
+        'export const docs = "call import(\'./lazy\') to load it";',
+      ].join('\n'),
+      // A dynamic import inside `${...}` is code again and remains an edge.
+      'src/interp.ts': 'export const load = () => `${import(\'./lazy\')}`;',
+      'src/lazy.ts': 'export default 1;',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: ['src/main.ts', 'src/interp.ts', 'src/lazy.ts'].map(path => ({
+        path,
+        language: 'typescript',
+        fileCategory: 'code',
+      })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual([]);
+    expect(result.output.importMap['src/interp.ts']).toEqual(['src/lazy.ts']);
+  });
+
   it('resolves per-package tsconfig paths in a monorepo without cross-package leakage', () => {
     // Two pnpm-workspace packages, each carrying its own tsconfig with its
     // own `paths`. The resolver MUST dispatch per-importer to the nearest
