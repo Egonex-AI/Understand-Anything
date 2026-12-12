@@ -429,14 +429,14 @@ export const GraphNodeSchema = z.object({
   ]),
   name: z.string(),
   filePath: z.string().optional(),
-  lineRange: z.tuple([z.number(), z.number()]).optional(),
+  lineRange: z.tuple([z.number(), z.number()]).nullable().optional(),
   summary: z.string(),
   tags: z.array(z.string()),
   complexity: z.enum(["simple", "moderate", "complex"]),
-  languageNotes: z.string().optional(),
-  domainMeta: DomainMetaSchema.optional(),
-  knowledgeMeta: KnowledgeMetaSchema.optional(),
-  figmaMeta: FigmaMetaSchema.optional(),
+  languageNotes: z.string().nullable().optional(),
+  domainMeta: DomainMetaSchema.nullable().optional(),
+  knowledgeMeta: KnowledgeMetaSchema.nullable().optional(),
+  figmaMeta: FigmaMetaSchema.nullable().optional(),
 }).passthrough();
 
 export const GraphEdgeSchema = z.object({
