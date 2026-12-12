@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import type { CodeLessonSection, CodeLessons } from "@understand-anything/core/types";
 import { useDashboardStore } from "../store";
 import { useI18n } from "../contexts/I18nContext";
+import { useTheme } from "../themes/index.ts";
 import { normalizeCodeLessons } from "../utils/codeLessons";
 
 interface CodeViewerProps {
@@ -91,6 +92,45 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const PRE_CLASS = "bg-elevated border border-border-subtle rounded-lg p-3 mb-3 overflow-x-auto text-xs font-mono";
+let mermaidId = 0;
+
+/** Draws a ```mermaid fence as SVG; shows the source instead when it does not parse. */
+function MermaidDiagram({ chart }: { chart: string }) {
+  const { preset } = useTheme();
+  const [svg, setSvg] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setFailed(false);
+    // Loaded on demand so files without diagrams never download mermaid.
+    import("mermaid")
+      .then(async ({ default: mermaid }) => {
+        // strict: mermaid sanitizes labels and blocks scripts, which makes the innerHTML below safe.
+        mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: preset.isDark ? "dark" : "default" });
+        const result = await mermaid.render(`mermaid-${++mermaidId}`, chart);
+        if (!cancelled) setSvg(result.svg);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chart, preset.isDark]);
+
+  if (failed) {
+    return (
+      <pre className={PRE_CLASS}>
+        <code>{chart}</code>
+      </pre>
+    );
+  }
+  if (!svg) return <div className="mb-3 text-xs text-text-muted">Rendering diagram…</div>;
+  return <div className="mb-3 overflow-x-auto [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
 /** Rendered markdown view for .md files, styled for the dark theme. */
 function MarkdownView({ content }: { content: string }) {
   return (
@@ -116,11 +156,15 @@ function MarkdownView({ content }: { content: string }) {
             <blockquote className="border-l-2 border-accent/40 pl-3 text-text-muted italic mb-3">{children}</blockquote>
           ),
           hr: () => <hr className="border-border-subtle my-4" />,
-          pre: ({ children }) => (
-            <pre className="bg-elevated border border-border-subtle rounded-lg p-3 mb-3 overflow-x-auto text-xs font-mono">
-              {children}
-            </pre>
-          ),
+          pre: ({ node, children }) => {
+            const code = node?.children[0];
+            const classes = code?.type === "element" ? code.properties.className : undefined;
+            if (code?.type === "element" && Array.isArray(classes) && classes.includes("language-mermaid")) {
+              const chart = code.children.map((c) => (c.type === "text" ? c.value : "")).join("");
+              return <MermaidDiagram chart={chart} />;
+            }
+            return <pre className={PRE_CLASS}>{children}</pre>;
+          },
           code: ({ className, children }) => {
             const isInline = !className && !String(children).includes("\n");
             return isInline ? (
