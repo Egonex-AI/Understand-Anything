@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="../README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja-JP.md">日本語</a> | <a href="README.ko-KR.md">한국어</a> | <a href="README.es-ES.md">Español</a> | <a href="README.tr-TR.md">Türkçe</a> | <a href="README.ru-RU.md">Русский</a> | <a href="README.vi-VN.md">Tiếng Việt</a>
+  <a href="../README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja-JP.md">日本語</a> | <a href="README.ko-KR.md">한국어</a> | <a href="README.es-ES.md">Español</a> | <a href="README.tr-TR.md">Türkçe</a> | <a href="README.ru-RU.md">Русский</a> | <a href="README.vi-VN.md">Tiếng Việt</a> | <a href="README.pt-BR.md">Português (Brasil)</a>
 </p>
 
 <p align="center">
@@ -122,7 +122,7 @@ Pipeline đa tác nhân quét dự án của bạn, trích xuất mọi tệp, h
 # Tạo nội dung tiếng Trung (知识图节点描述和 Dashboard UI)
 /understand --language zh
 
-# Các ngôn ngữ hỗ trợ: en (mặc định), zh, zh-TW, ja, ko, ru, vi
+# Các ngôn ngữ hỗ trợ: en (mặc định), zh, zh-TW, ja, ko, ru, vi, pt-BR
 ```
 
 Ở **lần chạy đầu tiên** trong một dự án — khi bạn không truyền `--language` và chưa có ngôn ngữ nào được lưu — `/understand` sẽ phát hiện ngôn ngữ bạn đang trò chuyện. Nếu không phải tiếng Anh, nó sẽ hỏi bạn xác nhận (hoặc ghi đè) trước khi tạo nội dung; các cuộc trò chuyện tiếng Anh không bị ảnh hưởng. Lựa chọn của bạn được lưu vào `.ua/config.json` và tái sử dụng trong mọi lần chạy sau.
