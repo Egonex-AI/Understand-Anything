@@ -3,320 +3,552 @@ import Layout from '../layouts/Layout.astro';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 
+const contact = 'mailto:support@egonex.ai?subject=Understand%20Anything%20Enterprise';
+
 const plans = [
   {
     id: 'free',
     name: 'Free',
-    price: '$0',
-    period: 'forever',
-    yearly: 'Open source, runs locally',
-    cta: { label: 'Get started', href: '/#install' },
-    features: [
-      'The full Understand Anything plugin',
-      'Unlimited local analysis with your own model',
-      'Publish public graphs with a share link',
-      'MCP access to your public graphs',
-    ],
+    blurb: 'The open-source plugin, plus public graphs in the cloud.',
+    month: '$0',
+    year: '$0',
+    unit: 'forever',
+    unitYear: 'forever',
+    note: 'No account needed to run locally',
+    cta: { label: 'Install the plugin', href: '/#install', style: 'btn-outline' },
+    features: ['The full Understand Anything plugin', 'Unlimited local analysis with your own model', 'Public graphs with share links', 'Hosted MCP for public graphs'],
   },
   {
     id: 'pro',
     name: 'Pro',
-    price: '$5',
-    period: 'per month',
-    yearly: 'or $48 per year',
-    cta: { label: 'Start Pro', href: '/app' },
-    highlight: true,
-    features: [
-      'Everything in Free',
-      'Private graphs',
-      'Sync graphs across your computers',
-      'Version history',
-      'Automatic updates from GitHub Actions',
-      'MCP access for your AI agents',
-    ],
+    blurb: 'Private graphs for individual developers.',
+    month: '$5',
+    year: '$4',
+    unit: 'per month',
+    unitYear: 'per month, billed $48 yearly',
+    note: 'Billed monthly',
+    cta: { label: 'Start Pro', href: '/app', style: 'btn-outline' },
+    features: ['Everything in Free', 'Private graphs', 'Sync graphs across your computers', 'Automatic updates from GitHub Actions', 'Hosted MCP for your agents'],
   },
   {
     id: 'team',
     name: 'Team',
-    price: '$10',
-    period: 'per member / month',
-    yearly: 'or $96 per member / year',
-    cta: { label: 'Start a team', href: '/app' },
-    features: [
-      'Everything in Pro',
-      'Shared team workspace',
-      'Member and admin roles, invite links',
-      'Multi-repo views across services',
-      "MCP access for your team's agents",
-    ],
+    blurb: 'One shared, private map for the whole team.',
+    month: '$10',
+    year: '$8',
+    unit: 'per member / month',
+    unitYear: 'per member / month, billed $96 yearly',
+    note: 'Billed monthly',
+    cta: { label: 'Start a team', href: '/app', style: 'btn-primary' },
+    highlight: true,
+    features: ['Everything in Pro', 'Shared team workspace', 'Admin and member roles, invite links', 'Multi-repo views across services', "Hosted MCP for your team's agents"],
   },
   {
     id: 'enterprise',
     name: 'Enterprise',
-    price: 'Custom',
-    period: '',
-    yearly: 'Annual agreement',
-    cta: { label: 'Contact us', href: 'https://github.com/Egonex-AI/Understand-Anything/discussions' },
-    features: [
-      'Everything in Team',
-      'Single sign-on (OpenID Connect)',
-      'Audit log',
-      'Self-hosting in your own cloud',
-      'Invoice billing',
+    blurb: 'Security, control and your own infrastructure.',
+    month: 'Custom',
+    year: 'Custom',
+    unit: '',
+    unitYear: '',
+    note: 'Annual agreement',
+    cta: { label: 'Contact us', href: contact, style: 'btn-outline' },
+    features: ['Everything in Team', 'Single sign-on (OpenID Connect)', 'Audit log', 'Self-hosting in your own cloud', 'Invoice billing'],
+  },
+];
+
+type Cell = boolean | string;
+const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
+  {
+    group: 'Graphs',
+    rows: [
+      ['Open-source plugin, runs locally', true, true, true, true],
+      ['Public graphs with share links', true, true, true, true],
+      ['Private graphs', false, true, true, true],
+      ['Version history', '20 versions', '20 versions', '20 versions', 'Custom'],
+      ['Automatic updates from GitHub Actions', true, true, true, true],
+      ['Hosted MCP for agents', 'Public graphs', true, true, true],
     ],
+  },
+  {
+    group: 'Collaboration',
+    rows: [
+      ['Shared team workspace', false, false, true, true],
+      ['Admin and member roles, invite links', false, false, true, true],
+      ['Multi-repo views', false, false, true, true],
+    ],
+  },
+  {
+    group: 'Security and admin',
+    rows: [
+      ['Single sign-on (OpenID Connect)', false, false, false, true],
+      ['Audit log', false, false, false, true],
+      ['Self-hosting', false, false, false, true],
+      ['Invoice billing', false, false, false, true],
+    ],
+  },
+  {
+    group: 'Support',
+    rows: [['Support', 'Community', 'Email', 'Email', 'Priority']],
   },
 ];
 
 const faqs = [
-  {
-    q: 'Is my source code uploaded?',
-    a: 'No. Only the knowledge graph files are uploaded. The hosted viewer links each file to your repository instead of storing it.',
-  },
-  {
-    q: 'Do I need the cloud to use Understand Anything?',
-    a: 'No. The plugin is free, open source and runs entirely on your machine. The cloud adds sharing, team workspaces and automatic updates.',
-  },
-  {
-    q: 'Who pays for the analysis?',
-    a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions. The cloud stores and serves the result.',
-  },
-  {
-    q: 'How are Team seats counted?',
-    a: 'Each member of a team workspace is one seat. Adding or removing members adjusts the subscription automatically, prorated by day.',
-  },
-  {
-    q: 'Can I cancel at any time?',
-    a: 'Yes. Manage or cancel your subscription from the billing page. Your graphs stay available as public graphs or can be deleted.',
-  },
+  { q: 'Is my source code uploaded?', a: 'No. Only the knowledge graph files are uploaded. The hosted viewer links each file to your repository at the analyzed commit instead of storing it.' },
+  { q: 'Do I need the cloud to use Understand Anything?', a: 'No. The plugin is free, open source and runs entirely on your machine. The cloud adds private sharing, team workspaces, hosted MCP and automatic updates.' },
+  { q: 'Who pays for the analysis?', a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions. The cloud stores and serves the result, which is why the plans cost what they do.' },
+  { q: 'How are Team seats counted?', a: 'Each member of a team workspace is one seat. Adding or removing members adjusts the subscription automatically, prorated by day.' },
+  { q: 'Can I cancel at any time?', a: 'Yes. Manage or cancel from the billing page in your workspace. Your plan stays active until the end of the period you paid for.' },
+  { q: 'Can we run it on our own infrastructure?', a: 'Yes. Enterprise includes a self-hosted build that runs on Docker with your own database and storage, plus single sign-on and an audit log.' },
 ];
 ---
 
-<Layout title="Pricing — Understand Anything">
-  <Nav />
-  <main class="pricing">
-    <section class="pricing-hero">
-      <p class="eyebrow">Understand Anything Cloud</p>
-      <h1>Share the graph with your whole team</h1>
-      <p class="lead">
-        Understand Anything stays free and open source. Cloud plans add private graphs, team workspaces,
-        multi-repo views and graphs that update on every push.
+<Layout title="Pricing — Understand Anything" description="Free and open source. Pro and Team plans add private graphs, shared workspaces and hosted MCP.">
+  <Nav active="pricing" />
+  <main>
+    <section class="head container">
+      <span class="label">Pricing</span>
+      <h1>Free and open source.<br /><span class="accent">Cloud when your team needs it.</span></h1>
+      <p class="lede">
+        The plugin will always be free. Paid plans host your graphs privately, keep them current and share them
+        with your team and your agents.
       </p>
+      <div class="toggle" role="radiogroup" aria-label="Billing period">
+        <button type="button" role="radio" aria-checked="true" data-period="month">Monthly</button>
+        <button type="button" role="radio" aria-checked="false" data-period="year">Yearly <em>−20%</em></button>
+      </div>
     </section>
 
-    <section class="plans" aria-label="Plans">
-      {plans.map((plan) => (
-        <article class:list={['plan', { highlight: plan.highlight }]} id={plan.id}>
-          <h2>{plan.name}</h2>
-          <div class="price">
-            <span class="amount">{plan.price}</span>
-            {plan.period && <span class="period">{plan.period}</span>}
+    <section class="container plans" data-period-root data-period="month">
+      {plans.map((p) => (
+        <article class:list={['plan', { hl: p.highlight }]} id={p.id}>
+          <div class="plan-top">
+            <span class="plan-name">{p.name}</span>
+            {p.highlight && <span class="chip">For teams</span>}
           </div>
-          <p class="yearly">{plan.yearly}</p>
-          <a class:list={['plan-cta', { primary: plan.highlight }]} href={plan.cta.href}>{plan.cta.label}</a>
+          <p class="blurb">{p.blurb}</p>
+          <div class="price">
+            <span class="amt m">{p.month}</span>
+            <span class="amt y">{p.year}</span>
+            <span class="unit m">{p.unit}</span>
+            <span class="unit y">{p.unitYear}</span>
+          </div>
+          <a class={`btn ${p.cta.style} cta`} href={p.cta.href}>{p.cta.label}</a>
           <ul>
-            {plan.features.map((f) => <li>{f}</li>)}
+            {p.features.map((f) => <li>{f}</li>)}
           </ul>
         </article>
       ))}
     </section>
 
-    <section class="faq" aria-label="Frequently asked questions">
+    <section class="container compare">
+      <h2>Compare plans</h2>
+      <div class="table-wrap panel">
+        <table>
+          <thead>
+            <tr>
+              <th></th>
+              {plans.map((p) => <th class:list={{ hl: p.highlight }}>{p.name}</th>)}
+            </tr>
+          </thead>
+          {table.map((g) => (
+            <tbody>
+              <tr class="group"><th colspan="5">{g.group}</th></tr>
+              {g.rows.map(([label, ...cells]) => (
+                <tr>
+                  <th scope="row">{label}</th>
+                  {cells.map((c, i) => (
+                    <td class:list={{ hl: plans[i].highlight }}>
+                      {c === true ? <span class="yes" aria-label="Included">✓</span> : c === false ? <span class="no" aria-label="Not included">—</span> : <span class="txt">{c}</span>}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          ))}
+        </table>
+      </div>
+    </section>
+
+    <section class="container sponsor">
+      <div class="panel sponsor-box">
+        <div>
+          <span class="label plain">Open source</span>
+          <h3>Rather support the project directly?</h3>
+          <p>Sponsorships keep the plugin free for everyone and fund new analyzers and integrations.</p>
+        </div>
+        <a class="btn btn-outline" href="https://github.com/sponsors/Egonex-AI" target="_blank" rel="noopener noreferrer">♥ Sponsor on GitHub</a>
+      </div>
+    </section>
+
+    <section class="container faq">
       <h2>Questions</h2>
-      {faqs.map((item) => (
-        <details>
-          <summary>{item.q}</summary>
-          <p>{item.a}</p>
-        </details>
-      ))}
+      <div class="faq-list">
+        {faqs.map((f) => (
+          <details>
+            <summary>{f.q}</summary>
+            <p>{f.a}</p>
+          </details>
+        ))}
+      </div>
     </section>
   </main>
   <Footer />
 </Layout>
 
+<script>
+  const root = document.querySelector<HTMLElement>('[data-period-root]');
+  document.querySelectorAll<HTMLButtonElement>('[data-period]').forEach((b) => {
+    if (!b.matches('button')) return;
+    b.addEventListener('click', () => {
+      const period = b.dataset.period || 'month';
+      root?.setAttribute('data-period', period);
+      document.querySelectorAll('button[data-period]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+    });
+  });
+</script>
+
 <style>
-  .pricing {
-    max-width: 1180px;
-    margin: 0 auto;
-    padding: 140px 24px 96px;
-  }
-
-  .pricing-hero {
+  .head {
     text-align: center;
-    max-width: 720px;
-    margin: 0 auto 56px;
+    padding-top: 72px;
+    padding-bottom: 48px;
+    max-width: 1040px;
   }
 
-  .eyebrow {
-    color: var(--accent);
-    font-size: 14px;
-    letter-spacing: 0.04em;
-    margin: 0 0 12px;
+  h1 {
+    margin-top: 20px;
+    font-size: clamp(2.5rem, 6vw, 4.4rem);
+    line-height: 1.02;
   }
 
-  .pricing-hero h1 {
-    font-family: var(--font-heading);
-    font-weight: 500;
-    font-size: clamp(34px, 5vw, 52px);
-    line-height: 1.08;
-    letter-spacing: -0.02em;
-    color: var(--text);
-    margin: 0 0 18px;
+  .lede {
+    margin: 22px auto 0;
+    max-width: 600px;
+    color: var(--text-secondary);
+    font-size: 1.08rem;
   }
 
-  .lead {
-    color: var(--text-muted);
-    font-size: 18px;
-    line-height: 1.6;
-    margin: 0;
+  .toggle {
+    display: inline-flex;
+    gap: 2px;
+    margin-top: 34px;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--line-neutral);
+    background: rgba(255, 255, 255, 0.025);
   }
 
+  .toggle button {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.9rem;
+    padding: 7px 16px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+
+  .toggle button[aria-checked='true'] {
+    background: rgba(212, 165, 116, 0.16);
+    color: var(--accent-bright);
+  }
+
+  .toggle em {
+    font-style: normal;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--node-function);
+    margin-left: 4px;
+  }
+
+  /* Plans */
   .plans {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    max-width: 1240px;
   }
 
   .plan {
-    background: var(--surface-strong);
-    border: 1px solid var(--border-soft);
-    border-radius: 20px;
-    padding: 28px 24px;
-    box-shadow: var(--shadow-card);
     display: flex;
     flex-direction: column;
+    padding: 24px 22px 26px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, #161616, #111);
+    border: 1px solid var(--line-neutral);
   }
 
-  .plan.highlight {
-    border-color: var(--accent);
-    box-shadow: var(--shadow-soft);
+  .plan.hl {
+    border-color: rgba(212, 165, 116, 0.5);
+    background: linear-gradient(180deg, rgba(212, 165, 116, 0.09), #121212 55%);
+    box-shadow: 0 30px 80px -40px rgba(212, 165, 116, 0.5);
   }
 
-  .plan h2 {
-    font-family: var(--font-heading);
-    font-weight: 500;
-    font-size: 20px;
-    margin: 0 0 14px;
-    color: var(--text);
+  .plan-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .plan-name {
+    font-family: var(--font-serif);
+    font-size: 1.6rem;
+  }
+
+  .chip {
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+    color: var(--accent-bright);
+    background: rgba(212, 165, 116, 0.14);
+  }
+
+  .blurb {
+    margin-top: 6px;
+    min-height: 3em;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
   }
 
   .price {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
+    margin-top: 20px;
+    min-height: 86px;
   }
 
-  .amount {
-    font-size: 38px;
-    font-weight: 500;
+  .amt {
+    display: block;
+    font-family: var(--font-serif);
+    font-size: 3rem;
+    line-height: 1;
     color: var(--text);
-    letter-spacing: -0.02em;
   }
 
-  .period,
-  .yearly {
+  .hl .amt {
+    color: var(--accent-bright);
+  }
+
+  .unit {
+    display: block;
+    margin-top: 8px;
+    font-size: 0.8rem;
     color: var(--text-muted);
-    font-size: 14px;
   }
 
-  .yearly {
-    margin: 6px 0 20px;
+  [data-period='month'] .y,
+  [data-period='year'] .m {
+    display: none;
   }
 
-  .plan-cta {
-    display: inline-flex;
-    justify-content: center;
-    padding: 11px 16px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    color: var(--accent-deep);
-    text-decoration: none;
-    font-size: 15px;
-    margin-bottom: 22px;
-    transition: background-color 180ms ease;
-  }
-
-  .plan-cta:hover {
-    background: var(--accent-soft);
-  }
-
-  .plan-cta.primary {
-    background: var(--gradient);
-    border-color: transparent;
-    color: #fff;
-    box-shadow: var(--egonex-button-glow);
+  .cta {
+    width: 100%;
+    margin-top: 18px;
   }
 
   .plan ul {
     list-style: none;
-    padding: 0;
-    margin: 0;
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line-neutral);
     display: grid;
     gap: 10px;
   }
 
   .plan li {
-    color: var(--text-soft);
-    font-size: 15px;
-    line-height: 1.45;
-    padding-left: 22px;
     position: relative;
+    padding-left: 22px;
+    font-size: 0.88rem;
+    color: var(--text-secondary);
   }
 
   .plan li::before {
     content: '';
     position: absolute;
     left: 2px;
-    top: 7px;
-    width: 9px;
-    height: 5px;
-    border-left: 2px solid var(--accent);
-    border-bottom: 2px solid var(--accent);
-    transform: rotate(-45deg);
+    top: 0.5em;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px solid var(--accent);
   }
 
-  .faq {
-    max-width: 760px;
-    margin: 80px auto 0;
+  .plan li:first-child {
+    color: var(--text);
   }
 
+  /* Compare */
+  .compare,
+  .faq,
+  .sponsor {
+    margin-top: 110px;
+    max-width: 1100px;
+  }
+
+  .compare h2,
   .faq h2 {
-    font-family: var(--font-heading);
-    font-weight: 500;
-    font-size: 28px;
-    margin: 0 0 18px;
+    text-align: center;
+    margin-bottom: 34px;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 680px;
+    font-size: 0.9rem;
+  }
+
+  th,
+  td {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--line-neutral);
+    text-align: center;
+  }
+
+  thead th {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: 1.15rem;
     color: var(--text);
+    padding-top: 20px;
   }
 
-  .faq details {
-    border-top: 1px solid var(--border-soft);
-    padding: 18px 0;
+  tbody th[scope='row'] {
+    text-align: left;
+    font-weight: 400;
+    color: var(--text-secondary);
   }
 
-  .faq summary {
-    cursor: pointer;
-    font-size: 17px;
-    color: var(--text);
+  .group th {
+    text-align: left;
+    padding-top: 26px;
+    font-family: var(--font-mono);
+    font-weight: 400;
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
   }
 
-  .faq p {
+  td.hl,
+  th.hl {
+    background: rgba(212, 165, 116, 0.05);
+  }
+
+  .yes {
+    color: var(--accent);
+    font-size: 1rem;
+  }
+
+  .no {
+    color: #3a3530;
+  }
+
+  .txt {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+  }
+
+  /* Sponsor */
+  .sponsor-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 28px 30px;
+  }
+
+  .sponsor-box .label {
     color: var(--text-muted);
-    line-height: 1.6;
-    margin: 10px 0 0;
   }
 
-  @media (max-width: 1040px) {
+  .sponsor-box h3 {
+    margin-top: 8px;
+    font-size: 1.6rem;
+  }
+
+  .sponsor-box p {
+    margin-top: 6px;
+    color: var(--text-secondary);
+    font-size: 0.93rem;
+  }
+
+  /* FAQ */
+  .faq-list {
+    max-width: 760px;
+    margin: 0 auto;
+    border-top: 1px solid var(--line-neutral);
+  }
+
+  details {
+    border-bottom: 1px solid var(--line-neutral);
+  }
+
+  summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 20px 36px 20px 0;
+    position: relative;
+    font-size: 1.02rem;
+    color: var(--text);
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    content: '+';
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-family: var(--font-mono);
+    color: var(--accent);
+    font-size: 1.1rem;
+    transition: transform 0.2s ease;
+  }
+
+  details[open] summary::after {
+    transform: translateY(-50%) rotate(45deg);
+  }
+
+  details p {
+    padding: 0 0 22px;
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    max-width: 680px;
+  }
+
+  main {
+    padding-bottom: 120px;
+  }
+
+  @media (max-width: 1100px) {
     .plans {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: 1fr 1fr;
     }
   }
 
-  @media (max-width: 620px) {
+  @media (max-width: 640px) {
     .plans {
       grid-template-columns: 1fr;
     }
 
-    .pricing {
-      padding-top: 112px;
+    .sponsor-box {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .head {
+      padding-top: 48px;
     }
   }
 </style>

@@ -1,113 +1,90 @@
 ---
 const features = [
-  {
-    icon: '◈',
-    title: 'Interactive Knowledge Graph',
-    description: 'Explorable graph with hierarchical drill-down, smart layout, and community clustering.',
-  },
-  {
-    icon: '⬡',
-    title: 'Beyond Code Analysis',
-    description: 'Dockerfiles, Terraform, SQL, Markdown, and 26+ file types in one unified graph.',
-  },
-  {
-    icon: '⊘',
-    title: 'Smart Filtering & Search',
-    description: 'Filter by type, complexity, or layer. Fuzzy and semantic search to find anything.',
-  },
-  {
-    icon: '⎙',
-    title: 'Export & Share',
-    description: 'High-quality PNG, SVG, or filtered JSON for docs, presentations, or analysis.',
-  },
-  {
-    icon: '⟿',
-    title: 'Dependency Path Finder',
-    description: 'Shortest path between any two components. See how your system connects.',
-  },
-  {
-    icon: '⟐',
-    title: 'Guided Tours & Onboarding',
-    description: 'AI-generated walkthroughs that teach the codebase step by step.',
-  },
+  { k: 'Graph', c: '#4a7c9b', t: 'Interactive knowledge graph', d: 'An explorable graph with hierarchical drill-down, smart layout and community clustering.' },
+  { k: 'Coverage', c: '#5eead4', t: 'Beyond code analysis', d: 'Dockerfiles, Terraform, SQL, Markdown and 26+ file types in one unified graph.' },
+  { k: 'Search', c: '#5a9e6f', t: 'Smart filtering and search', d: 'Filter by type, complexity or layer. Fuzzy and semantic search find anything.' },
+  { k: 'Export', c: '#c9a06c', t: 'Export and share', d: 'High-quality PNG, SVG or filtered JSON for docs, presentations or analysis.' },
+  { k: 'Paths', c: '#8b6fb0', t: 'Dependency path finder', d: 'The shortest path between any two components. See how your system connects.' },
+  { k: 'Tours', c: '#b07a8a', t: 'Guided tours and onboarding', d: 'AI-generated walkthroughs that teach the codebase step by step.' },
 ];
 ---
 
-<section class="features" id="features">
-  <div class="features-grid">
-    {features.map((f, i) => (
-      <div class={`feature-card reveal reveal-delay-${(i % 2) + 1}`}>
-        <span class="feature-icon grad">{f.icon}</span>
-        <div class="feature-body">
-          <h3 class="feature-title">{f.title}</h3>
-          <p class="feature-desc">{f.description}</p>
-        </div>
-      </div>
-    ))}
+<section class="section" id="features">
+  <div class="container">
+    <div class="section-head">
+      <span class="label reveal">Features</span>
+      <h2 class="reveal reveal-d1">Everything you need to <span class="accent">learn</span> a codebase.</h2>
+    </div>
+    <div class="grid">
+      {features.map((f, i) => (
+        <article class:list={['card', 'reveal', `reveal-d${(i % 3) + 1}`]} style={`--c:${f.c}`}>
+          <div class="card-meta"><span>{f.k}</span><span>{String(i + 1).padStart(2, '0')}</span></div>
+          <h3>{f.t}</h3>
+          <p>{f.d}</p>
+        </article>
+      ))}
+    </div>
   </div>
 </section>
 
 <style>
-  .features {
-    padding: 4rem 2rem 8rem;
-    max-width: 1000px;
-    margin: 0 auto;
-  }
-
-  .features-grid {
+  .grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 1.5rem;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
   }
 
-  .feature-card {
+  .card {
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--line-neutral);
+    border-left: 2px solid var(--c);
+    border-radius: 10px;
+    padding: 22px 22px 24px;
+    transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(212, 165, 116, 0.25);
+    border-left-color: var(--c);
+    box-shadow: 0 20px 50px -30px rgba(212, 165, 116, 0.35);
+  }
+
+  .card-meta {
     display: flex;
-    align-items: flex-start;
-    gap: 1.25rem;
-    background: rgba(255, 255, 255, 0.68);
-    border: 1px solid rgba(232, 225, 255, 0.85);
-    border-radius: 22px;
-    padding: 2rem;
-    box-shadow: var(--shadow-card);
-    backdrop-filter: blur(18px) saturate(1.12);
-    transition: border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--c);
   }
 
-  .feature-card:hover {
-    border-color: rgba(88, 43, 232, 0.24);
-    box-shadow: 0 22px 54px rgba(88, 43, 232, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-    transform: translateY(-3px);
-  }
-
-  .feature-icon {
-    font-size: 2rem;
-    line-height: 1;
-    flex-shrink: 0;
-  }
-
-  .feature-body {
-    min-width: 0;
-  }
-
-  .feature-title {
-    font-family: var(--font-heading);
-    font-size: 1.2rem;
-    color: var(--text);
-    font-weight: 760;
-    margin-bottom: 0.5rem;
-  }
-
-  .feature-desc {
-    font-size: 0.95rem;
+  .card-meta span:last-child {
     color: var(--text-muted);
-    line-height: 1.6;
   }
 
-  @media (max-width: 768px) {
-    .features { padding: 2rem 1rem 6rem; }
-    .features-grid {
+  .card h3 {
+    margin-top: 14px;
+    font-size: 1.35rem;
+  }
+
+  .card p {
+    margin-top: 8px;
+    color: var(--text-secondary);
+    font-size: 0.93rem;
+  }
+
+  @media (max-width: 900px) {
+    .grid {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .grid {
       grid-template-columns: 1fr;
-      gap: 1rem;
     }
   }
 </style>
