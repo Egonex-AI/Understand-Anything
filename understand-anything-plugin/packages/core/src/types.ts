@@ -136,6 +136,21 @@ export interface ProjectMeta {
 }
 
 // Root KnowledgeGraph
+export interface AnalysisFailure {
+  stage: "file-analysis" | "structure" | "call-graph" | "architecture" | "tour" | "review";
+  filePath?: string;
+  message: string;
+}
+
+export interface AnalysisReport {
+  version: 1;
+  runId: string;
+  status: "complete" | "partial";
+  expectedFiles: string[];
+  completedFiles: string[];
+  failures: AnalysisFailure[];
+}
+
 export interface KnowledgeGraph {
   version: string;
   kind?: "codebase" | "knowledge" | "design";
@@ -144,6 +159,7 @@ export interface KnowledgeGraph {
   edges: GraphEdge[];
   layers: Layer[];
   tour: TourStep[];
+  analysis?: AnalysisReport;
 }
 
 // Theme configuration (for dashboard customization)
