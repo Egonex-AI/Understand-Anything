@@ -119,7 +119,7 @@ Read `$UA_DIR/tmp/ua-file-extract-results-<batchIndex>.json`. The output format 
 }
 ```
 
-**Read failures are not skips.** `filesSkipped` lists every batch file that produced no result, including benign cases (`.wasm`, `.sln`, `.xaml` — no registered parser). `filesUnreadable` is the subset that could not be read from disk at all (`[{ "path": ..., "code": "ENOENT" }]`). A non-empty `filesUnreadable` means the paths are wrong, not the code — most often a `projectRoot` that does not resolve. When it is non-empty the script also writes a note to stderr, and when *every* file in the batch is unreadable it exits non-zero (per Step 2, report that as a hard failure). Never treat an unreadable file as "unsupported language" and never emit a bare stub node for it: report the failure instead.
+**Check extraction outcomes.** Require exit code 0 and a result from this invocation. `analysisStatus: partial` includes `failures` with `stage`, `filePath`, and the parser's error message. Retain successful results and report failed files to the orchestrator. Do not emit nodes for failed files. `filesSkipped` contains readable files without a registered parser; analyze those through direct source reading. Read failures stop extraction because the scanned source snapshot is unavailable. `scriptCompleted` only confirms the script finished; it does not establish complete analysis coverage.
 
 **Non-code structural fields.** For `config`, `docs`, `data`, `infra`, and `markup` files, the script may also populate any of the following arrays. Treat each entry as a potential sub-file node and emit a corresponding `<prefix>:<path>:<name>` node in your output if it meets the significance filter:
 
@@ -327,13 +327,17 @@ You MUST use these exact prefixes for node IDs:
 | Config | `config:<relative-path>` | `config:tsconfig.json` |
 | Document | `document:<relative-path>` | `document:README.md` |
 | Service | `service:<relative-path>` | `service:Dockerfile` |
-| Table | `table:<relative-path>:<table-name>` | `table:migrations/001.sql:users` |
-| Endpoint | `endpoint:<relative-path>:<endpoint-name>` | `endpoint:api/openapi.yaml:/users` |
+| SQL whole file | `table:<relative-path>` | `table:migrations/001.sql` |
+| Named table | `table:<relative-path>:<table-name>` | `table:migrations/001.sql:users` |
+| API specification whole file | `endpoint:<relative-path>` | `endpoint:api/openapi.yaml` |
+| Named endpoint | `endpoint:<relative-path>:<endpoint-name>` | `endpoint:api/openapi.yaml:/users` |
 | Pipeline | `pipeline:<relative-path>` | `pipeline:.github/workflows/ci.yml` |
 | Schema | `schema:<relative-path>` | `schema:schema.graphql` |
 | Resource | `resource:<relative-path>` | `resource:main.tf` |
 
 **Scope restriction:** Only produce node types listed above. The `module:` and `concept:` node types are reserved for higher-level analysis and MUST NOT be created by this agent.
+
+Every completed file requires exactly one canonical whole-file node with ID `<type>:<relative-path>` and matching `filePath`, including SQL and OpenAPI files. Emit named tables/endpoints as separate child nodes with the same `filePath` and a `contains` edge from their whole-file node. A named child alone does not account for file coverage.
 
 > **WARNING:** Node IDs MUST use the exact prefix formats shown above. Do NOT prefix IDs with the project name (e.g., `my-project:file:src/foo.ts` is WRONG). Do NOT use bare file paths without a type prefix (e.g., `src/foo.ts` is WRONG). Invalid IDs will be auto-corrected during assembly, which may cause unexpected edge rewiring.
 
@@ -526,6 +530,6 @@ For each file written, verify:
 If validation fails on a part, do NOT silently rebuild. Respond with an explicit error stating which part failed, which edge(s) failed validation, and why. The dispatching session can then retry.
 
 **Step F — Record completion and respond.**
-For a full-analysis dispatch, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>` for every assigned batch after writing all of its parts. Use the skill directory supplied by the dispatcher. A single output has partCount 1. The command must succeed before reporting completion; missing files or parts stop the batch. Incremental dispatches use their symbol-validation gate instead.
+For a full-analysis dispatch with no failures, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>` for every assigned batch after writing all of its parts. Use the skill directory supplied by the dispatcher. A single output has partCount 1. If any assigned file failed, report the failure list and successful output parts to the orchestrator for its one retry and partial-completion protocol. Do not claim complete coverage. Incremental dispatches use their symbol-validation gate and per-file failure records instead.
 
 Respond with a brief text summary: parts written, total nodes/edges, and completion status for every batch. Do not include JSON content in the response.

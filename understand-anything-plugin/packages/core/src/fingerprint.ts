@@ -39,7 +39,7 @@ export interface FileFingerprint {
   hasStructuralAnalysis: boolean;
 }
 
-export const FINGERPRINT_ANALYSIS_POLICY = "content-v1";
+export const FINGERPRINT_ANALYSIS_POLICY = "raw-bytes-v2";
 
 export interface FingerprintStore {
   version: "1.0.0";
@@ -80,7 +80,7 @@ export interface ChangeAnalysis {
 /**
  * Compute SHA-256 content hash for a file's content.
  */
-export function contentHash(content: string): string {
+export function contentHash(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
@@ -91,7 +91,7 @@ export function contentHash(content: string): string {
  */
 export function extractFileFingerprint(
   filePath: string,
-  content: string,
+  content: string | Buffer,
   analysis: StructuralAnalysis,
 ): FileFingerprint {
   const hash = contentHash(content);
@@ -121,7 +121,7 @@ export function extractFileFingerprint(
 
   const exports = analysis.exports.map((e) => e.name);
 
-  const totalLines = content.split("\n").length;
+  const totalLines = content.toString().split("\n").length;
 
   return {
     filePath,
@@ -323,22 +323,23 @@ export function buildFingerprintStore(
     const absolutePath = join(projectDir, filePath);
     if (!existsSync(absolutePath)) continue;
 
-    const content = readFileSync(absolutePath, "utf-8");
-    const analysis = registry.analyzeFile(filePath, content);
+    const bytes = readFileSync(absolutePath);
+    const content = bytes.toString();
     let fingerprintCoversAnalysis = true;
     if (options.structuralFingerprintLanguages !== undefined) {
       const language = registry.getLanguageForFile(filePath);
       fingerprintCoversAnalysis =
         language !== null && options.structuralFingerprintLanguages.has(language);
     }
+    const analysis = fingerprintCoversAnalysis ? registry.analyzeFile(filePath, content) : null;
 
     if (analysis && fingerprintCoversAnalysis) {
-      files[filePath] = extractFileFingerprint(filePath, content, analysis);
+      files[filePath] = extractFileFingerprint(filePath, bytes, analysis);
     } else {
       // No tree-sitter support: content hash only (conservative)
       files[filePath] = {
         filePath,
-        contentHash: contentHash(content),
+        contentHash: contentHash(bytes),
         functions: [],
         classes: [],
         imports: [],
@@ -405,18 +406,19 @@ export function analyzeChanges(
     }
 
     // File exists in both — compare fingerprints
-    const content = readFileSync(absolutePath, "utf-8");
+    const bytes = readFileSync(absolutePath);
+    const content = bytes.toString();
     const analysis = registry.analyzeFile(filePath, content);
     const oldFp = existingStore.files[filePath];
 
     let newFp: FileFingerprint;
     if (analysis) {
-      newFp = extractFileFingerprint(filePath, content, analysis);
+      newFp = extractFileFingerprint(filePath, bytes, analysis);
     } else {
       // No tree-sitter support: content hash only
       newFp = {
         filePath,
-        contentHash: contentHash(content),
+        contentHash: contentHash(bytes),
         functions: [],
         classes: [],
         imports: [],

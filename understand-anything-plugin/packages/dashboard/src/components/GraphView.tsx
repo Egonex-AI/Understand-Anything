@@ -53,6 +53,7 @@ import {
 import { deriveContainers } from "../utils/containers";
 import type { DerivedContainer } from "../utils/containers";
 import { computeLayerStats } from "../utils/layerStats";
+import { ungroupedOverview } from "../utils/ungroupedOverview";
 
 const nodeTypes = {
   custom: CustomNode,
@@ -238,6 +239,7 @@ function SelectedNodeFitView() {
 
 function useOverviewGraph() {
   const graph = useDashboardStore((s) => s.graph);
+  const selectNode = useDashboardStore((s) => s.selectNode);
   const nodesById = useDashboardStore((s) => s.nodesById);
   const nodeIdToLayerId = useDashboardStore((s) => s.nodeIdToLayerId);
   const searchResults = useDashboardStore((s) => s.searchResults);
@@ -252,7 +254,7 @@ function useOverviewGraph() {
     }
     const layers = graph.layers ?? [];
     if (layers.length === 0) {
-      return null;
+      return ungroupedOverview(graph, selectNode);
     }
 
     // Build search match counts per layer using the precomputed
@@ -312,7 +314,7 @@ function useOverviewGraph() {
     }
 
     return { clusterNodes, flowEdges, dims };
-  }, [graph, nodesById, nodeIdToLayerId, searchResults, drillIntoLayer]);
+  }, [graph, nodesById, nodeIdToLayerId, searchResults, drillIntoLayer, selectNode]);
 
   const [overview, setOverview] = useState<{ nodes: Node[]; edges: Edge[] }>({
     nodes: [],
@@ -1515,8 +1517,8 @@ function GraphViewInner() {
   }, [onMove]);
 
   const onNodeClick = useCallback(
-    (_: React.MouseEvent, node: { id: string }) => {
-      if (navigationLevel === "overview") {
+    (_: React.MouseEvent, node: Node) => {
+      if (navigationLevel === "overview" && node.type === "layer-cluster") {
         drillIntoLayer(node.id);
       } else if (node.id.startsWith("portal:")) {
         const targetLayerId = node.id.replace("portal:", "");

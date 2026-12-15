@@ -655,7 +655,7 @@ async function main() {
     const intermediate = dirname(outPath);
     const stale = readdirSync(intermediate).filter(name =>
       /^batch-.*\.json$/.test(name) || name.startsWith('incremental-')
-      || ['fingerprint-patch.json', 'assembled-graph.json', 'layers.json', 'tour.json', 'tour.normalized.json', 'code-lessons.normalized.json'].includes(name),
+      || ['phase-failures.json', 'fingerprint-patch.json', 'assembled-graph.json', 'layers.json', 'tour.json', 'tour.normalized.json', 'code-lessons.normalized.json'].includes(name),
     );
     if (stale.length) {
       const archive = join(uaDir, `.trash-analysis-${runId}`);

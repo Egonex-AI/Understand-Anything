@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { AnalysisReportSchema } from "./analysis-report.js";
+export { AnalysisReportSchema, AnalysisFailureSchema } from "./analysis-report.js";
 
 // Edge types (38 values across 9 categories)
 export const EdgeTypeSchema = z.enum([
@@ -486,6 +488,7 @@ export const KnowledgeGraphSchema = z.object({
   edges: z.array(GraphEdgeSchema),
   layers: z.array(LayerSchema),
   tour: z.array(TourStepSchema),
+  analysis: AnalysisReportSchema.optional(),
 });
 
 export interface GraphIssue {
@@ -588,6 +591,13 @@ export function validateGraph(data: unknown): ValidationResult {
   if (!kindResult.success) {
     const fatal = 'Invalid graph kind: expected codebase, knowledge, or design';
     issues.push({ level: 'fatal', category: 'invalid-kind', message: fatal, path: 'kind' });
+    return { success: false, issues, fatal, errors: buildErrors(issues, fatal) };
+  }
+
+  const analysisResult = KnowledgeGraphSchema.shape.analysis.safeParse(fixed.analysis);
+  if (!analysisResult.success) {
+    const fatal = `Invalid analysis report: ${analysisResult.error.issues[0]?.message}`;
+    issues.push({ level: "fatal", category: "invalid-analysis", message: fatal, path: "analysis" });
     return { success: false, issues, fatal, errors: buildErrors(issues, fatal) };
   }
 
@@ -755,6 +765,7 @@ export function validateGraph(data: unknown): ValidationResult {
   const graph = {
     version: typeof fixed.version === "string" ? fixed.version : "1.0.0",
     ...(kindResult.data !== undefined ? { kind: kindResult.data } : {}),
+    ...(analysisResult.data !== undefined ? { analysis: analysisResult.data } : {}),
     project: projectResult.data,
     nodes: validNodes,
     edges: validEdges,

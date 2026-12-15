@@ -1,4 +1,10 @@
 export const en = {
+  analysis: {
+    partial: "Analysis partially complete",
+    coverage: "{completed}/{expected} files completed",
+    retry: "Run /understand again to retry pending files and phases. Available results remain usable.",
+    stages: { "file-analysis": "File analysis", structure: "Structure extraction", "call-graph": "Call graph", architecture: "Architecture", tour: "Guided tour", review: "Review" },
+  },
   common: {
     loading: "Loading project...",
     computingGraphLayout: "Computing graph layout...",

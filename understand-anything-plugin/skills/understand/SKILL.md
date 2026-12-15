@@ -132,6 +132,8 @@ Determine whether to run a full analysis or incremental update.
    ```
    This keeps the legacy `.understand-anything/` directory when it already exists (existing projects keep working with no migration) and uses the new `.ua/` otherwise. Because each phase may run in a fresh shell, treat `$UA_DIR` — like `$PROJECT_ROOT` — as a value you carry forward and substitute; re-resolve it with the line above if a later command block needs it in a new shell.
 
+1.8. Run `node "<SKILL_DIR>/recover-publication.mjs" "$PROJECT_ROOT"` before reading the published baseline. This restores all three artifacts if a previous publication was interrupted. A non-zero exit stops this invocation.
+
 2. Get the current git commit hash:
    ```bash
    git rev-parse HEAD
@@ -184,15 +186,16 @@ Determine whether to run a full analysis or incremental update.
 
 5. Check if `$UA_DIR/knowledge-graph.json` exists. If it does, read it.
 6. Check if `$UA_DIR/meta.json` exists. If it does, read its `gitCommitHash` and store it as `$LAST_COMMIT_HASH`.
-   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `content-v1` requires a full rebuild, including when HEAD is unchanged.
+   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `raw-bytes-v2` requires a full rebuild, including when HEAD is unchanged.
 7. **Decision logic:**
 
    | Condition | Action |
    |---|---|
    | `--full` flag in `$ARGUMENTS` | Full analysis (all phases) |
    | No existing graph or meta | Full analysis (all phases) |
-   | Fingerprint `analysisPolicy` is missing or differs from `content-v1` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
+   | Fingerprint `analysisPolicy` is missing or differs from `raw-bytes-v2` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
    | Existing graph + explicit `--exclude` | Run deterministic incremental preparation even when the commit hash is unchanged, so the new inventory rules take effect immediately |
+   | Existing graph with `analysis.status: partial` | Run deterministic incremental preparation even when HEAD is unchanged. Retry pending files and phases; honor `rerunReview` as an explicit review request. |
    | `--review` flag + existing graph + unchanged commit hash | Skip to Phase 6 (review-only — reuse existing assembled graph) |
    | Existing graph + unchanged commit hash | Ask the user: "The graph is up to date at this commit. Would you like to: **(a)** run a full rebuild (`--full`), **(b)** run the LLM graph reviewer (`--review`), or **(c)** do nothing?" Then follow their choice. If they pick (c), STOP. |
    | Existing graph + changed files | Run deterministic incremental preparation below |
@@ -231,6 +234,8 @@ Determine whether to run a full analysis or incremental update.
    | `FULL_UPDATE` | Switch to the existing full pipeline beginning at Phase 0.5. Do not patch fingerprints or metadata from the incremental helper. |
 
    `filesToReanalyze` contains current, non-ignored files with content or structural changes. Implementation, comment, and formatting changes require analysis because signatures do not prove semantic equivalence. Deletions, newly ignored files, and generated artifacts are never passed to file-analyzer.
+
+   Treat `rerunReview === true` as a review request for all subsequent `--review` branches. Honor `rerunArchitecture` and `rerunTour` separately when recovering a failed phase.
 
 8. **Collect project context for subagent injection:**
    - Read `README.md` (or `README.rst`, `readme.md`) from `$PROJECT_ROOT` if it exists. Store as `$README_CONTENT` (first 3000 characters).
@@ -319,7 +324,9 @@ For a full analysis, run the bundled batching script:
 node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT"
 ```
 
-For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToReanalyze` from the prepared plan:
+For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToAnalyze` from the prepared plan. This dispatch list excludes this run's prepared parser failures; `filesToReanalyze` remains the full coverage and symbol-validation inventory. Read `preparedFailures` and include them in the run summary. Do not dispatch those failed files or emit their nodes; a new preparation retries their parser against the current source.
+
+Recovery also schedules source files whose semantic edges previously targeted a failed file. Analyze those sources against the recovered targets and regenerate their current relationships. Pending symbols and their source revisions survive in `analysis.recovery`; they are validation evidence only and must never be copied into the result as current nodes.
 
 - If it is empty, skip batching and file-analyzer entirely. `batch-existing.json` already contains the deletion/ignore cleanup baseline; continue to the merge step in Phase 2. This is the zero-token deletion path.
 - Otherwise run batching against the helper-produced file, which contains only changed current files:
@@ -356,6 +363,8 @@ For each batch, dispatch a subagent using the `file-analyzer` agent definition (
 
 Dispatch prompt template (fill in batch-specific values from `batches.json[i]`):
 
+Include the `Full analysis completion` line only for full-analysis dispatches. Omit it from incremental and symbol-retry prompts; explicitly identify those dispatches as incremental so the analyzer uses per-file failures and symbol validation.
+
 > Analyze these files and produce GraphNode and GraphEdge objects.
 > Project root: `$PROJECT_ROOT`
 > Project: `<projectName>`
@@ -382,7 +391,11 @@ Dispatch prompt template (fill in batch-specific values from `batches.json[i]`):
 
 **Output naming is per-batchIndex.** When multiple batches share one dispatch, write each original `batchIndex` separately using `batch-<batchIndex>.json` or `batch-<batchIndex>-part-<k>.json`. Full analysis rejects unexpected filenames and requires a completion receipt for each batch. After each dispatch returns, verify every assigned batch completed successfully.
 
-After ALL batches complete, run `node "<SKILL_DIR>/validate-full-analysis.mjs" "$PROJECT_ROOT"`. Only after it succeeds, report: `Phase 2 complete. All <totalBatches> batches analyzed.` Missing batches, incomplete parts, changed outputs, and missing file-level coverage are hard failures. Preserve intermediate files for diagnosis and stop the phase.
+After every batch has a completion receipt, run `node "<SKILL_DIR>/validate-full-analysis.mjs" "$PROJECT_ROOT"`. Report the command's completed/expected file counts and complete/partial status. Unaccounted batches, incomplete parts, changed outputs, and unaccounted file coverage stop publication.
+
+**Bounded retries and partial results:** Retry a failed file-analysis dispatch once. After that attempt, retain valid results for successful files and write a JSON array of unresolved failures to `$UA_DIR/tmp/failures-<batchIndex>.json`: `[{"stage":"file-analysis","filePath":"src/example.ts","message":"<actual failure reason>"}]`. Preserve extraction failures with their `structure` or `call-graph` stage. Include every failed assigned file. Remove failed files' nodes and edges from the batch output; never represent them with successful stub nodes. Archive unusable output parts outside `intermediate/` for diagnosis. Run `complete-batch.mjs <projectRoot> <batchIndex> <partCount> <failures.json>` to bind the failure list and successful parts to this run. Use partCount `0` only when all files in that batch failed and no output parts remain. A failure receipt is required even when the entire batch failed. Do not begin another retry loop during this invocation.
+
+Include `scan-result.json.importFailures` in each affected batch's context. An unresolved import parser failure requires a `structure` failure record with the original message; do not emit that file as completed. Incremental preparation records these errors directly in `incremental-failures.json` and excludes their paths from `changed-files.json`. Keep those records intact throughout this invocation. The next preparation retries the parser and schedules file analysis if parsing succeeds.
 
 Run the merge-and-normalize script bundled with this skill (located next to this SKILL.md file — use the skill directory path, not the project root):
 ```bash
@@ -408,8 +421,9 @@ Include the script's warnings in `$PHASE_WARNINGS` for the reviewer.
 
 `prepare-incremental.mjs` has already refreshed the complete file inventory and `importMap`, written the exact analyzer list, and pruned changed/deleted paths from the old graph into `batch-existing.json`.
 
-1. If `filesToReanalyze` is non-empty, dispatch file-analyzer only for the batches from the incremental `batches.json`, using the same prompt template as the full path. Include `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
+1. If `filesToAnalyze` is non-empty, dispatch file-analyzer only for the batches from the incremental `batches.json`, using the prompt template with the `Full analysis completion` line omitted. Label the dispatch incremental. Include `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
 2. If `filesToReanalyze` is empty, dispatch no agent and create no new batch file.
+   After one retry, record each unresolved file with `node "<SKILL_DIR>/record-incremental-failure.mjs" "$PROJECT_ROOT" file-analysis "<actual failure reason>" "<filePath>"` (use `structure` or `call-graph` for extraction failures). Remove that file's nodes and incident edges from current batch outputs, retaining successful files. These records belong to the prepared run. Do not call `complete-batch.mjs` for incremental batches.
 3. Run the merge script in both cases:
 
    ```bash
@@ -438,11 +452,11 @@ When the report has `unresolvedFiles`, prepare exactly one repair:
 node "<SKILL_DIR>/prepare-symbol-retry.mjs" "$PROJECT_ROOT"
 ```
 
-This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the normal file-analyzer prompt and output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
+This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the file-analyzer prompt with the `Full analysis completion` line omitted and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
 
-If repair preparation, the repair dispatch, or the second merge fails, **STOP** and retain diagnostics. Do not publish or advance `knowledge-graph.json`, `fingerprints.json`, or `meta.json`. Never concatenate old nodes or old semantic edges into the candidate to satisfy the gate. Other merge failures without eligible unresolved files stop immediately. On success, continue to the applicable architecture/tour phases.
+If repair preparation fails, stop and retain diagnostics. If the repair dispatch or second symbol check still cannot account for a file, record that file with `record-incremental-failure.mjs`, including the unresolved IDs and reason. Remove all of that file's nodes and incident edges from the current batches, then merge the retained successful results. The published analysis report marks the omitted file as pending; it receives no analyzed fingerprint. Never concatenate old nodes or old semantic edges into the candidate to satisfy the gate. Other merge failures without eligible unresolved files stop immediately. On success, continue to the applicable architecture/tour phases.
 
-Parser limitation: automatic deletion requires both a deterministic parser and a declaration-coverage adapter. Current adapters cover JavaScript/JSX, TypeScript/TSX, Ruby, Python, Go, Rust, and C++; other grammars remain conservative even if parsing succeeds. Languages without a deterministic structural parser (including `.sh`, `.ps1`, and `.bat`) cannot have missing symbols automatically confirmed as deleted. Such omissions remain `unknown`, even for genuine deletions, and stop publication pending manual investigation or parser support. Supplemental LLM source inspection and regex guesses are not deletion evidence. Callables without explicit class containment require source identity verification even when their IDs/names stay unchanged and neither graph emits class nodes; unsupported or unextractable callables therefore also block in this case. Dots in an opaque ID are not ownership evidence. Stable explicit class ownership can establish preservation without parsing. Identical current descriptors within one HEAD may preserve repair references; this does not waive verification of the previous published symbols across revisions.
+Parser limitation: automatic deletion requires both a deterministic parser and a declaration-coverage adapter. Current adapters cover JavaScript/JSX, TypeScript/TSX, Ruby, Python, Go, Rust, and C++; other grammars remain conservative even if parsing succeeds. Languages without a deterministic structural parser (including `.sh`, `.ps1`, and `.bat`) cannot have missing symbols automatically confirmed as deleted. Such omissions remain `unknown`, even for genuine deletions. After the bounded retry, the affected file can be recorded as failed and omitted from the partial graph. Supplemental LLM source inspection and regex guesses are not deletion evidence. Callables without explicit class containment require source identity verification even when their IDs/names stay unchanged and neither graph emits class nodes; unsupported or unextractable callables cannot be accepted as completed analysis. Dots in an opaque ID are not ownership evidence. Stable explicit class ownership can establish preservation without parsing. Identical current descriptors within one HEAD may preserve repair references; this does not waive verification of the previous published symbols across revisions.
 
 ---
 
@@ -471,7 +485,7 @@ Pass these parameters in the dispatch prompt:
 > $IMPORT_MAP
 > ```
 
-After the subagent completes, read `$UA_DIR/intermediate/assemble-review.json` and add any notes to `$PHASE_WARNINGS`.
+After a successful dispatch, read `$UA_DIR/intermediate/assemble-review.json` and add its notes to `$PHASE_WARNINGS`. Retry a failed dispatch once. If both attempts fail, record the actual error using `record-phase-failure.mjs <projectRoot> review "<actual failure reason>"`, keep the deterministic merged candidate, and continue to Phase 4 without reading a missing review file.
 
 ---
 
@@ -524,7 +538,7 @@ Pass these parameters in the dispatch prompt:
 > [list of ALL edges — include all edge types]
 > ```
 
-After the subagent completes, read `$UA_DIR/intermediate/layers.json` and normalize it into a final `layers` array. Apply these steps **in order**:
+After a successful dispatch, read `$UA_DIR/intermediate/layers.json` and normalize it into a final `layers` array. After two failed attempts, record the architecture failure using the full or incremental failure helper, use `layers: []`, and skip normalization and container naming. Apply these steps **in order** to successful output:
 
 1. **Unwrap envelope:** If the file contains `{ "layers": [...] }` instead of a plain array, extract the inner array. (The prompt requests a plain array, but LLMs may still produce an envelope.)
 2. **Rename legacy fields:** If any layer object has a `nodes` field instead of `nodeIds`, rename `nodes` → `nodeIds`. If `nodes` entries are objects with an `id` field rather than plain strings, extract just the `id` values into `nodeIds`.
@@ -633,7 +647,7 @@ Pass these parameters in the dispatch prompt:
 > [list of ALL edges — include all edge types for complete graph topology analysis]
 > ```
 
-After the subagent completes, normalize the tour **deterministically** — do NOT apply the normalization by hand. Hand-written conversion (`file:<relative-path>` for every raw path) disagrees with the resolver the finalizer uses at save time (a raw `README.md` reference must resolve to `document:README.md`, not become a dangling `file:README.md`), which would leave lesson `tourOrder` anchors describing a tour that was never saved. Instead run:
+After two failed dispatch attempts, record the tour failure using the full or incremental failure helper, use `tour: []`, and skip normalization and lessons. After a successful dispatch, normalize the tour **deterministically** using the bundled helper:
 
 ```bash
 node "<SKILL_DIR>/normalize-tour.mjs" "$PROJECT_ROOT"
@@ -718,7 +732,7 @@ After the applicable Phase 4/5 work is complete, finalize either incremental act
 node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"
 ```
 
-This helper validates/deduplicates nodes and edges, reconciles layers/tour, and independently reruns the shared symbol validator on the exact graph to be saved. It then atomically saves the graph, patches only changed fingerprints while preserving all others, removes deleted fingerprints, and only then advances `meta.json`. A cached successful merge report cannot bypass the save check. If symbol loss is first detected here, use the same one-retry procedure above, rerun merge and any required architecture/tour phases, then finalize again; if the retry was already used or remains unresolved, **STOP** with the old graph and baselines intact.
+This helper validates/deduplicates nodes and edges, reconciles layers/tour, and independently reruns the shared symbol validator on the exact graph to be saved. It publishes the graph, successful fingerprints, and metadata through a journaled transaction. Readers reject an incomplete transaction; the next invocation restores the previous artifact set before selecting a baseline. A cached successful merge report cannot bypass the save check. If symbol loss is first detected here, use the same one-retry procedure above, rerun merge and any required architecture/tour phases, then finalize again; if the retry was already used or remains unresolved, **STOP** with the old graph and baselines intact.
 
 **Lesson publication.** `$UA_DIR/code-lessons.json` is only ever written after the graph/tour it describes is saved, and only from lessons staged by the current invocation:
 
@@ -728,8 +742,8 @@ This helper validates/deduplicates nodes and edges, reconciles layers/tour, and 
 - If this run never attempted lessons — review-only `--review` reruns that skip Phase 5 and scratch cleanup, for example — leave `$UA_DIR/code-lessons.json` untouched, even when a staged document left behind by an earlier interrupted run is present; abandoned staged lessons must not be published beside a saved tour.
 - `PARTIAL_UPDATE` never attempts lessons (it keeps the existing file untouched — see the Code Lessons section above), so with no staged document the served sidecar stays as-is.
 
-- Without `--review`, report the incremental summary and **STOP**. Do not run Phase 6 or the full-save Phase 7; this is what prevents the ordinary local update from paying for whole-graph review.
-- With `--review`, copy the newly saved `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json`, then continue to the full graph-reviewer path in Phase 6. Do not run the inline default reviewer. Lessons were already published by the save gate above (or handled per its rules), so Phase 7's lesson publication is a **no-op** on this path.
+- Without `--review` and with `rerunReview !== true`, report the incremental summary and **STOP**. Do not run Phase 6 or the full-save Phase 7; this is what prevents the ordinary local update from paying for whole-graph review.
+- With `--review` or `rerunReview === true`, copy the newly saved `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json`, then continue to the full graph-reviewer path in Phase 6. Preserve its `analysis` report verbatim; the finalizer clears a pending review failure after successful review. Do not run the inline default reviewer. Lessons were already published by the save gate above (or handled per its rules), so Phase 7's lesson publication is a **no-op** on this path.
 
 ---
 
@@ -737,7 +751,7 @@ This helper validates/deduplicates nodes and edges, reconciles layers/tour, and 
 
 Report to the user: `[Phase 6/7] Validating knowledge graph...`
 
-For incremental `--review`, the save gate already copied a complete KnowledgeGraph to `assembled-graph.json`. Do not reconstruct it from node/edge-only merge output; skip directly to the `--review` graph-reviewer path below. The default inline path is for full analysis only.
+For incremental `--review`, the save gate already copied the published KnowledgeGraph to `assembled-graph.json`. Keep that candidate and continue at step 3 using validation mode `published`. Full analysis assembles its candidate below and uses mode `full`.
 
 Assemble the full KnowledgeGraph JSON object:
 
@@ -770,88 +784,13 @@ Assemble the full KnowledgeGraph JSON object:
 
 2. Write the assembled graph to `$UA_DIR/intermediate/assembled-graph.json`.
 
-3. **Check `$ARGUMENTS` for `--review` flag.** Then run the appropriate validation path:
+3. Run `node "<SKILL_DIR>/validate-review.mjs" "$PROJECT_ROOT" full` for a full run, or use `published` for review-only and incremental review. A non-zero exit stops review and publication. The helper validates current-run batch/failure receipts or the published analysis report, source snapshot, exact file coverage, schema and layer/tour requirements. It writes `review-validation.json` and attaches the validated analysis report to the assembled graph. Only its recorded failed files and phases are exempt from completeness checks. Then check `--review` or `rerunReview` and follow the appropriate path:
 
 ---
 
-#### Default path (no `--review`): inline deterministic validation
+#### Default path (no `--review`): deterministic validation
 
-Write the following Node.js script to `$UA_DIR/tmp/ua-inline-validate.cjs`:
-
-```javascript
-#!/usr/bin/env node
-const fs = require('fs');
-const graphPath = process.argv[2];
-const outputPath = process.argv[3];
-try {
-  const graph = JSON.parse(fs.readFileSync(graphPath, 'utf8'));
-  const issues = [], warnings = [];
-  if (!Array.isArray(graph.nodes)) { issues.push('graph.nodes is missing or not an array'); graph.nodes = []; }
-  if (!Array.isArray(graph.edges)) { issues.push('graph.edges is missing or not an array'); graph.edges = []; }
-  const nodeIds = new Set();
-  const seen = new Map();
-  graph.nodes.forEach((n, i) => {
-    if (!n.id) { issues.push(`Node[${i}] missing id`); return; }
-    if (!n.type) issues.push(`Node[${i}] '${n.id}' missing type`);
-    if (!n.name) issues.push(`Node[${i}] '${n.id}' missing name`);
-    if (!n.summary) issues.push(`Node[${i}] '${n.id}' missing summary`);
-    if (!n.tags || !n.tags.length) issues.push(`Node[${i}] '${n.id}' missing tags`);
-    if (seen.has(n.id)) issues.push(`Duplicate node ID '${n.id}' at indices ${seen.get(n.id)} and ${i}`);
-    else seen.set(n.id, i);
-    nodeIds.add(n.id);
-  });
-  graph.edges.forEach((e, i) => {
-    if (!nodeIds.has(e.source)) issues.push(`Edge[${i}] source '${e.source}' not found`);
-    if (!nodeIds.has(e.target)) issues.push(`Edge[${i}] target '${e.target}' not found`);
-  });
-  const fileLevelTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'table', 'schema', 'resource', 'endpoint']);
-  const fileNodes = graph.nodes.filter(n => fileLevelTypes.has(n.type)).map(n => n.id);
-  const assigned = new Map();
-  if (!Array.isArray(graph.layers)) { if (graph.layers) warnings.push('graph.layers is not an array'); graph.layers = []; }
-  if (!Array.isArray(graph.tour)) { if (graph.tour) warnings.push('graph.tour is not an array'); graph.tour = []; }
-  graph.layers.forEach(layer => {
-    (layer.nodeIds || []).forEach(id => {
-      if (!nodeIds.has(id)) issues.push(`Layer '${layer.id}' refs missing node '${id}'`);
-      if (assigned.has(id)) issues.push(`Node '${id}' appears in multiple layers`);
-      assigned.set(id, layer.id);
-    });
-  });
-  fileNodes.forEach(id => {
-    if (!assigned.has(id)) issues.push(`File node '${id}' not in any layer`);
-  });
-  graph.tour.forEach((step, i) => {
-    (step.nodeIds || []).forEach(id => {
-      if (!nodeIds.has(id)) issues.push(`Tour step[${i}] refs missing node '${id}'`);
-    });
-  });
-  const withEdges = new Set([
-    ...graph.edges.map(e => e.source),
-    ...graph.edges.map(e => e.target)
-  ]);
-  graph.nodes.forEach(n => {
-    if (!withEdges.has(n.id)) warnings.push(`Node '${n.id}' has no edges (orphan)`);
-  });
-  const stats = {
-    totalNodes: graph.nodes.length,
-    totalEdges: graph.edges.length,
-    totalLayers: graph.layers.length,
-    tourSteps: graph.tour.length,
-    nodeTypes: graph.nodes.reduce((a, n) => { a[n.type] = (a[n.type]||0)+1; return a; }, {}),
-    edgeTypes: graph.edges.reduce((a, e) => { a[e.type] = (a[e.type]||0)+1; return a; }, {})
-  };
-  fs.writeFileSync(outputPath, JSON.stringify({ issues, warnings, stats }, null, 2));
-  process.exit(0);
-} catch (err) { process.stderr.write(err.message + '\n'); process.exit(1); }
-```
-
-Execute it:
-```bash
-node "$UA_DIR/tmp/ua-inline-validate.cjs" \
-  "$UA_DIR/intermediate/assembled-graph.json" \
-  "$UA_DIR/intermediate/review.json"
-```
-
-If the script exits non-zero, read stderr, fix the script, and retry once.
+Use `review-validation.json` from step 3 as the review result. Read its warnings, then proceed to Phase 7. Do not dispatch a reviewer or read `review.json` on this path.
 
 ---
 
@@ -871,7 +810,9 @@ Dispatch a subagent using the `graph-reviewer` agent definition (at `agents/grap
 > Phase warnings/errors accumulated during analysis:
 > - [list any batch failures, skipped files, or warnings from Phases 2-5]
 >
-> Cross-validate: every file in the scan inventory should have a corresponding node in the graph (node types may vary: `file:`, `config:`, `document:`, `service:`, `pipeline:`, `table:`, `schema:`, `resource:`, `endpoint:`). Flag any missing files. Also flag any graph nodes whose `filePath` doesn't appear in the scan inventory.
+> Validated completeness report: `$UA_DIR/intermediate/review-validation.json`. Validation mode: `<full|published>`. Skill directory: `<SKILL_DIR>`. Run `validate-review.mjs` in that mode before reviewing. Only recorded file failures may be absent; empty layers/tour are permitted only for their recorded failed phases (or domain graphs).
+>
+> Cross-validate every completed file against its canonical whole-file node. Recorded failed files must have no graph nodes. Flag unaccounted missing files and nodes whose `filePath` is outside the scan inventory. Apply the validated report's phase exemptions without inventing additional ones.
 
 Pass these parameters in the dispatch prompt:
 
@@ -882,15 +823,12 @@ Pass these parameters in the dispatch prompt:
 
 ---
 
-4. Read `$UA_DIR/intermediate/review.json`.
+4. For a requested LLM review, retry a failed dispatch once. After two failures, do not read `review.json`. For a full run, record the failure with `record-phase-failure.mjs <projectRoot> review "<actual failure reason>"`, rerun `validate-review.mjs <projectRoot> full`, and proceed to Phase 7 using the deterministic result. For review-only or incremental review, run `finalize-review.mjs <projectRoot> --failure "<actual failure reason>"` to preserve the published graph and record the failure, report partial status, and finish. Read `review.json` only after a successful reviewer dispatch; missing or malformed output counts as a failed dispatch.
 
 5. **If `issues` array is non-empty:**
    - Review the `issues` list
-   - Apply automated fixes where possible:
-     - Remove edges with dangling references
-     - Fill missing required fields with sensible defaults (e.g., empty `tags` -> `["untagged"]`, empty `summary` -> `"No summary available"`)
-     - Remove nodes with invalid types
-   - Re-run the final graph validation after automated fixes
+   - Correct the candidate using source evidence and the current run's valid batch results. Preserve required file and symbol coverage; summaries and relationships must describe the source.
+   - Re-run `validate-review.mjs` with the same validation mode after corrections.
    - If issues remain, stop before publication and report them. Preserve intermediate results for diagnosis; keep the published graph and baseline unchanged.
 
 6. **If `issues` array is empty:** Proceed to Phase 7.
@@ -907,7 +845,7 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    node "<SKILL_DIR>/finalize-full.mjs" "$PROJECT_ROOT"
    ```
 
-   This command independently verifies batch completion, file coverage, graph validation, source snapshot, and commit identity. It builds the complete fingerprint baseline before publishing fingerprints, metadata, and finally the graph. A non-zero exit stops Phase 7; do not write these durable artifacts manually. Incremental updates use their existing `finalize-incremental.mjs` gate. For review-only runs and incremental `--review`, use `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT"` to publish the reviewed candidate after checking it against the already published baseline.
+   This command independently verifies batch outcomes, file coverage, graph validation, source snapshot, and commit identity. It requires clean relevant Git inputs, builds raw-byte fingerprints for completed files, and rechecks the snapshot before publishing the graph, fingerprints, and metadata through a recoverable transaction. A non-zero exit stops Phase 7; do not write these durable artifacts manually. Incremental updates use their existing `finalize-incremental.mjs` gate. For review-only runs and incremental `--review`, use `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT"` to publish the reviewed candidate after checking it against the already published baseline. Review preserves that baseline commit and accepts later generated-artifact commits when the source inventory and fingerprints still match.
 
    Then publish lessons under the same rules as **Lesson publication** in the incremental save gate — only when this run executed the Code Lessons step: if this run staged `$UA_DIR/intermediate/code-lessons.normalized.json`, atomically move it over `$UA_DIR/code-lessons.json`; if lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead so no stale sidecar survives beside the new graph and tour. On runs that skipped Phase 5 (e.g. `--review` reruns on the same commit), leave `$UA_DIR/code-lessons.json` untouched — an abandoned staged document from an earlier interrupted run must not be published. **Exception — incremental `--review` runs:** when the incremental save gate already published this run's lessons (the staged document was moved at the gate), this step is a no-op: do not move anything, and do not treat the now-missing staged document as a failed attempt and delete the freshly published `$UA_DIR/code-lessons.json`.
 
@@ -946,8 +884,11 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
 
 - If any subagent dispatch fails, retry **once** with the same prompt plus additional context about the failure.
 - Track all warnings and errors from each phase in a `$PHASE_WARNINGS` list. When using `--review`, pass this list to the graph-reviewer in Phase 6. On the default path, include accumulated warnings in the Phase 7 final report.
-- If a required phase fails a second time, stop analysis before publication. Preserve its intermediate files and report the failure.
-- Partial results remain in the intermediate directory. Publish only after deterministic validation and the finalizer succeed.
+- After the second failed file-analysis attempt, record failures using the Phase 2 protocol and continue with successful files. Each invocation has at most one automatic retry per failed dispatch.
+- After an architecture, tour, or optional LLM review dispatch fails twice during a full run, execute `node "<SKILL_DIR>/record-phase-failure.mjs" "$PROJECT_ROOT" <architecture|tour|review> "<actual failure reason>"`. For incremental architecture/tour failures use `record-incremental-failure.mjs` with the same arguments. Use empty arrays for failed layers/tour; do not reuse stale output. Continue to deterministic validation and publication. When the tour fails, skip lessons and remove the previously served lessons only after successful graph publication.
+- For a failed review of an already published graph, run `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT" --failure "<actual failure reason>"`. This preserves the published graph content and records the review failure; do not publish the failed review candidate.
+- A partial graph is publishable only when every expected file is accounted for and at least one file completed. Finalizers persist `analysis.status`, coverage, failed files, stages and reasons in the graph; fingerprints cover completed files only. Report the saved status and counts, then launch the Dashboard. A subsequent `/understand` retries pending work even at unchanged HEAD.
+- Wrong project roots, unreadable source snapshots, changed source inventories/commits, mismatched run receipts, invalid graph data, and missing unaccounted inputs stop publication immediately. Preserve intermediate files and keep the published graph unchanged.
 - Report any skipped phases or errors in the final summary so the user knows what happened.
 - NEVER silently drop errors. Every failure must be visible in the final report.
 
@@ -966,8 +907,8 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
 | `config` | Configuration file (YAML, JSON, TOML, env) | `config:<relative-path>` |
 | `document` | Documentation file (Markdown, RST, TXT) | `document:<relative-path>` |
 | `service` | Deployable service definition (Dockerfile, K8s) | `service:<relative-path>` |
-| `table` | Database table or migration | `table:<relative-path>:<table-name>` |
-| `endpoint` | API endpoint or route definition | `endpoint:<relative-path>:<endpoint-name>` |
+| `table` | SQL file; named tables are children | Whole file: `table:<relative-path>`; child: `table:<relative-path>:<table-name>` |
+| `endpoint` | API specification file; named endpoints are children | Whole file: `endpoint:<relative-path>`; child: `endpoint:<relative-path>:<endpoint-name>` |
 | `pipeline` | CI/CD pipeline configuration | `pipeline:<relative-path>` |
 | `schema` | Schema definition (GraphQL, Protobuf, Prisma) | `schema:<relative-path>` |
 | `resource` | Infrastructure resource (Terraform, CloudFormation) | `resource:<relative-path>` |

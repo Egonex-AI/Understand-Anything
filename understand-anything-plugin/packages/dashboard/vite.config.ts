@@ -274,6 +274,11 @@ export function createDashboardDataMiddleware(
       return;
     }
 
+    if (findGraphFile("publication.json")) {
+      sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
+      return;
+    }
+
     void readGraphFreshness()
       .then((result) => sendJson(res, result.statusCode, result.payload))
       .catch(() => {
@@ -310,6 +315,11 @@ export function createDataEndpointsMiddleware(
     // Requests without a matching ?token= get a 403.
     if (url.searchParams.get("token") !== accessToken) {
       sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
+      return;
+    }
+
+    if (findGraphFile("publication.json")) {
+      sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
       return;
     }
 
