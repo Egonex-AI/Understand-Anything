@@ -131,6 +131,21 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
     expect(graph.nodes[0].filePath).toBe("src/a.ts");
   });
 
+  it("blocks graph, metadata and freshness reads until publication recovery completes", async () => {
+    const journal = join(root, ".ua", "publication.json");
+    writeFileSync(journal, "{}");
+    try {
+      for (const endpoint of ["knowledge-graph.json", "meta.json", "staleness.json"]) {
+        const response = await fetch(`${base()}/${endpoint}?token=${viewer.token}`);
+        expect(response.status).toBe(503);
+        expect((await response.json()).error).toContain("publication is incomplete");
+      }
+    } finally {
+      rmSync(journal);
+    }
+    expect((await fetch(`${base()}/knowledge-graph.json?token=${viewer.token}`)).status).toBe(200);
+  });
+
   it("serves durable partial status on reload and reflects completed recovery", async () => {
     const graph = fixtureGraph(git(root, "rev-parse", "HEAD"));
     const path = join(root, ".ua", "knowledge-graph.json");
