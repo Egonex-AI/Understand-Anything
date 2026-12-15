@@ -219,8 +219,16 @@ function TourFitView() {
  * viewport to an empty spot of the canvas.
  */
 const SELECT_FIT_TIMEOUT_MS = 5000;
+/** After the fit, keep following the node for a while: opening its folder can start another layout pass that moves it. */
+const SELECT_FIT_SETTLE_MS = 3000;
 
-function SelectedNodeFitView({ nodeToContainer }: { nodeToContainer?: Map<string, string> }) {
+function SelectedNodeFitView({
+  nodeToContainer,
+  layoutStatus,
+}: {
+  nodeToContainer?: Map<string, string>;
+  layoutStatus: "computing" | "ready";
+}) {
   const selectedNodeId = useDashboardStore((s) => s.selectedNodeId);
   const graph = useDashboardStore((s) => s.graph);
   const expandContainer = useDashboardStore((s) => s.expandContainer);
@@ -228,7 +236,12 @@ function SelectedNodeFitView({ nodeToContainer }: { nodeToContainer?: Map<string
   // Re-run when the drawn node set changes (layer layout, folder layout).
   const nodes = useNodes();
   const prevRef = useRef<string | null>(null);
-  const targetRef = useRef<{ chain: string[]; deadline: number; opened: Set<string> } | null>(null);
+  const targetRef = useRef<{
+    chain: string[];
+    deadline: number;
+    opened: Set<string>;
+    fitted?: { id: string; x: number; y: number; until: number };
+  } | null>(null);
 
   useEffect(() => {
     if (selectedNodeId === prevRef.current) return;
@@ -242,12 +255,12 @@ function SelectedNodeFitView({ nodeToContainer }: { nodeToContainer?: Map<string
   useEffect(() => {
     const target = targetRef.current;
     if (!target) return;
-    if (performance.now() > target.deadline) {
+    if (performance.now() > (target.fitted ? target.fitted.until : target.deadline)) {
       targetRef.current = null;
       return;
     }
     // Open the folder that holds the node (or its file), once per selection.
-    if (nodeToContainer) {
+    if (!target.fitted && nodeToContainer) {
       for (const id of target.chain) {
         const cid = nodeToContainer.get(id);
         if (cid && cid !== id) {
@@ -259,11 +272,25 @@ function SelectedNodeFitView({ nodeToContainer }: { nodeToContainer?: Map<string
         }
       }
     }
+    // Wait for the layout pass to finish; this effect runs again when it does.
+    if (layoutStatus !== "ready") return;
+    const fitTo = (id: string) => {
+      const p = getInternalNode(id)!.internals.positionAbsolute;
+      target.fitted = { id, x: p.x, y: p.y, until: performance.now() + SELECT_FIT_SETTLE_MS };
+      fitView({ nodes: [{ id }], duration: 500, padding: 0.3, maxZoom: 1.2, minZoom: 0.01 });
+    };
+    if (target.fitted) {
+      // A later layout pass moved the node: follow it. Panning by the user
+      // doesn't move nodes, so it is never undone here.
+      const p = getInternalNode(target.fitted.id)?.internals.positionAbsolute;
+      if (p && (Math.abs(p.x - target.fitted.x) > 1 || Math.abs(p.y - target.fitted.y) > 1)) fitTo(target.fitted.id);
+      return;
+    }
     let cancelled = false;
     let rafId = 0;
     let readyFrames = 0;
     const tick = () => {
-      if (cancelled || targetRef.current !== target) return;
+      if (cancelled || targetRef.current !== target || target.fitted) return;
       const drawn = target.chain.find((id) => {
         const n = getInternalNode(id);
         return Boolean(n?.measured?.width && n?.measured?.height);
@@ -271,8 +298,7 @@ function SelectedNodeFitView({ nodeToContainer }: { nodeToContainer?: Map<string
       // Wait two more frames so a layer-level fit queued for the same
       // navigation runs first and this one wins.
       if (drawn && ++readyFrames > 2) {
-        targetRef.current = null;
-        fitView({ nodes: [{ id: drawn }], duration: 500, padding: 0.3, maxZoom: 1.2, minZoom: 0.01 });
+        fitTo(drawn);
         return;
       }
       if (performance.now() < target.deadline) rafId = requestAnimationFrame(tick);
@@ -282,7 +308,7 @@ function SelectedNodeFitView({ nodeToContainer }: { nodeToContainer?: Map<string
       cancelled = true;
       cancelAnimationFrame(rafId);
     };
-  }, [nodes, nodeToContainer, selectedNodeId, expandContainer, fitView, getInternalNode]);
+  }, [nodes, nodeToContainer, layoutStatus, selectedNodeId, expandContainer, fitView, getInternalNode]);
 
   return null;
 }
@@ -1467,7 +1493,9 @@ function GraphViewInner() {
     const prev = filterKeyRef.current;
     filterKeyRef.current = key;
     if (!prev || prev.every((v, i) => v === key[i])) return;
-    filterFitRef.current = "requested";
+    // Changed while a layout is already running: that run is replaced by
+    // one for the new filters without a new "computing" transition.
+    filterFitRef.current = layoutStatusRef.current === "computing" ? "laying-out" : "requested";
     const t = window.setTimeout(() => {
       if (filterFitRef.current === "requested") filterFitRef.current = "idle";
     }, 500);
@@ -1686,7 +1714,7 @@ function GraphViewInner() {
           className="!bg-surface !border !border-border-subtle"
         />
         <TourFitView />
-        <SelectedNodeFitView nodeToContainer={nodeToContainer} />
+        <SelectedNodeFitView nodeToContainer={nodeToContainer} layoutStatus={layoutStatus} />
       </ReactFlow>
       {(layoutStatus === "computing" || tourFitPending) && (
         <div
