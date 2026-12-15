@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const relativePath = z.string().min(1).refine(path =>
-  !path.includes("\\") && !path.includes("\0") && !/^[A-Za-z]:/.test(path)
+  !path.includes("\0")
   && path.split("/").every(part => part !== "" && part !== "." && part !== ".."),
 "Expected a normalized project-relative path");
 

@@ -39,4 +39,9 @@ describe("durable analysis reports", () => {
       failures: [{ stage: "tour", message: "Agent timed out" }],
     }).status).toBe("partial");
   });
+
+  it("preserves literal characters in POSIX relative filenames", () => {
+    const paths = ["src/name\\part.ts", "C:\\module.ts", "中文/a.ts"];
+    expect(AnalysisReportSchema.parse({ ...report, status: "complete", expectedFiles: paths, completedFiles: paths, failures: [] }).expectedFiles).toEqual(paths);
+  });
 });
