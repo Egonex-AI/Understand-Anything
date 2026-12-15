@@ -119,7 +119,7 @@ Read `$UA_DIR/tmp/ua-file-extract-results-<batchIndex>.json`. The output format 
 }
 ```
 
-**Read failures are not skips.** `filesSkipped` lists every batch file that produced no result, including benign cases (`.wasm`, `.sln`, `.xaml` — no registered parser). `filesUnreadable` is the subset that could not be read from disk at all (`[{ "path": ..., "code": "ENOENT" }]`). A non-empty `filesUnreadable` means the paths are wrong, not the code — most often a `projectRoot` that does not resolve. When it is non-empty the script also writes a note to stderr, and when *every* file in the batch is unreadable it exits non-zero (per Step 2, report that as a hard failure). Never treat an unreadable file as "unsupported language" and never emit a bare stub node for it: report the failure instead.
+**Check extraction outcomes.** Require exit code 0 and a result from this invocation. `analysisStatus: partial` includes `failures` with `stage`, `filePath`, and the parser's error message. Retain successful results and report failed files to the orchestrator. Do not emit nodes for failed files. `filesSkipped` contains readable files without a registered parser; analyze those through direct source reading. Read failures stop extraction because the scanned source snapshot is unavailable. `scriptCompleted` only confirms the script finished; it does not establish complete analysis coverage.
 
 **Non-code structural fields.** For `config`, `docs`, `data`, `infra`, and `markup` files, the script may also populate any of the following arrays. Treat each entry as a potential sub-file node and emit a corresponding `<prefix>:<path>:<name>` node in your output if it meets the significance filter:
 
