@@ -526,6 +526,6 @@ For each file written, verify:
 If validation fails on a part, do NOT silently rebuild. Respond with an explicit error stating which part failed, which edge(s) failed validation, and why. The dispatching session can then retry.
 
 **Step F — Record completion and respond.**
-For a full-analysis dispatch, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>` for every assigned batch after writing all of its parts. Use the skill directory supplied by the dispatcher. A single output has partCount 1. The command must succeed before reporting completion; missing files or parts stop the batch. Incremental dispatches use their symbol-validation gate instead.
+For a full-analysis dispatch with no failures, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>` for every assigned batch after writing all of its parts. Use the skill directory supplied by the dispatcher. A single output has partCount 1. If any assigned file failed, report the failure list and successful output parts to the orchestrator for its one retry and partial-completion protocol. Do not claim complete coverage. Incremental dispatches use their symbol-validation gate and per-file failure records instead.
 
 Respond with a brief text summary: parts written, total nodes/edges, and completion status for every batch. Do not include JSON content in the response.

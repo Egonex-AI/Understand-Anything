@@ -29,6 +29,7 @@ function runHook({
   createGraph = true,
   createMeta = true,
   metaCommit = 'stale',
+  partial = false,
   dataDirName = '.understand-anything',
 } = {}) {
   const projectRoot = mkdtempSync(join(tmpdir(), 'ua-session-start-'));
@@ -46,7 +47,7 @@ function runHook({
       JSON.stringify({ autoUpdate }),
     );
   }
-  if (createGraph) writeFileSync(join(dataDir, 'knowledge-graph.json'), '{}');
+  if (createGraph) writeFileSync(join(dataDir, 'knowledge-graph.json'), JSON.stringify(partial ? { analysis: { status: 'partial' } } : {}));
   if (createMeta) {
     writeFileSync(
       join(dataDir, 'meta.json'),
@@ -66,6 +67,12 @@ function runHook({
 }
 
 describe('SessionStart stale-check hook', () => {
+  it('requests pending analysis at the same commit when automatic updates are enabled', () => {
+    const result = runHook({ metaCommit: 'head', partial: true });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('partially complete');
+    expect(runHook({ metaCommit: 'head', partial: true, autoUpdate: false }).stdout).toBe('');
+  });
   it('injects the auto-update instruction when the graph commit differs from HEAD', () => {
     const result = runHook({ metaCommit: 'stale' });
     const output = JSON.parse(result.stdout);
