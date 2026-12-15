@@ -275,8 +275,9 @@ function inventoryFrom(scan, graph, fingerprints) {
 }
 
 function contentOnlyFingerprint(filePath) {
-  const content = readFileSync(filePath.absolutePath, 'utf-8');
-  const contentHash = require('node:crypto').createHash('sha256').update(content).digest('hex');
+  const bytes = readFileSync(filePath.absolutePath);
+  const content = bytes.toString('utf8');
+  const contentHash = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   return {
     filePath: filePath.relativePath,
     contentHash,
