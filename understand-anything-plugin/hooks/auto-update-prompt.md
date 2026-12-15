@@ -12,9 +12,9 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    UA_DIR="$PROJECT_ROOT/$([ -d "$PROJECT_ROOT/.understand-anything" ] && echo .understand-anything || echo .ua)"
    ```
 
-2. Require `$UA_DIR/knowledge-graph.json` and `$UA_DIR/meta.json`. If either is missing, report that `/understand` must create a baseline and **STOP**.
-3. Read `analysisPolicy` from `$UA_DIR/fingerprints.json`. If the file or field is missing, or its value is not `content-v1`, invoke `/understand --full` to rebuild the baseline and stop this incremental path. Otherwise read `gitCommitHash` from meta as `$LAST_COMMIT_HASH`; get `$HEAD_COMMIT` with `git rev-parse HEAD`. Read `analysis.status` from the graph. If the commits match and the status is not `partial`, report that the graph is current and **STOP**. A partial graph always continues to preparation so pending files and phases can be retried.
-4. Resolve `$PLUGIN_ROOT` from `$CLAUDE_PLUGIN_ROOT`, then `$DEVIN_PLUGIN_ROOT`, then the parent of the `hooks/` directory containing this prompt file (the path the hook told you to read — this covers Devin plugin installs, whose agent shell has no plugin-root variable), then `$HOME/.understand-anything-plugin`, validating that it contains `skills/understand/prepare-incremental.mjs`. If it cannot be found, report the error and **STOP** without changing metadata.
+2. Resolve `$PLUGIN_ROOT` from `$CLAUDE_PLUGIN_ROOT`, then `$DEVIN_PLUGIN_ROOT`, then the parent of the `hooks/` directory containing this prompt file (the path the hook told you to read — this covers Devin plugin installs, whose agent shell has no plugin-root variable), then `$HOME/.understand-anything-plugin`, validating that it contains `skills/understand/prepare-incremental.mjs`. If it cannot be found, report the error and **STOP** without changing metadata. Ensure core is built.
+3. Run `node "$PLUGIN_ROOT/skills/understand/recover-publication.mjs" "$PROJECT_ROOT"` before reading any baseline. A non-zero exit stops this invocation. Require `$UA_DIR/knowledge-graph.json` and `$UA_DIR/meta.json`. If either is missing, report that `/understand` must create a baseline and **STOP**.
+4. Read `analysisPolicy` from `$UA_DIR/fingerprints.json`. If the file or field is missing, or its value is not `raw-bytes-v2`, invoke `/understand --full` to rebuild the baseline and stop this incremental path. Otherwise read `gitCommitHash` from meta as `$LAST_COMMIT_HASH`; get `$HEAD_COMMIT` with `git rev-parse HEAD`. Read `analysis.status` from the graph. If the commits match and the status is not `partial`, report that the graph is current and **STOP**. A partial graph always continues to preparation so pending files and phases can be retried.
 5. Ensure core is built, then run the bundled helper with parameterized arguments:
 
    ```bash
@@ -42,6 +42,8 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    ```
 
 ## Phase 1 — Targeted file analysis
+
+Label every dispatch, including symbol retries, as incremental. Omit the `Full analysis completion` line from the shared prompt template and do not call `complete-batch.mjs` for these batches.
 
 Read `filesToAnalyze` and `preparedFailures` from the plan. Dispatch only `filesToAnalyze`; `filesToReanalyze` is the full coverage inventory and also includes prepared parser failures. Those failures are recorded in `incremental-failures.json` and `scan-result.json.importFailures`, and excluded from `changed-files.json`. Keep their original records, emit no nodes or edges for those files, and include the failures in the result summary. A subsequent preparation retries their parser before scheduling file analysis.
 

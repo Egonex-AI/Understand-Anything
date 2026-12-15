@@ -132,6 +132,8 @@ Determine whether to run a full analysis or incremental update.
    ```
    This keeps the legacy `.understand-anything/` directory when it already exists (existing projects keep working with no migration) and uses the new `.ua/` otherwise. Because each phase may run in a fresh shell, treat `$UA_DIR` — like `$PROJECT_ROOT` — as a value you carry forward and substitute; re-resolve it with the line above if a later command block needs it in a new shell.
 
+1.8. Run `node "<SKILL_DIR>/recover-publication.mjs" "$PROJECT_ROOT"` before reading the published baseline. This restores all three artifacts if a previous publication was interrupted. A non-zero exit stops this invocation.
+
 2. Get the current git commit hash:
    ```bash
    git rev-parse HEAD
@@ -184,14 +186,14 @@ Determine whether to run a full analysis or incremental update.
 
 5. Check if `$UA_DIR/knowledge-graph.json` exists. If it does, read it.
 6. Check if `$UA_DIR/meta.json` exists. If it does, read its `gitCommitHash` and store it as `$LAST_COMMIT_HASH`.
-   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `content-v1` requires a full rebuild, including when HEAD is unchanged.
+   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `raw-bytes-v2` requires a full rebuild, including when HEAD is unchanged.
 7. **Decision logic:**
 
    | Condition | Action |
    |---|---|
    | `--full` flag in `$ARGUMENTS` | Full analysis (all phases) |
    | No existing graph or meta | Full analysis (all phases) |
-   | Fingerprint `analysisPolicy` is missing or differs from `content-v1` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
+   | Fingerprint `analysisPolicy` is missing or differs from `raw-bytes-v2` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
    | Existing graph + explicit `--exclude` | Run deterministic incremental preparation even when the commit hash is unchanged, so the new inventory rules take effect immediately |
    | Existing graph with `analysis.status: partial` | Run deterministic incremental preparation even when HEAD is unchanged. Retry pending files and phases; honor `rerunReview` as an explicit review request. |
    | `--review` flag + existing graph + unchanged commit hash | Skip to Phase 6 (review-only — reuse existing assembled graph) |
@@ -730,7 +732,7 @@ After the applicable Phase 4/5 work is complete, finalize either incremental act
 node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"
 ```
 
-This helper validates/deduplicates nodes and edges, reconciles layers/tour, and independently reruns the shared symbol validator on the exact graph to be saved. It then atomically saves the graph, patches only changed fingerprints while preserving all others, removes deleted fingerprints, and only then advances `meta.json`. A cached successful merge report cannot bypass the save check. If symbol loss is first detected here, use the same one-retry procedure above, rerun merge and any required architecture/tour phases, then finalize again; if the retry was already used or remains unresolved, **STOP** with the old graph and baselines intact.
+This helper validates/deduplicates nodes and edges, reconciles layers/tour, and independently reruns the shared symbol validator on the exact graph to be saved. It publishes the graph, successful fingerprints, and metadata through a journaled transaction. Readers reject an incomplete transaction; the next invocation restores the previous artifact set before selecting a baseline. A cached successful merge report cannot bypass the save check. If symbol loss is first detected here, use the same one-retry procedure above, rerun merge and any required architecture/tour phases, then finalize again; if the retry was already used or remains unresolved, **STOP** with the old graph and baselines intact.
 
 **Lesson publication.** `$UA_DIR/code-lessons.json` is only ever written after the graph/tour it describes is saved, and only from lessons staged by the current invocation:
 
@@ -843,7 +845,7 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    node "<SKILL_DIR>/finalize-full.mjs" "$PROJECT_ROOT"
    ```
 
-   This command independently verifies batch outcomes, file coverage, graph validation, source snapshot, and commit identity. It builds fingerprints for completed files before publishing fingerprints, metadata, and finally the graph with its analysis report. A non-zero exit stops Phase 7; do not write these durable artifacts manually. Incremental updates use their existing `finalize-incremental.mjs` gate. For review-only runs and incremental `--review`, use `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT"` to publish the reviewed candidate after checking it against the already published baseline.
+   This command independently verifies batch outcomes, file coverage, graph validation, source snapshot, and commit identity. It requires clean relevant Git inputs, builds raw-byte fingerprints for completed files, and rechecks the snapshot before publishing the graph, fingerprints, and metadata through a recoverable transaction. A non-zero exit stops Phase 7; do not write these durable artifacts manually. Incremental updates use their existing `finalize-incremental.mjs` gate. For review-only runs and incremental `--review`, use `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT"` to publish the reviewed candidate after checking it against the already published baseline. Review preserves that baseline commit and accepts later generated-artifact commits when the source inventory and fingerprints still match.
 
    Then publish lessons under the same rules as **Lesson publication** in the incremental save gate — only when this run executed the Code Lessons step: if this run staged `$UA_DIR/intermediate/code-lessons.normalized.json`, atomically move it over `$UA_DIR/code-lessons.json`; if lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead so no stale sidecar survives beside the new graph and tour. On runs that skipped Phase 5 (e.g. `--review` reruns on the same commit), leave `$UA_DIR/code-lessons.json` untouched — an abandoned staged document from an earlier interrupted run must not be published. **Exception — incremental `--review` runs:** when the incremental save gate already published this run's lessons (the staged document was moved at the gate), this step is a no-op: do not move anything, and do not treat the now-missing staged document as a failed attempt and delete the freshly published `$UA_DIR/code-lessons.json`.
 

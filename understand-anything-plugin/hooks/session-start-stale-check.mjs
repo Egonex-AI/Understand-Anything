@@ -32,6 +32,7 @@ function updateReason() {
     return false;
   }
   if (config.autoUpdate !== true) return false;
+  if (existsSync(`${UA_DIR}/publication.json`)) return 'awaiting publication recovery';
   if (!existsSync(`${UA_DIR}/knowledge-graph.json`)) return false;
 
   let graphCommit;

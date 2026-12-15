@@ -30,6 +30,7 @@ function runHook({
   createMeta = true,
   metaCommit = 'stale',
   partial = false,
+  pendingPublication = false,
   graphContent,
   dataDirName = '.understand-anything',
 } = {}) {
@@ -42,6 +43,7 @@ function runHook({
 
   const dataDir = join(projectRoot, dataDirName);
   mkdirSync(dataDir);
+  if (pendingPublication) writeFileSync(join(dataDir, 'publication.json'), '{}');
   if (createConfig) {
     writeFileSync(
       join(dataDir, 'config.json'),
@@ -68,6 +70,11 @@ function runHook({
 }
 
 describe('SessionStart stale-check hook', () => {
+  it('requests recovery even when metadata matches HEAD and the graph is unavailable', () => {
+    const result = runHook({ metaCommit: 'head', createGraph: false, pendingPublication: true });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('awaiting publication recovery');
+  });
   it('reports stale metadata without parsing the graph and exposes invalid current graphs', () => {
     const stale = runHook({ graphContent: '{', metaCommit: 'stale' });
     expect(stale.status).toBe(0);
