@@ -3,7 +3,7 @@ interface Props {
   active?: 'home' | 'pricing';
 }
 const { active = 'home' } = Astro.props;
-const repo = 'https://github.com/Egonex-AI/Understand-Anything';
+const repo = 'https://github.com/KnowifyLab/Understand-Anything';
 const links = [
   { href: '/#live-demo', label: 'Product' },
   { href: '/#features', label: 'Features' },
@@ -85,7 +85,7 @@ const links = [
     if (cached && Date.now() - cached.t < 86400000) {
       if (el) el.textContent = fmt(cached.n);
     } else {
-      fetch('https://api.github.com/repos/Egonex-AI/Understand-Anything')
+      fetch('https://api.github.com/repos/KnowifyLab/Understand-Anything')
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d && typeof d.stargazers_count === 'number') {

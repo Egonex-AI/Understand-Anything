@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const REPO = 'Egonex-AI/Understand-Anything';
+const REPO = 'KnowifyLab/Understand-Anything';
 const API_URL = process.env.UA_UPDATE_CHECK_URL || `https://api.github.com/repos/${REPO}/releases/latest`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Background refreshes can wait; inline checks keep the user waiting at most a few seconds.

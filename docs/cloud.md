@@ -67,7 +67,7 @@ jobs:
       - name: Install Claude Code and Understand Anything
         run: |
           npm install -g @anthropic-ai/claude-code
-          claude plugin marketplace add Egonex-AI/Understand-Anything
+          claude plugin marketplace add KnowifyLab/Understand-Anything
           claude plugin install understand-anything@understand-anything
 
       - name: Download the current graph

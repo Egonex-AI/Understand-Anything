@@ -24,7 +24,7 @@ let release;
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'ua-update-check-'));
   hits = 0;
-  release = { status: 200, body: { tag_name: `v${NEWER}`, name: `v${NEWER} — Team workspaces`, html_url: `https://github.com/Egonex-AI/Understand-Anything/releases/tag/v${NEWER}` } };
+  release = { status: 200, body: { tag_name: `v${NEWER}`, name: `v${NEWER} — Team workspaces`, html_url: `https://github.com/KnowifyLab/Understand-Anything/releases/tag/v${NEWER}` } };
   server = createServer((req, res) => {
     hits++;
     res.writeHead(release.status, { 'content-type': 'application/json' });

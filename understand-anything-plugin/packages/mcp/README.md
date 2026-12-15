@@ -84,7 +84,7 @@ that keeps the graph fresh automatically — the graphs this server serves:
 
 ```bash
 devin auth login
-devin plugins install Egonex-AI/Understand-Anything#understand-anything-plugin
+devin plugins install KnowifyLab/Understand-Anything#understand-anything-plugin
 # or, from a local checkout (linked, edits apply live):
 devin plugins install --local ./understand-anything-plugin
 ```
