@@ -335,6 +335,11 @@ const server = createServer((req, res) => {
     return;
   }
 
+  if (fs.existsSync(path.join(graphDir, "publication.json"))) {
+    sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
+    return;
+  }
+
   if (pathname === "/file-content.json") {
     const result = readSourceFile(url);
     sendJson(res, result.statusCode, result.payload);

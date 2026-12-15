@@ -75,6 +75,9 @@ importers:
       ignore:
         specifier: ^7.0.5
         version: 7.0.5
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
       tree-sitter-c-sharp:
         specifier: ^0.23.1
         version: 0.23.5

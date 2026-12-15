@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { stageAnalysisPublication } from '../../../understand-anything-plugin/packages/core/dist/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../../..');
@@ -729,6 +730,211 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
 });
 
 describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
+  it.each(['architecture', 'tour'])('dispatches a pending %s phase alongside a new source edit', stage => {
+    const f = symbolFixture(2);
+    const graph = JSON.parse(f.persisted()[0]);
+    const paths = graph.nodes.filter(node => node.type === 'file').map(node => node.filePath);
+    graph.analysis = { version: 1, runId: 'phase-failure', status: 'partial', expectedFiles: paths, completedFiles: paths, failures: [{ stage, message: 'Agent timed out' }] };
+    writeFileSync(join(f.dataDir, 'knowledge-graph.json'), JSON.stringify(graph));
+    writeProjectFile(f.root, 'src/b.ts', 'export const b = 2;\n');
+    commit(f.root, 'edit another source');
+    const { plan } = prepare(f.root, f.baseCommit);
+    expect(plan.action).toBe('ARCHITECTURE_UPDATE');
+    expect(plan.rerunArchitecture).toBe(stage === 'architecture');
+    expect(plan.rerunTour).toBe(stage === 'tour');
+    f.write('batch-1.json', { nodes: [graph.nodes.find(node => node.id === 'file:src/b.ts')], edges: [] });
+    run(python, [mergeScript, f.root], f.root);
+    f.write(stage === 'architecture' ? 'layers.json' : 'tour.json', stage === 'architecture' ? graph.layers : graph.tour);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(JSON.parse(f.persisted()[0]).analysis.status).toBe('complete');
+  });
+
+  it('keeps unrelated updates publishable while a source parser repeatedly fails', () => {
+    const { root, baseCommit } = setupRepository({
+      'config.json': '{ "name": "valid" }',
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 2;\n',
+      'src/c.ts': 'export const c = 3;\n',
+    });
+    writeProjectFile(root, 'config.json', '{ "broken": }');
+    let base = baseCommit;
+    for (const value of [2, 3]) {
+      writeProjectFile(root, 'src/a.ts', `export const a = ${value};\n`);
+      const head = commit(root, `update a to ${value}`);
+      const { plan, scan } = prepare(root, base);
+      expect(plan.action).toBe('PARTIAL_UPDATE');
+      expect(plan.filesToReanalyze).toEqual(['config.json', 'src/a.ts']);
+      expect(plan.filesToAnalyze).toEqual(['config.json', 'src/a.ts']);
+      expect(plan.preparedFailures).toEqual([]);
+      expect(scan.importFailures).toEqual([]);
+      const intermediate = join(root, '.ua', 'intermediate');
+      expect(JSON.parse(readFileSync(join(intermediate, 'changed-files.json'), 'utf8'))).toEqual(plan.filesToAnalyze);
+      const input = join(intermediate, 'extract-input.json');
+      const output = join(intermediate, 'extract-output.json');
+      writeFileSync(input, JSON.stringify({ projectRoot: root, batchFiles: scan.files.filter(file => plan.filesToAnalyze.includes(file.path)), batchImportData: {} }));
+      run(process.execPath, [join(skillDir, 'extract-structure.mjs'), input, output], root);
+      const failures = JSON.parse(readFileSync(output, 'utf8')).failures;
+      expect(failures).toEqual([{ stage: 'structure', filePath: 'config.json', message: expect.stringContaining('ValueExpected') }]);
+      for (const failure of failures) run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), root, failure.stage, failure.message, failure.filePath], root);
+      writeFileSync(join(intermediate, 'batch-1.json'), JSON.stringify({ nodes: [{ id: 'file:src/a.ts', type: 'file', filePath: 'src/a.ts', name: 'a.ts', summary: `Exports ${value}`, tags: [], complexity: 'simple' }], edges: [] }));
+      run(python, [mergeScript, root], root);
+      run(process.execPath, [finalizeScript, root], root);
+      const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf8'));
+      expect(graph.analysis.status).toBe('partial');
+      expect(graph.nodes.find(node => node.filePath === 'src/a.ts').summary).toBe(`Exports ${value}`);
+      expect(graph.nodes.some(node => node.filePath === 'config.json')).toBe(false);
+      expect(JSON.parse(readFileSync(join(root, '.ua', 'fingerprints.json'), 'utf8')).files).not.toHaveProperty('config.json');
+      base = head;
+    }
+    writeProjectFile(root, 'config.json', '{ "name": "recovered" }');
+    commit(root, 'repair parser input');
+    const recovered = prepare(root, base);
+    expect(recovered.plan.filesToAnalyze).toContain('config.json');
+    expect(recovered.plan.preparedFailures).toEqual([]);
+    expect(recovered.scan.importFailures).toEqual([]);
+  });
+
+  it('publishes a failed file as pending and retries it at the same commit', () => {
+    const f = symbolFixture(2);
+    writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
+    const head = commit(f.root, 'extend source');
+    const { plan } = prepare(f.root, f.baseCommit);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), f.root, 'file-analysis', 'Agent failed after two attempts', 'src/a.ts'], f.root);
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const graphPath = join(f.dataDir, 'knowledge-graph.json');
+    const partial = JSON.parse(readFileSync(graphPath, 'utf8'));
+    expect(partial.analysis.status).toBe('partial');
+    expect(partial.analysis.failures).toEqual([{ stage: 'file-analysis', filePath: 'src/a.ts', message: 'Agent failed after two attempts' }]);
+    expect(partial.nodes.some(node => node.filePath === 'src/a.ts')).toBe(false);
+    expect(JSON.parse(readFileSync(join(f.dataDir, 'fingerprints.json'), 'utf8')).files).not.toHaveProperty('src/a.ts');
+    const retry = prepare(f.root, head);
+    expect(retry.plan.action).toBe('PARTIAL_UPDATE');
+    expect(retry.plan.filesToReanalyze).toEqual(['src/a.ts']);
+    expect(partial.analysis.recovery[0]).toMatchObject({ filePath: 'src/a.ts', sourceCommit: f.baseCommit });
+    expect(f.read('incremental-symbol-baseline.json').files[0].sourceCommit).toBe(f.baseCommit);
+    f.write('batch-1.json', { nodes: [f.fileNode], edges: [] });
+    const omitted = spawnSync(python, [mergeScript, f.root], { encoding: 'utf8' });
+    expect(omitted.status).not.toBe(0);
+    expect(omitted.stderr).toContain('still-present');
+    f.write('batch-1.json', { nodes: [f.fileNode, f.classNode, ...f.methodNodes], edges: f.methodNodes.map(node => ({ source: f.classNode.id, target: node.id, type: 'contains', direction: 'forward', weight: 1 })) });
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const complete = JSON.parse(readFileSync(graphPath, 'utf8'));
+    expect(complete.analysis.status).toBe('complete');
+    expect(complete.analysis.failures).toEqual([]);
+    expect(complete.analysis.recovery).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(f.dataDir, 'fingerprints.json'), 'utf8')).files).toHaveProperty('src/a.ts');
+    expect(prepare(f.root, head).plan.action).toBe('SKIP');
+  });
+
+  it.each([false, true])('reanalyzes inbound semantic sources during recovery (caller changed: %s)', changedCaller => {
+    const f = symbolFixture(2, { 'src/b.ts': 'import { Service } from "./a";\nexport const result = new Service().method0();\n' });
+    const previous = JSON.parse(f.persisted()[0]);
+    previous.edges.push({ source: 'file:src/b.ts', target: f.methodNodes[0].id, type: 'calls', direction: 'forward', weight: 1 });
+    writeFileSync(join(f.dataDir, 'knowledge-graph.json'), JSON.stringify(previous));
+    writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
+    const head = commit(f.root, 'extend callee');
+    prepare(f.root, f.baseCommit);
+    run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), f.root, 'file-analysis', 'Failed callee analysis', 'src/a.ts'], f.root);
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const partial = JSON.parse(f.persisted()[0]);
+    expect(partial.analysis.recovery[0].dependentFiles).toEqual(['src/b.ts']);
+    expect(partial.edges.some(edge => edge.type === 'calls')).toBe(false);
+    if (changedCaller) {
+      writeProjectFile(f.root, 'src/b.ts', 'export const result = 42;\n');
+      commit(f.root, 'remove call from source');
+    }
+    const retry = prepare(f.root, head);
+    expect(retry.plan.filesToAnalyze).toEqual(['src/a.ts', 'src/b.ts']);
+    const methods = f.methodNodes.map(node => ({ ...node, id: `${node.id}:recovered` }));
+    f.write('batch-1.json', {
+      nodes: [f.fileNode, f.classNode, ...methods, previous.nodes.find(node => node.id === 'file:src/b.ts')],
+      edges: [
+        ...methods.map(node => ({ source: f.classNode.id, target: node.id, type: 'contains', direction: 'forward', weight: 1 })),
+        ...(changedCaller ? [] : [{ source: 'file:src/b.ts', target: methods[0].id, type: 'calls', direction: 'forward', weight: 1 }]),
+      ],
+    });
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const complete = JSON.parse(f.persisted()[0]);
+    expect(complete.analysis.status).toBe('complete');
+    expect(complete.edges.filter(edge => edge.type === 'calls')).toEqual(changedCaller ? [] : [{ source: 'file:src/b.ts', target: methods[0].id, type: 'calls', direction: 'forward', weight: 1 }]);
+  });
+
+  it('validates deleted pending symbols against their original source revision', () => {
+    const f = symbolFixture(2);
+    writeProjectFile(f.root, 'src/a.ts', f.source([f.names[1]]));
+    const head = commit(f.root, 'delete method before failed analysis');
+    prepare(f.root, f.baseCommit);
+    run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), f.root, 'file-analysis', 'Failed after deletion', 'src/a.ts'], f.root);
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    prepare(f.root, head);
+    f.write('batch-1.json', { nodes: [f.fileNode, f.classNode, f.methodNodes[1]], edges: [{ source: f.classNode.id, target: f.methodNodes[1].id, type: 'contains', direction: 'forward', weight: 1 }] });
+    run(python, [mergeScript, f.root], f.root);
+    expect(f.read('incremental-symbol-report.json').files[0].missing).toMatchObject([{ id: f.methodNodes[0].id, status: 'deleted' }]);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(JSON.parse(f.persisted()[0]).analysis.status).toBe('complete');
+  });
+
+  it('rejects failure reports from a previous preparation', () => {
+    const f = symbolFixture(2);
+    writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
+    commit(f.root, 'extend source');
+    prepare(f.root, f.baseCommit);
+    f.write('incremental-failures.json', { runId: 'old-run', failures: [{ stage: 'file-analysis', filePath: 'src/a.ts', message: 'Failed' }] });
+    const result = spawnSync(process.execPath, [finalizeScript, f.root], { encoding: 'utf8' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('different analysis run');
+  });
+
+  it('retries a failed tour without reanalyzing successful files', () => {
+    const { root, baseCommit } = setupRepository({ 'src/a.ts': 'export const a = 1;\n' });
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const graph = JSON.parse(readFileSync(graphPath, 'utf8'));
+    const paths = graph.nodes.map(node => node.filePath);
+    graph.analysis = { version: 1, runId: 'partial-tour', status: 'partial', expectedFiles: paths, completedFiles: paths, failures: [{ stage: 'tour', message: 'Agent timed out' }] };
+    writeFileSync(graphPath, JSON.stringify(graph));
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.action).toBe('ARCHITECTURE_UPDATE');
+    expect(plan.filesToReanalyze).toEqual([]);
+    expect(plan.rerunTour).toBe(true);
+    expect(plan.rerunArchitecture).toBe(false);
+    run(python, [mergeScript, root], root);
+    writeFileSync(join(root, '.ua', 'intermediate', 'tour.json'), JSON.stringify(graph.tour));
+    run(process.execPath, [finalizeScript, root], root);
+    expect(JSON.parse(readFileSync(graphPath, 'utf8')).analysis.status).toBe('complete');
+  });
+
+  it.each([undefined, 'unknown-policy'])('requires full analysis for a baseline with policy %s even at unchanged HEAD', policy => {
+    const { root, baseCommit } = setupRepository({
+      'src/a.ts': 'export function authorize(isAdmin: boolean) { return isAdmin; }\n',
+      'src/b.ts': 'export const b = 2;\n',
+    });
+    const fingerprintPath = join(root, '.ua', 'fingerprints.json');
+    const fingerprints = JSON.parse(readFileSync(fingerprintPath, 'utf8'));
+    fingerprints.analysisPolicy = policy;
+    writeFileSync(fingerprintPath, JSON.stringify(fingerprints));
+    const paths = ['knowledge-graph.json', 'fingerprints.json', 'meta.json'].map(name => join(root, '.ua', name));
+    const previous = paths.map(path => readFileSync(path, 'utf8'));
+    const { plan, scan } = prepare(root, baseCommit);
+    expect(plan.action).toBe('FULL_UPDATE');
+    expect(plan.filesToReanalyze).toEqual(scan.files.map(file => file.path).sort());
+    expect(plan.reason).toContain('analysis policy');
+    expect(paths.map(path => readFileSync(path, 'utf8'))).toEqual(previous);
+
+    plan.action = 'SKIP';
+    plan.filesToReanalyze = [];
+    writeFileSync(join(root, '.ua', 'intermediate', 'incremental-plan.json'), JSON.stringify(plan));
+    const finalized = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf8' });
+    expect(finalized.status).not.toBe(0);
+    expect(finalized.stderr).toContain('analysis policy');
+    expect(paths.map(path => readFileSync(path, 'utf8'))).toEqual(previous);
+  });
+
   it('refreshes imports in the same run and only schedules the structural source', () => {
     const { root, baseCommit } = setupRepository({
       'src/a.ts': 'export const a = 1;\n',
@@ -948,16 +1154,14 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
       encoding: 'utf-8',
     });
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain(
-      'Import extraction reported failures: tsconfig.json (resolver-config-parse)',
-    );
+    expect(result.stderr).toMatch(/tsconfig\.json: .* at offset/);
     expect(readFileSync(graphPath, 'utf-8')).toBe(graphBefore);
     expect(readFileSync(fingerprintPath, 'utf-8')).toBe(fingerprintsBefore);
     expect(readFileSync(metaPath, 'utf-8')).toBe(metaBefore);
     expect(readFileSync(scanPath, 'utf-8')).toBe(scanBefore);
   });
 
-  it('refreshes supplemental require imports even when fingerprints classify the edit as cosmetic', () => {
+  it('refreshes supplemental require imports and schedules content analysis', () => {
     const { root, baseCommit } = setupRepository({
       'src/index.js': "const value = require('./a');\nmodule.exports = value;\n",
       'src/a.js': 'module.exports = 1;\n',
@@ -972,18 +1176,13 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     commit(root, 'change supplemental require');
 
     const { plan, scan } = prepare(root, baseCommit);
-    expect(plan.action).toBe('SKIP');
-    expect(plan.cosmeticFiles).toEqual(['src/index.js']);
-    expect(plan.filesToReanalyze).toEqual([]);
+    expect(plan.action).toBe('PARTIAL_UPDATE');
+    expect(plan.contentFiles).toEqual(['src/index.js']);
+    expect(plan.filesToReanalyze).toEqual(['src/index.js']);
     expect(scan.importMap['src/index.js']).toEqual(['src/b.js']);
-    run(process.execPath, [finalizeScript, root], root);
-    const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
-    expect(graph.edges.filter(edge => edge.source === 'file:src/index.js')).toEqual([
-      expect.objectContaining({ target: 'file:src/b.js', type: 'imports' }),
-    ]);
   });
 
-  it('treats LF-to-CRLF conversion as cosmetic and schedules no analyzer', () => {
+  it('requires analysis for changed bytes without proof of semantic equivalence', () => {
     const { root, baseCommit } = setupRepository({
       'src/a.ts': 'export function value() {\n  return 1;\n}\n',
       'src/b.ts': 'export const b = 2;\n',
@@ -994,10 +1193,10 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     commit(root, 'convert line endings');
 
     const { plan, changedFiles } = prepare(root, baseCommit);
-    expect(plan.action).toBe('SKIP');
-    expect(plan.cosmeticFiles).toEqual(['src/a.ts']);
-    expect(plan.filesToReanalyze).toEqual([]);
-    expect(changedFiles).toEqual([]);
+    expect(plan.action).toBe('PARTIAL_UPDATE');
+    expect(plan.contentFiles).toEqual(['src/a.ts']);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    expect(changedFiles).toEqual(['src/a.ts']);
   });
 
   it('applies a new explicit exclude against the current inventory at the same commit', () => {
@@ -1031,7 +1230,7 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
 
     const { plan } = prepare(root, baseCommit);
     expect(plan.filesToReanalyze).toEqual(['docs/guide.md']);
-    expect(plan.reason).toContain('structural changes');
+    expect(plan.reason).toContain('require analysis');
   });
 
   it('treats parsed non-code content changes as structural', () => {
@@ -1052,33 +1251,45 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     expect(plan.filesToReanalyze).toEqual(['docs/guide.md']);
   });
 
-  it('classifies implementation-only edits as SKIP and advances fingerprints via finalize', () => {
+  it('keeps authorization summaries stale until changed content is analyzed', () => {
     const { root, baseCommit } = setupRepository({
-      'src/a.ts': 'export function value() { return 1; }\n',
+      'src/a.ts': 'export function authorize(isAdmin: boolean) { return isAdmin; }\n',
       'src/b.ts': 'export const b = 2;\n',
       'src/c.ts': 'export const c = 3;\n',
       'src/d.ts': 'export const d = 4;\n',
     });
-    writeProjectFile(root, 'src/a.ts', 'export function value() { return 2; }\n');
-    const headCommit = commit(root, 'implementation only');
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const previousGraph = JSON.parse(readFileSync(graphPath, 'utf-8'));
+    previousGraph.nodes.find(node => node.filePath === 'src/a.ts').summary = 'Only administrators are authorized.';
+    writeFileSync(graphPath, JSON.stringify(previousGraph));
+    const graphBefore = readFileSync(graphPath, 'utf-8');
+    const fingerprintPath = join(root, '.ua', 'fingerprints.json');
+    const fingerprintsBefore = readFileSync(fingerprintPath, 'utf-8');
+    const metaPath = join(root, '.ua', 'meta.json');
+    const metaBefore = readFileSync(metaPath, 'utf-8');
+    writeProjectFile(root, 'src/a.ts', 'export function authorize(isAdmin: boolean) { return true; }\n');
+    commit(root, 'change authorization behavior');
 
     const { plan } = prepare(root, baseCommit);
-    expect(plan.action).toBe('SKIP');
-    expect(plan.cosmeticFiles).toEqual(['src/a.ts']);
-    run(process.execPath, [finalizeScript, root], root);
+    expect(plan.action).toBe('PARTIAL_UPDATE');
+    expect(plan.contentFiles).toEqual(['src/a.ts']);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    const result = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf-8' });
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(graphPath, 'utf-8')).toBe(graphBefore);
+    expect(readFileSync(fingerprintPath, 'utf-8')).toBe(fingerprintsBefore);
+    expect(readFileSync(metaPath, 'utf-8')).toBe(metaBefore);
 
-    const meta = JSON.parse(readFileSync(join(root, '.ua', 'meta.json'), 'utf-8'));
-    const fingerprints = JSON.parse(
-      readFileSync(join(root, '.ua', 'fingerprints.json'), 'utf-8'),
-    );
-    const graph = JSON.parse(
-      readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'),
-    );
-    expect(meta.gitCommitHash).toBe(headCommit);
-    expect(fingerprints.gitCommitHash).toBe(headCommit);
-    expect(Object.keys(fingerprints.files)).toHaveLength(4);
-    expect(graph.project.gitCommitHash).toBe(headCommit);
-    expect(graph.project.analyzedAt).not.toBe('2026-01-01T00:00:00.000Z');
+    // 验证旧版 SKIP 决策不能绕过发布边界。
+    plan.action = 'SKIP';
+    plan.filesToReanalyze = [];
+    writeFileSync(join(root, '.ua', 'intermediate', 'incremental-plan.json'), JSON.stringify(plan));
+    const skipped = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf-8' });
+    expect(skipped.status).not.toBe(0);
+    expect(skipped.stderr).toContain('Content changes require analysis');
+    expect(readFileSync(graphPath, 'utf-8')).toBe(graphBefore);
+    expect(readFileSync(fingerprintPath, 'utf-8')).toBe(fingerprintsBefore);
+    expect(readFileSync(metaPath, 'utf-8')).toBe(metaBefore);
   });
 
   it('removes files newly covered by .understandignore without analyzing them', () => {
@@ -1306,6 +1517,64 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
 });
 
 describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
+  it('recovers an interrupted advanced baseline before planning changed files', () => {
+    const { root, baseCommit } = setupRepository({
+      'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n',
+      'c.ts': 'export const c = 3;\n', 'd.ts': 'export const d = 4;\n',
+    });
+    const ua = join(root, '.ua');
+    const graph = JSON.parse(readFileSync(join(ua, 'knowledge-graph.json'), 'utf8'));
+    const fingerprints = JSON.parse(readFileSync(join(ua, 'fingerprints.json'), 'utf8'));
+    const meta = JSON.parse(readFileSync(join(ua, 'meta.json'), 'utf8'));
+    writeProjectFile(root, 'a.ts', 'export const a = 9;\n');
+    const head = commit(root, 'change source');
+    stageAnalysisPublication(ua, {
+      'knowledge-graph.json': { ...graph, project: { ...graph.project, gitCommitHash: head } },
+      'fingerprints.json': { ...fingerprints, gitCommitHash: head },
+      'meta.json': { ...meta, gitCommitHash: head },
+    });
+    const journal = JSON.parse(readFileSync(join(ua, 'publication.json'), 'utf8'));
+    for (const name of ['fingerprints.json', 'meta.json']) writeFileSync(join(ua, name), journal.next[name]);
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.filesToAnalyze).toContain('a.ts');
+    expect(JSON.parse(readFileSync(join(ua, 'meta.json'), 'utf8'))).toEqual(meta);
+    expect(existsSync(join(ua, 'publication.json'))).toBe(false);
+  });
+
+  it('schedules distinct non-UTF-8 source bytes and migrates the decoded-string policy', () => {
+    const { root, baseCommit } = setupRepository({
+      'README.md': Buffer.from([0x80]), 'a.ts': 'export const a = 1;\n',
+      'b.ts': 'export const b = 2;\n', 'c.ts': 'export const c = 3;\n',
+    });
+    writeFileSync(join(root, 'README.md'), Buffer.from([0x81]));
+    commit(root, 'change raw bytes');
+    expect(prepare(root, baseCommit).plan.filesToAnalyze).toContain('README.md');
+    const path = join(root, '.ua', 'fingerprints.json');
+    const fingerprints = JSON.parse(readFileSync(path, 'utf8'));
+    fingerprints.analysisPolicy = 'content-v1';
+    writeFileSync(path, JSON.stringify(fingerprints));
+    expect(prepare(root, baseCommit).plan.action).toBe('FULL_UPDATE');
+  });
+
+  it('rejects invalid analyzer nodes before advancing any published artifact', () => {
+    const { root, baseCommit } = setupRepository({
+      'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n',
+      'c.ts': 'export const c = 3;\n', 'd.ts': 'export const d = 4;\n',
+    });
+    const ua = join(root, '.ua');
+    const before = Object.fromEntries(['knowledge-graph.json', 'fingerprints.json', 'meta.json'].map(name => [name, readFileSync(join(ua, name), 'utf8')]));
+    writeProjectFile(root, 'a.ts', 'export const a = 9;\n');
+    commit(root, 'change implementation');
+    prepare(root, baseCommit);
+    const candidate = JSON.parse(before['knowledge-graph.json']);
+    delete candidate.nodes.find(node => node.filePath === 'a.ts').summary;
+    writeFileSync(join(ua, 'intermediate', 'assembled-graph.json'), JSON.stringify(candidate));
+    const result = spawnSync(process.execPath, [finalizeScript, root], { encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Graph validation failed');
+    for (const [name, content] of Object.entries(before)) expect(readFileSync(join(ua, name), 'utf8')).toBe(content);
+  });
+
   it('preserves local layer/tour text, removes dangling refs, and places new nodes by path', () => {
     const { root, baseCommit } = setupRepository({
       'src/api/a.ts': 'export const a = 1;\n',
@@ -1404,7 +1673,7 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
   it.each([
     ['table', 'db/schema.sql', 'users'],
     ['endpoint', 'api/openapi.yaml', 'GET-users'],
-  ])('accepts a valid %s node as analyzed-file coverage', (nodeType, changedPath, name) => {
+  ])('requires whole-file coverage alongside a %s child node', (nodeType, changedPath, name) => {
     const initialContent = nodeType === 'table'
       ? 'CREATE TABLE users (id INT);\n'
       : 'openapi: 3.0.0\npaths: {}\n';
@@ -1437,6 +1706,13 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
       JSON.stringify({ nodes: [...retained.nodes, analyzedNode], edges: retained.edges }),
       'utf-8',
     );
+    const incomplete = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf8' });
+    expect(incomplete.status).not.toBe(0);
+    expect(incomplete.stderr).toContain('missing whole-file nodes');
+    writeFileSync(join(intermediate, 'assembled-graph.json'), JSON.stringify({
+      nodes: [...retained.nodes, { ...analyzedNode, id: `file:${changedPath}`, type: 'file', name: changedPath }, analyzedNode],
+      edges: retained.edges,
+    }));
     run(process.execPath, [finalizeScript, root], root);
 
     const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
@@ -1535,28 +1811,19 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
   });
 });
 
-describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () => {
+describe('publication failure preserves the baseline', { timeout: 30_000 }, () => {
   function setupSkipRun() {
     const { root, baseCommit } = setupRepository({
       'src/index.js': "const value = require('./a');\nmodule.exports = value;\n",
       'src/a.js': 'module.exports = 1;\n',
       'src/b.js': 'module.exports = 2;\n',
     });
-    writeProjectFile(
-      root,
-      'src/index.js',
-      "const value = require('./b');\nmodule.exports = value;\n",
-    );
-    commit(root, 'cosmetic require change');
     const { plan } = prepare(root, baseCommit);
     expect(plan.action).toBe('SKIP');
     const dataDir = join(root, '.ua');
     const graphPath = join(dataDir, 'knowledge-graph.json');
     const fingerprintPath = join(dataDir, 'fingerprints.json');
     const metaPath = join(dataDir, 'meta.json');
-    // Replace meta.json with a directory so the rename in advanceMeta's
-    // atomic write fails with EISDIR AFTER the graph and fingerprints were
-    // already written — exactly the late-failure window the rollback covers.
     const breakMeta = () => {
       if (existsSync(metaPath)) rmSync(metaPath);
       mkdirSync(metaPath);
@@ -1564,11 +1831,8 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
     return { root, baseCommit, plan, graphPath, fingerprintPath, metaPath, breakMeta };
   }
 
-  it('restores the previous graph and fingerprints when the meta patch fails after the graph is saved', () => {
+  it('preserves the previous graph and fingerprints when metadata is not a regular file', () => {
     const f = setupSkipRun();
-    // Compare parsed contents: the rollback rewrites via atomicWriteJson
-    // (pretty-printed), so byte identity with the compact baseline is not
-    // expected — content identity is the contract.
     const graphBefore = JSON.parse(readFileSync(f.graphPath, 'utf-8'));
     const fingerprintsBefore = JSON.parse(readFileSync(f.fingerprintPath, 'utf-8'));
     f.breakMeta();
@@ -1577,30 +1841,28 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
       encoding: 'utf-8',
     });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Rolled back knowledge-graph.json and fingerprints.json');
+    expect(result.stderr).toMatch(/EISDIR|not a regular file/);
     expect(JSON.parse(readFileSync(f.graphPath, 'utf-8'))).toEqual(graphBefore);
     expect(JSON.parse(readFileSync(f.fingerprintPath, 'utf-8'))).toEqual(fingerprintsBefore);
   });
 
-  it('deletes a fingerprint store the failed patch created when none existed before', () => {
+  it('requires a full rebuild when the fingerprint baseline disappears after preparation', () => {
     const f = setupSkipRun();
-    const graphBefore = JSON.parse(readFileSync(f.graphPath, 'utf-8'));
+    const graphBefore = readFileSync(f.graphPath, 'utf-8');
+    const metaBefore = readFileSync(f.metaPath, 'utf-8');
     rmSync(f.fingerprintPath);
-    f.breakMeta();
     const result = spawnSync(process.execPath, [finalizeScript, f.root], {
       cwd: f.root,
       encoding: 'utf-8',
     });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Rolled back knowledge-graph.json and fingerprints.json');
-    expect(JSON.parse(readFileSync(f.graphPath, 'utf-8'))).toEqual(graphBefore);
-    // patchFingerprints created the store before advanceMeta failed; the
-    // rollback must remove it — fresh fingerprints beside a restored old
-    // graph would make the next run misclassify every change.
+    expect(result.stderr).toContain('analysis policy requires a full rebuild');
+    expect(readFileSync(f.graphPath, 'utf-8')).toBe(graphBefore);
+    expect(readFileSync(f.metaPath, 'utf-8')).toBe(metaBefore);
     expect(existsSync(f.fingerprintPath)).toBe(false);
   });
 
-  it('still rolls the graph back when the fingerprint snapshot read fails on a corrupted store', () => {
+  it('rejects a corrupted fingerprint store before publishing the graph', () => {
     const f = setupSkipRun();
     const graphBefore = JSON.parse(readFileSync(f.graphPath, 'utf-8'));
     const corrupted = 'this is not json{';
@@ -1611,10 +1873,7 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
       encoding: 'utf-8',
     });
     expect(result.status).toBe(1);
-    // The snapshot read happens inside the try, so even a corrupted store
-    // (nothing to restore fingerprints from) must not escape with the new
-    // graph published; the graph still goes back to its previous state.
-    expect(result.stderr).toContain('Rolled back knowledge-graph.json and fingerprints.json');
+    expect(result.stderr).not.toContain('Rolled back');
     expect(JSON.parse(readFileSync(f.graphPath, 'utf-8'))).toEqual(graphBefore);
     expect(readFileSync(f.fingerprintPath, 'utf-8')).toBe(corrupted);
   });

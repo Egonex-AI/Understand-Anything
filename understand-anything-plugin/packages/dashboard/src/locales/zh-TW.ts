@@ -1,4 +1,10 @@
 export const zhTW = {
+  analysis: {
+    partial: "分析部分完成",
+    coverage: "已完成 {completed}/{expected} 個檔案",
+    retry: "再次執行 /understand 可以重試待處理的檔案和階段。已有結果仍可使用。",
+    stages: { "file-analysis": "檔案分析", structure: "結構擷取", "call-graph": "呼叫關係", architecture: "架構分析", tour: "導覽生成", review: "圖譜複核" },
+  },
   common: {
     loading: "載入專案...",
     computingGraphLayout: "正在計算圖形配置...",
@@ -225,8 +231,6 @@ export const zhTW = {
   },
   search: {
     placeholder: "搜尋節點名稱、摘要或標籤...",
-    fuzzy: "模糊",
-    semantic: "語意",
     result: "結果",
   },
   export: {
@@ -309,6 +313,11 @@ export const zhTW = {
         hint: "需要時再展開，不要一次記完",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "原始碼不會上傳到 Understand Anything Cloud，請在程式碼倉庫中查看該檔案。",
+    viewSource: "在程式碼倉庫中查看原始碼",
+    madeWith: "由 Understand Anything 產生",
   },
 };
 

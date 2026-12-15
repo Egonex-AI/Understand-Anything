@@ -1,4 +1,10 @@
 export const ko = {
+  analysis: {
+    partial: "분석이 일부 완료되었습니다",
+    coverage: "파일 {completed}/{expected}개 완료",
+    retry: "/understand를 다시 실행하여 미완료 파일과 단계를 재시도하세요. 완료된 결과는 계속 사용할 수 있습니다.",
+    stages: { "file-analysis": "파일 분석", structure: "구조 추출", "call-graph": "호출 관계", architecture: "아키텍처", tour: "가이드 투어", review: "검토" },
+  },
   common: {
     loading: "프로젝트 로딩 중...",
     computingGraphLayout: "그래프 레이아웃을 계산하는 중...",
@@ -225,8 +231,6 @@ export const ko = {
   },
   search: {
     placeholder: "노드 이름, 요약, 태그로 검색...",
-    fuzzy: "퍼지",
-    semantic: "시맨틱",
     result: "결과",
   },
   export: {
@@ -309,6 +313,11 @@ edgeLabels: {
         hint: "필요할 때 펼쳐 보면 됩니다. 한 번에 다 외울 필요는 없습니다",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "소스 코드는 Understand Anything Cloud에 업로드되지 않습니다. 저장소에서 파일을 확인하세요.",
+    viewSource: "저장소에서 소스 보기",
+    madeWith: "Understand Anything으로 제작",
   },
 };
 

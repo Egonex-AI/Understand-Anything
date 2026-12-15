@@ -1,4 +1,10 @@
 export const ru = {
+  analysis: {
+    partial: "Анализ завершён частично",
+    coverage: "Обработано файлов: {completed}/{expected}",
+    retry: "Запустите /understand снова, чтобы повторить обработку оставшихся файлов и этапов. Готовые результаты доступны.",
+    stages: { "file-analysis": "Анализ файла", structure: "Извлечение структуры", "call-graph": "Граф вызовов", architecture: "Архитектура", tour: "Обзор", review: "Проверка" },
+  },
   common: {
     loading: "Загрузка проекта...",
     computingGraphLayout: "Вычисление расположения графа...",
@@ -225,8 +231,6 @@ export const ru = {
   },
   search: {
     placeholder: "Поиск узлов по имени, описанию или тегам...",
-    fuzzy: "Нечёткий",
-    semantic: "Семантический",
     result: "результат",
   },
   export: {
@@ -309,6 +313,11 @@ export const ru = {
         hint: "Открывайте их по мере необходимости — не нужно запоминать всё сразу",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "Исходный код не загружается в Understand Anything Cloud. Откройте файл в репозитории.",
+    viewSource: "Открыть исходный код в репозитории",
+    madeWith: "Создано с помощью Understand Anything",
   },
 };
 

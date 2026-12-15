@@ -1,4 +1,10 @@
 export const ja = {
+  analysis: {
+    partial: "分析は一部完了しています",
+    coverage: "{expected} ファイル中 {completed} ファイル完了",
+    retry: "/understand を再実行すると、未完了のファイルと工程を再試行できます。完了済みの結果は利用できます。",
+    stages: { "file-analysis": "ファイル分析", structure: "構造抽出", "call-graph": "呼び出し関係", architecture: "アーキテクチャ", tour: "ガイドツアー", review: "レビュー" },
+  },
   common: {
     loading: "プロジェクトを読み込み中...",
     computingGraphLayout: "グラフのレイアウトを計算しています...",
@@ -225,8 +231,6 @@ export const ja = {
   },
   search: {
     placeholder: "ノード名、概要、タグで検索...",
-    fuzzy: "ファジー",
-    semantic: "セマンティック",
     result: "結果",
   },
   export: {
@@ -309,6 +313,11 @@ export const ja = {
         hint: "必要になったときに開けば十分。一度に覚える必要はありません",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "ソースコードは Understand Anything Cloud にアップロードされません。リポジトリでファイルを開いてください。",
+    viewSource: "リポジトリでソースを表示",
+    madeWith: "Understand Anything で作成",
   },
 };
 

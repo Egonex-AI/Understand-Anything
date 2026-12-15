@@ -1,22 +1,3 @@
-#!/usr/bin/env python3
-"""
-merge-batch-graphs.py — Merge and normalize batch analysis results.
-
-Combines batch-*.json files from the intermediate directory into a single
-assembled graph with normalized IDs, complexity values, and cleaned edges.
-
-Called at the end of Phase 2 of /understand. Phase 3 (ASSEMBLE REVIEW)
-then reviews the output for semantic issues the script cannot catch.
-
-Usage:
-    python merge-batch-graphs.py <project-root>
-
-Input/output live under the project's data dir (`.ua/`, or legacy
-`.understand-anything/` when that directory already exists):
-    Input:  <ua-dir>/intermediate/batch-*.json
-    Output: <ua-dir>/intermediate/assembled-graph.json
-"""
-
 import json
 import os
 import re
@@ -1193,11 +1174,15 @@ def main() -> None:
         print(f"Error: {intermediate_dir} does not exist", file=sys.stderr)
         sys.exit(1)
 
+    full_validator = Path(__file__).resolve().with_name("validate-full-analysis.mjs")
+    if not incremental:
+        subprocess.run(["node", str(full_validator), str(project_root)], check=True)
+
     # Discover batch files, sorted by numeric index (not lexicographic).
     # `batch-existing.json` is the documented incremental baseline and must
     # sort before fresh batches so fresh duplicate nodes/edges win later.
     batch_files = sorted(
-        intermediate_dir.glob("batch-*.json"),
+        (path for path in intermediate_dir.glob("batch-*.json") if not path.name.endswith(".complete.json")),
         key=batch_sort_key,
     )
     if not batch_files:
@@ -1367,6 +1352,8 @@ def main() -> None:
     # Write output
     output_path = intermediate_dir / "assembled-graph.json"
     output_path.write_text(json.dumps(assembled, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not incremental:
+        subprocess.run(["node", str(full_validator), str(project_root), str(output_path)], check=True)
 
     size_kb = output_path.stat().st_size / 1024
     print(f"\nWritten to {output_path} ({size_kb:.0f} KB)", file=sys.stderr)

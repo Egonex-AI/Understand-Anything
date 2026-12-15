@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="#-bắt-đầu-nhanh"><img src="https://img.shields.io/badge/Quick_Start-blue" alt="Bắt đầu nhanh" /></a>
-  <a href="https://github.com/Egonex-AI/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License: MIT" /></a>
+  <a href="https://github.com/KnowifyLab/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License: MIT" /></a>
   <a href="https://docs.anthropic.com/en/docs/claude-code"><img src="https://img.shields.io/badge/Claude_Code-8A2BE2" alt="Claude Code" /></a>
   <a href="#codex"><img src="https://img.shields.io/badge/Codex-000000" alt="Codex" /></a>
   <a href="#vs-code--github-copilot"><img src="https://img.shields.io/badge/Copilot-24292e" alt="Copilot" /></a>
@@ -36,6 +36,9 @@
 <p align="center">
   <img src="../assets/hero.png" alt="Understand Anything — Biến mọi codebase thành đồ thị tri thức tương tác" width="800" />
 </p>
+
+> [!TIP]
+> **Mới: Understand Anything Cloud.** Chia sẻ đồ thị bằng một đường liên kết, hoặc dùng chung một bản đồ riêng tư cho cả nhóm, với `/understand-publish`. Đồ thị công khai được miễn phí. [Xem các gói →](https://understand-anything.com/pricing)
 
 ---
 
@@ -71,8 +74,8 @@ Trỏ `/understand-knowledge` vào một [wiki LLM kiểu Karpathy](https://gist
       <p>Tự động tạo các bài hướng dẫn kiến trúc, được sắp xếp theo phụ thuộc. Học codebase theo đúng thứ tự.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Tìm kiếm Fuzzy & Semantic</h3>
-      <p>Tìm mọi thứ theo tên hoặc theo ý nghĩa. Tìm kiếm "phần nào xử lý auth?" và nhận kết quả phù hợp trên toàn đồ thị.</p>
+      <h3>🔍 Tìm kiếm mờ</h3>
+      <p>Tìm các nút theo tên, mô tả và thẻ. Nhập "auth" để tìm các tệp và hàm liên quan.</p>
     </td>
   </tr>
   <tr>
@@ -104,9 +107,11 @@ Trỏ `/understand-knowledge` vào một [wiki LLM kiểu Karpathy](https://gist
 ### 1. Cài đặt plugin
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
+
+> **Cập nhật:** chạy `/plugin` và chọn **Installed → understand-anything → Update now**. Để tự động nhận phiên bản mới, mở **Marketplaces → understand-anything** và bật tự động cập nhật. Understand Anything cũng kiểm tra GitHub tối đa một lần mỗi ngày và báo cho bạn khi có bản phát hành mới. Công cụ không gửi dữ liệu dự án; đặt `UA_NO_UPDATE_CHECK=1` để tắt.
 
 > **Dùng model cục bộ?** Vì lý do riêng tư hoặc cho doanh nghiệp, hãy trỏ nền tảng của bạn tới một nhà cung cấp model cục bộ như [Ollama](https://docs.ollama.com/integrations) — làm theo hướng dẫn tích hợp của họ để đổi nhà cung cấp model.
 
@@ -173,6 +178,9 @@ Một dashboard web tương tác hiện ra với codebase được trực quan h
 
 # Giới hạn phạm vi vào một thư mục con (cho monorepo lớn)
 /understand src/frontend
+
+# Chia sẻ đồ thị bằng liên kết hoặc với nhóm (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -184,7 +192,7 @@ Understand-Anything hoạt động trên nhiều nền tảng AI coding.
 ### Claude Code (Bản địa)
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
 
@@ -194,14 +202,14 @@ Understand-Anything hoạt động trên nhiều nền tảng AI coding.
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash
 # hoặc bỏ qua lời nhắc bằng cách truyền nền tảng:
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s codex
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s codex
 ```
 
 **Windows (PowerShell):**
 ```powershell
-iwr -useb https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.ps1 | iex
+iwr -useb https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.ps1 | iex
 ```
 
 Trình cài đặt clone repo vào `~/.understand-anything/repo` và tạo symlink phù hợp cho nền tảng đã chọn. Khởi động lại CLI/IDE sau đó.
@@ -220,12 +228,12 @@ Trình cài đặt clone repo vào `~/.understand-anything/repo` và tạo symli
 
 Cursor tự động phát hiện plugin qua `.cursor-plugin/plugin.json` khi repo này được clone. Không cần cài đặt thủ công — chỉ cần clone và mở trong Cursor.
 
-Nếu tự động phát hiện không hoạt động, hãy cài đặt thủ công: mở **Cursor Settings → Plugins**, dán `https://github.com/Egonex-AI/Understand-Anything` vào ô tìm kiếm và thêm từ đó.
+Nếu tự động phát hiện không hoạt động, hãy cài đặt thủ công: mở **Cursor Settings → Plugins**, dán `https://github.com/KnowifyLab/Understand-Anything` vào ô tìm kiếm và thêm từ đó.
 
 ### VS Code + GitHub Copilot
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything@understand-anything
 ```
 
@@ -236,13 +244,13 @@ VS Code với GitHub Copilot (v1.108+) tự động phát hiện plugin qua `.co
 ### Copilot CLI
 
 ```bash
-copilot plugin install Egonex-AI/Understand-Anything:understand-anything-plugin
+copilot plugin install KnowifyLab/Understand-Anything:understand-anything-plugin
 ```
 
 ### Kiro CLI / IDE
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s kiro
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s kiro
 ```
 
 Sau khi cài đặt:
@@ -299,12 +307,16 @@ git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
 
+### Xuất bản lên Understand Anything Cloud
+
+`/understand-publish` tải đồ thị lên [understand-anything.com](https://understand-anything.com) và in ra một liên kết mở toàn bộ dashboard tương tác — không cần commit gì, đồng đội cũng không phải cài đặt gì. Đồ thị công khai được miễn phí. Gói Pro và Team giữ đồ thị ở chế độ riêng tư, thêm không gian làm việc chung cho nhóm và chế độ xem gộp nhiều repo, đồng thời cung cấp đồ thị cho các agent của bạn qua MCP. Chi tiết tại [docs/cloud.md](../docs/cloud.md); các gói tại [understand-anything.com/pricing](https://understand-anything.com/pricing).
+
 ### Xem dashboard mà không cần Claude Code
 
 Khi đồ thị đã được tạo và commit, bất kỳ ai trong nhóm cũng có thể mở nó bằng một lệnh — không cần Claude Code, không cần LLM, không cần API key. Chỉ cần Node.js (>= 18):
 
 ```bash
-npx https://github.com/Egonex-AI/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
+npx https://github.com/KnowifyLab/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
 ```
 
 Terminal sẽ in ra URL kèm token (`http://127.0.0.1:5173/?token=…`) và mở dashboard tương tác đầy đủ trong trình duyệt. Thư mục dự án (mặc định: thư mục hiện tại) phải chứa thư mục dữ liệu đã commit (`.ua/`, hoặc `.understand-anything/` cũ). Mọi thứ được phục vụ chỉ đọc từ ổ đĩa cục bộ — không có lệnh gọi LLM, không có dữ liệu nào rời khỏi máy của bạn.
@@ -378,11 +390,11 @@ Vui lòng mở issue trước cho các thay đổi lớn để chúng ta có th�
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=Egonex-AI%2FUnderstand-Anything&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=KnowifyLab%2FUnderstand-Anything&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&theme=light&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&theme=light&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&legend=top-left" />
  </picture>
 </a>
 

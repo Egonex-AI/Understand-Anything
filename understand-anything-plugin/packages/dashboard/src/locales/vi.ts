@@ -1,4 +1,10 @@
 export const vi = {
+  analysis: {
+    partial: "Phân tích hoàn tất một phần",
+    coverage: "Đã hoàn tất {completed}/{expected} tệp",
+    retry: "Chạy lại /understand để thử lại các tệp và giai đoạn chưa hoàn tất. Kết quả đã có vẫn sử dụng được.",
+    stages: { "file-analysis": "Phân tích tệp", structure: "Trích xuất cấu trúc", "call-graph": "Đồ thị lời gọi", architecture: "Kiến trúc", tour: "Hướng dẫn", review: "Đánh giá" },
+  },
   common: {
     loading: "Đang tải dự án...",
     computingGraphLayout: "Đang tính bố cục đồ thị...",
@@ -225,8 +231,6 @@ export const vi = {
   },
   search: {
     placeholder: "Tìm node theo tên, tóm tắt hoặc thẻ...",
-    fuzzy: "Fuzzy",
-    semantic: "Ngữ nghĩa",
     result: "kết quả",
   },
   export: {
@@ -309,6 +313,11 @@ export const vi = {
         hint: "Mở chúng khi cần — không cần nhớ hết ngay",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "Mã nguồn không được tải lên Understand Anything Cloud. Hãy mở tệp trong kho mã.",
+    viewSource: "Xem mã nguồn trong kho mã",
+    madeWith: "Tạo bằng Understand Anything",
   },
 };
 

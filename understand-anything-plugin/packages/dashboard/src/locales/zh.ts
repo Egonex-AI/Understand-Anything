@@ -1,4 +1,10 @@
 export const zh = {
+  analysis: {
+    partial: "分析部分完成",
+    coverage: "已完成 {completed}/{expected} 个文件",
+    retry: "再次运行 /understand 可以重试待处理的文件和阶段。已有结果仍可使用。",
+    stages: { "file-analysis": "文件分析", structure: "结构抽取", "call-graph": "调用关系", architecture: "架构分析", tour: "导览生成", review: "图谱复核" },
+  },
   common: {
     loading: "加载项目...",
     computingGraphLayout: "正在计算图布局...",
@@ -225,8 +231,6 @@ export const zh = {
   },
   search: {
     placeholder: "搜索节点名称、摘要或标签...",
-    fuzzy: "模糊",
-    semantic: "语义",
     result: "结果",
   },
   export: {
@@ -309,6 +313,11 @@ export const zh = {
         hint: "需要时再展开，不要一次记完",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "源码不会上传到 Understand Anything Cloud，请在代码仓库中查看该文件。",
+    viewSource: "在代码仓库中查看源码",
+    madeWith: "由 Understand Anything 生成",
   },
 };
 

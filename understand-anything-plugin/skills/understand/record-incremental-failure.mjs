@@ -1,0 +1,23 @@
+import { renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { resolveUaDir } from '../../packages/core/dist/index.js';
+import { AnalysisFailureSchema } from '../../packages/core/dist/schema.js';
+import { readJson } from './full-analysis-contract.mjs';
+import { readIncrementalFailures } from './incremental-analysis-report.mjs';
+
+const [root, stage, message, filePath] = process.argv.slice(2);
+if (!root || !message || process.argv.length > 6) throw new Error('Usage: node record-incremental-failure.mjs <projectRoot> <stage> <message> [filePath]');
+const failure = AnalysisFailureSchema.parse({ stage, message, ...(filePath ? { filePath } : {}) });
+const intermediate = join(resolveUaDir(root), 'intermediate');
+const plan = readJson(join(intermediate, 'incremental-plan.json'));
+if (!plan.runId || !['PARTIAL_UPDATE', 'ARCHITECTURE_UPDATE'].includes(plan.action)) throw new Error('An active incremental analysis is required');
+if (filePath && !plan.filesToReanalyze.includes(filePath)) throw new Error('File was not assigned for analysis');
+if (stage === 'architecture' && !plan.rerunArchitecture) throw new Error('Architecture was not scheduled');
+if (stage === 'tour' && !plan.rerunTour) throw new Error('Tour was not scheduled');
+const failures = readIncrementalFailures(intermediate, plan).filter(item => item.stage !== stage || item.filePath !== filePath);
+failures.push(failure);
+const target = join(intermediate, 'incremental-failures.json');
+const temporary = `${target}.pending-${process.pid}`;
+writeFileSync(temporary, JSON.stringify({ runId: plan.runId, failures }, null, 2));
+renameSync(temporary, target);
+process.stdout.write(`Recorded ${stage} failure${filePath ? ` for ${filePath}` : ''}\n`);
