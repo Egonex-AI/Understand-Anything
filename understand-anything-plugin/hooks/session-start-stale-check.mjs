@@ -35,10 +35,8 @@ function updateReason() {
   if (!existsSync(`${UA_DIR}/knowledge-graph.json`)) return false;
 
   let graphCommit;
-  let partial;
   try {
     graphCommit = JSON.parse(readFileSync(`${UA_DIR}/meta.json`, 'utf8')).gitCommitHash;
-    partial = JSON.parse(readFileSync(`${UA_DIR}/knowledge-graph.json`, 'utf8')).analysis?.status === 'partial';
   } catch {
     return false;
   }
@@ -50,7 +48,9 @@ function updateReason() {
   } catch {
     return false;
   }
-  return graphCommit !== head ? 'stale' : partial ? 'partially complete' : null;
+  if (graphCommit !== head) return 'stale';
+  const graph = JSON.parse(readFileSync(`${UA_DIR}/knowledge-graph.json`, 'utf8'));
+  return graph.analysis?.status === 'partial' ? 'partially complete' : null;
 }
 
 const reason = updateReason();
