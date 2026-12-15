@@ -71,6 +71,37 @@ function failSecondBatch(f) {
 }
 
 describe('full analysis publication contract', { timeout: 30_000 }, () => {
+  it('validates accounted omissions and publishes after a failed optional reviewer without review.json', () => {
+    const f = fixture();
+    failSecondBatch(f);
+    for (const phase of ['architecture', 'tour', 'review']) {
+      expect(run('record-phase-failure.mjs', f.root, phase, 'Agent failed after two attempts').status).toBe(0);
+    }
+    const validated = run('validate-review.mjs', f.root, 'full');
+    expect(validated.status, validated.stderr).toBe(0);
+    expect(read(join(f.inter, 'review-validation.json'))).toMatchObject({ runId: 'analysis-run', issues: [], analysis: { status: 'partial', completedFiles: ['a.ts'] } });
+    expect(run('finalize-full.mjs', f.root).status).toBe(0);
+    save(join(f.inter, 'assembled-graph.json'), read(join(f.ua, 'knowledge-graph.json')));
+    expect(run('validate-review.mjs', f.root, 'published').status).toBe(0);
+    expect(run('finalize-review.mjs', f.root, '--failure', 'Reviewer unavailable').status).toBe(0);
+    expect(read(join(f.ua, 'knowledge-graph.json')).analysis.failures.map(failure => failure.stage)).toEqual(['file-analysis', 'architecture', 'tour', 'review']);
+  });
+
+  it('rejects unrecorded, stale, and forged review completeness exemptions', () => {
+    const f = fixture();
+    expect(run('validate-review.mjs', f.root, 'full').stderr).toContain('without a recorded failure');
+    for (const phase of ['architecture', 'tour']) expect(run('record-phase-failure.mjs', f.root, phase, 'Failed phase').status).toBe(0);
+    const phases = read(join(f.inter, 'phase-failures.json'));
+    save(join(f.inter, 'phase-failures.json'), { ...phases, runId: 'stale-run' });
+    expect(run('validate-review.mjs', f.root, 'full').stderr).toContain('different analysis run');
+    save(join(f.inter, 'phase-failures.json'), phases);
+    expect(run('finalize-full.mjs', f.root).status).toBe(0);
+    const candidate = read(join(f.ua, 'knowledge-graph.json'));
+    candidate.analysis.failures.push({ stage: 'review', message: 'Forged exemption' });
+    save(join(f.inter, 'assembled-graph.json'), candidate);
+    expect(run('validate-review.mjs', f.root, 'published').stderr).toContain('preserve the published commit and analysis report');
+  });
+
   it('requires explicit failure coverage for reported import parser errors', () => {
     const f = fixture();
     f.scan.importFailures = [{ path: 'b.ts', stage: 'file-analyze', message: 'Import parser failed' }];

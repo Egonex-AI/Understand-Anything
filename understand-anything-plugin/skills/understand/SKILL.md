@@ -324,6 +324,8 @@ node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT"
 
 For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToAnalyze` from the prepared plan. This dispatch list excludes this run's prepared parser failures; `filesToReanalyze` remains the full coverage and symbol-validation inventory. Read `preparedFailures` and include them in the run summary. Do not dispatch those failed files or emit their nodes; a new preparation retries their parser against the current source.
 
+Recovery also schedules source files whose semantic edges previously targeted a failed file. Analyze those sources against the recovered targets and regenerate their current relationships. Pending symbols and their source revisions survive in `analysis.recovery`; they are validation evidence only and must never be copied into the result as current nodes.
+
 - If it is empty, skip batching and file-analyzer entirely. `batch-existing.json` already contains the deletion/ignore cleanup baseline; continue to the merge step in Phase 2. This is the zero-token deletion path.
 - Otherwise run batching against the helper-produced file, which contains only changed current files:
 
@@ -479,7 +481,7 @@ Pass these parameters in the dispatch prompt:
 > $IMPORT_MAP
 > ```
 
-After the subagent completes, read `$UA_DIR/intermediate/assemble-review.json` and add any notes to `$PHASE_WARNINGS`.
+After a successful dispatch, read `$UA_DIR/intermediate/assemble-review.json` and add its notes to `$PHASE_WARNINGS`. Retry a failed dispatch once. If both attempts fail, record the actual error using `record-phase-failure.mjs <projectRoot> review "<actual failure reason>"`, keep the deterministic merged candidate, and continue to Phase 4 without reading a missing review file.
 
 ---
 
@@ -532,7 +534,7 @@ Pass these parameters in the dispatch prompt:
 > [list of ALL edges — include all edge types]
 > ```
 
-After the subagent completes, read `$UA_DIR/intermediate/layers.json` and normalize it into a final `layers` array. Apply these steps **in order**:
+After a successful dispatch, read `$UA_DIR/intermediate/layers.json` and normalize it into a final `layers` array. After two failed attempts, record the architecture failure using the full or incremental failure helper, use `layers: []`, and skip normalization and container naming. Apply these steps **in order** to successful output:
 
 1. **Unwrap envelope:** If the file contains `{ "layers": [...] }` instead of a plain array, extract the inner array. (The prompt requests a plain array, but LLMs may still produce an envelope.)
 2. **Rename legacy fields:** If any layer object has a `nodes` field instead of `nodeIds`, rename `nodes` → `nodeIds`. If `nodes` entries are objects with an `id` field rather than plain strings, extract just the `id` values into `nodeIds`.
@@ -641,7 +643,7 @@ Pass these parameters in the dispatch prompt:
 > [list of ALL edges — include all edge types for complete graph topology analysis]
 > ```
 
-After the subagent completes, normalize the tour **deterministically** — do NOT apply the normalization by hand. Hand-written conversion (`file:<relative-path>` for every raw path) disagrees with the resolver the finalizer uses at save time (a raw `README.md` reference must resolve to `document:README.md`, not become a dangling `file:README.md`), which would leave lesson `tourOrder` anchors describing a tour that was never saved. Instead run:
+After two failed dispatch attempts, record the tour failure using the full or incremental failure helper, use `tour: []`, and skip normalization and lessons. After a successful dispatch, normalize the tour **deterministically** using the bundled helper:
 
 ```bash
 node "<SKILL_DIR>/normalize-tour.mjs" "$PROJECT_ROOT"
@@ -745,7 +747,7 @@ This helper validates/deduplicates nodes and edges, reconciles layers/tour, and 
 
 Report to the user: `[Phase 6/7] Validating knowledge graph...`
 
-For incremental `--review`, the save gate already copied a complete KnowledgeGraph to `assembled-graph.json`. Do not reconstruct it from node/edge-only merge output; skip directly to the `--review` graph-reviewer path below. The default inline path is for full analysis only.
+For incremental `--review`, the save gate already copied the published KnowledgeGraph to `assembled-graph.json`. Keep that candidate and continue at step 3 using validation mode `published`. Full analysis assembles its candidate below and uses mode `full`.
 
 Assemble the full KnowledgeGraph JSON object:
 
@@ -778,88 +780,13 @@ Assemble the full KnowledgeGraph JSON object:
 
 2. Write the assembled graph to `$UA_DIR/intermediate/assembled-graph.json`.
 
-3. **Check `$ARGUMENTS` for `--review` flag.** Then run the appropriate validation path:
+3. Run `node "<SKILL_DIR>/validate-review.mjs" "$PROJECT_ROOT" full` for a full run, or use `published` for review-only and incremental review. A non-zero exit stops review and publication. The helper validates current-run batch/failure receipts or the published analysis report, source snapshot, exact file coverage, schema and layer/tour requirements. It writes `review-validation.json` and attaches the validated analysis report to the assembled graph. Only its recorded failed files and phases are exempt from completeness checks. Then check `--review` or `rerunReview` and follow the appropriate path:
 
 ---
 
-#### Default path (no `--review`): inline deterministic validation
+#### Default path (no `--review`): deterministic validation
 
-Write the following Node.js script to `$UA_DIR/tmp/ua-inline-validate.cjs`:
-
-```javascript
-#!/usr/bin/env node
-const fs = require('fs');
-const graphPath = process.argv[2];
-const outputPath = process.argv[3];
-try {
-  const graph = JSON.parse(fs.readFileSync(graphPath, 'utf8'));
-  const issues = [], warnings = [];
-  if (!Array.isArray(graph.nodes)) { issues.push('graph.nodes is missing or not an array'); graph.nodes = []; }
-  if (!Array.isArray(graph.edges)) { issues.push('graph.edges is missing or not an array'); graph.edges = []; }
-  const nodeIds = new Set();
-  const seen = new Map();
-  graph.nodes.forEach((n, i) => {
-    if (!n.id) { issues.push(`Node[${i}] missing id`); return; }
-    if (!n.type) issues.push(`Node[${i}] '${n.id}' missing type`);
-    if (!n.name) issues.push(`Node[${i}] '${n.id}' missing name`);
-    if (!n.summary) issues.push(`Node[${i}] '${n.id}' missing summary`);
-    if (!n.tags || !n.tags.length) issues.push(`Node[${i}] '${n.id}' missing tags`);
-    if (seen.has(n.id)) issues.push(`Duplicate node ID '${n.id}' at indices ${seen.get(n.id)} and ${i}`);
-    else seen.set(n.id, i);
-    nodeIds.add(n.id);
-  });
-  graph.edges.forEach((e, i) => {
-    if (!nodeIds.has(e.source)) issues.push(`Edge[${i}] source '${e.source}' not found`);
-    if (!nodeIds.has(e.target)) issues.push(`Edge[${i}] target '${e.target}' not found`);
-  });
-  const fileLevelTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'table', 'schema', 'resource', 'endpoint']);
-  const fileNodes = graph.nodes.filter(n => fileLevelTypes.has(n.type)).map(n => n.id);
-  const assigned = new Map();
-  if (!Array.isArray(graph.layers)) { if (graph.layers) warnings.push('graph.layers is not an array'); graph.layers = []; }
-  if (!Array.isArray(graph.tour)) { if (graph.tour) warnings.push('graph.tour is not an array'); graph.tour = []; }
-  graph.layers.forEach(layer => {
-    (layer.nodeIds || []).forEach(id => {
-      if (!nodeIds.has(id)) issues.push(`Layer '${layer.id}' refs missing node '${id}'`);
-      if (assigned.has(id)) issues.push(`Node '${id}' appears in multiple layers`);
-      assigned.set(id, layer.id);
-    });
-  });
-  fileNodes.forEach(id => {
-    if (!assigned.has(id)) issues.push(`File node '${id}' not in any layer`);
-  });
-  graph.tour.forEach((step, i) => {
-    (step.nodeIds || []).forEach(id => {
-      if (!nodeIds.has(id)) issues.push(`Tour step[${i}] refs missing node '${id}'`);
-    });
-  });
-  const withEdges = new Set([
-    ...graph.edges.map(e => e.source),
-    ...graph.edges.map(e => e.target)
-  ]);
-  graph.nodes.forEach(n => {
-    if (!withEdges.has(n.id)) warnings.push(`Node '${n.id}' has no edges (orphan)`);
-  });
-  const stats = {
-    totalNodes: graph.nodes.length,
-    totalEdges: graph.edges.length,
-    totalLayers: graph.layers.length,
-    tourSteps: graph.tour.length,
-    nodeTypes: graph.nodes.reduce((a, n) => { a[n.type] = (a[n.type]||0)+1; return a; }, {}),
-    edgeTypes: graph.edges.reduce((a, e) => { a[e.type] = (a[e.type]||0)+1; return a; }, {})
-  };
-  fs.writeFileSync(outputPath, JSON.stringify({ issues, warnings, stats }, null, 2));
-  process.exit(0);
-} catch (err) { process.stderr.write(err.message + '\n'); process.exit(1); }
-```
-
-Execute it:
-```bash
-node "$UA_DIR/tmp/ua-inline-validate.cjs" \
-  "$UA_DIR/intermediate/assembled-graph.json" \
-  "$UA_DIR/intermediate/review.json"
-```
-
-If the script exits non-zero, read stderr, fix the script, and retry once.
+Use `review-validation.json` from step 3 as the review result. Read its warnings, then proceed to Phase 7. Do not dispatch a reviewer or read `review.json` on this path.
 
 ---
 
@@ -879,7 +806,9 @@ Dispatch a subagent using the `graph-reviewer` agent definition (at `agents/grap
 > Phase warnings/errors accumulated during analysis:
 > - [list any batch failures, skipped files, or warnings from Phases 2-5]
 >
-> Cross-validate: every file in the scan inventory should have a corresponding node in the graph (node types may vary: `file:`, `config:`, `document:`, `service:`, `pipeline:`, `table:`, `schema:`, `resource:`, `endpoint:`). Flag any missing files. Also flag any graph nodes whose `filePath` doesn't appear in the scan inventory.
+> Validated completeness report: `$UA_DIR/intermediate/review-validation.json`. Validation mode: `<full|published>`. Skill directory: `<SKILL_DIR>`. Run `validate-review.mjs` in that mode before reviewing. Only recorded file failures may be absent; empty layers/tour are permitted only for their recorded failed phases (or domain graphs).
+>
+> Cross-validate every completed file against its canonical whole-file node. Recorded failed files must have no graph nodes. Flag unaccounted missing files and nodes whose `filePath` is outside the scan inventory. Apply the validated report's phase exemptions without inventing additional ones.
 
 Pass these parameters in the dispatch prompt:
 
@@ -890,7 +819,7 @@ Pass these parameters in the dispatch prompt:
 
 ---
 
-4. Read `$UA_DIR/intermediate/review.json`.
+4. For a requested LLM review, retry a failed dispatch once. After two failures, do not read `review.json`. For a full run, record the failure with `record-phase-failure.mjs <projectRoot> review "<actual failure reason>"`, rerun `validate-review.mjs <projectRoot> full`, and proceed to Phase 7 using the deterministic result. For review-only or incremental review, run `finalize-review.mjs <projectRoot> --failure "<actual failure reason>"` to preserve the published graph and record the failure, report partial status, and finish. Read `review.json` only after a successful reviewer dispatch; missing or malformed output counts as a failed dispatch.
 
 5. **If `issues` array is non-empty:**
    - Review the `issues` list
