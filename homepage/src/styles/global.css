@@ -239,6 +239,12 @@ h3 {
 
 /* ---------- Buttons ---------- */
 
+/* Set on <html> by the header when someone is signed in to Understand Anything Cloud. */
+html[data-signed-in] .when-out,
+html:not([data-signed-in]) .when-in {
+  display: none !important;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

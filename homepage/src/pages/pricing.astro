@@ -27,7 +27,7 @@ const plans = [
     unit: 'per month',
     unitYear: 'per month, billed $48 yearly',
     note: 'Billed monthly',
-    cta: { label: 'Start Pro', href: '/app', style: 'btn-outline' },
+    cta: { label: 'Start Pro', href: '/app/upgrade?plan=pro&interval=month', hrefYear: '/app/upgrade?plan=pro&interval=year', style: 'btn-outline' },
     features: ['Everything in Free', 'Private graphs', 'Sync graphs across your computers', 'Hosted MCP for private graphs'],
   },
   {
@@ -39,7 +39,7 @@ const plans = [
     unit: 'per member / month',
     unitYear: 'per member / month, billed $96 yearly',
     note: 'Billed monthly',
-    cta: { label: 'Start a team', href: '/app', style: 'btn-primary' },
+    cta: { label: 'Start a team', href: '/app/upgrade?plan=team&interval=month', hrefYear: '/app/upgrade?plan=team&interval=year', style: 'btn-primary' },
     highlight: true,
     features: ['Everything in Pro', 'Shared team workspace', 'Admin and member roles, invite links', 'Multi-repo views across services', "Hosted MCP for your team's agents"],
   },
@@ -132,7 +132,14 @@ const faqs = [
             <span class="unit m">{p.unit}</span>
             <span class="unit y">{p.unitYear}</span>
           </div>
-          <a class={`btn ${p.cta.style} cta`} href={p.cta.href}>{p.cta.label}</a>
+          {p.cta.hrefYear ? (
+            <>
+              <a class={`btn ${p.cta.style} cta m`} href={p.cta.href}>{p.cta.label}</a>
+              <a class={`btn ${p.cta.style} cta y`} href={p.cta.hrefYear}>{p.cta.label}</a>
+            </>
+          ) : (
+            <a class={`btn ${p.cta.style} cta`} href={p.cta.href}>{p.cta.label}</a>
+          )}
           <ul>
             {p.features.map((f) => <li>{f}</li>)}
           </ul>
