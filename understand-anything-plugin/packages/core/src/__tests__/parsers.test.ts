@@ -632,6 +632,15 @@ describe("EnvParser edge cases", () => {
 });
 
 describe("registerAllParsers", () => {
+  it.each(["openapi", "swagger"])("routes %s documents by file format", name => {
+    const registry = new PluginRegistry();
+    registerAllParsers(registry);
+    expect(registry.getPluginForFile(`${name}.yaml`)?.name).toBe("yaml-config-parser");
+    expect(registry.analyzeFile(`${name}.yaml`, "openapi: 3.1.0\npaths: {}\n")?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
+    expect(registry.getPluginForFile(`${name}.json`)?.name).toBe("json-config-parser");
+    expect(registry.analyzeFile(`${name}.json`, '{"openapi":"3.1.0","paths":{}}')?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
+  });
+
   it("registers all 12 parsers with a PluginRegistry", () => {
     const registry = new PluginRegistry();
     registerAllParsers(registry);

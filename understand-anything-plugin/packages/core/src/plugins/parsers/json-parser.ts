@@ -6,6 +6,10 @@ export class JSONConfigParser implements AnalyzerPlugin {
   name = "json-config-parser";
   languages = ["json", "jsonc", "json-schema", "openapi"];
 
+  supportsFile(filePath: string): boolean {
+    return !/\.ya?ml$/i.test(filePath);
+  }
+
   analyzeFile(filePath: string, content: string): StructuralAnalysis {
     const { root, lineAt } = parseJsoncDocument(content, filePath);
     const properties = root.type === "object" ? root.children ?? [] : [];
