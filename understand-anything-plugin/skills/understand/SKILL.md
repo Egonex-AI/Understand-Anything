@@ -389,6 +389,8 @@ After every batch has a completion receipt, run `node "<SKILL_DIR>/validate-full
 
 **Bounded retries and partial results:** Retry a failed file-analysis dispatch once. After that attempt, retain valid results for successful files and write a JSON array of unresolved failures to `$UA_DIR/tmp/failures-<batchIndex>.json`: `[{"stage":"file-analysis","filePath":"src/example.ts","message":"<actual failure reason>"}]`. Preserve extraction failures with their `structure` or `call-graph` stage. Include every failed assigned file. Remove failed files' nodes and edges from the batch output; never represent them with successful stub nodes. Archive unusable output parts outside `intermediate/` for diagnosis. Run `complete-batch.mjs <projectRoot> <batchIndex> <partCount> <failures.json>` to bind the failure list and successful parts to this run. Use partCount `0` only when all files in that batch failed and no output parts remain. A failure receipt is required even when the entire batch failed. Do not begin another retry loop during this invocation.
 
+Include `scan-result.json.importFailures` in each affected batch's context. An unresolved import parser failure requires a `structure` failure record with the original message; do not emit that file as completed. Incremental preparation records these errors directly in `incremental-failures.json`, so a persistent parser failure does not prevent successful updates to other files.
+
 Run the merge-and-normalize script bundled with this skill (located next to this SKILL.md file — use the skill directory path, not the project root):
 ```bash
 python "<SKILL_DIR>/merge-batch-graphs.py" "$PROJECT_ROOT"

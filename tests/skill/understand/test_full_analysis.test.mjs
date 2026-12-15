@@ -71,6 +71,17 @@ function failSecondBatch(f) {
 }
 
 describe('full analysis publication contract', { timeout: 30_000 }, () => {
+  it('requires explicit failure coverage for reported import parser errors', () => {
+    const f = fixture();
+    f.scan.importFailures = [{ path: 'b.ts', stage: 'file-analyze', message: 'Import parser failed' }];
+    save(join(f.inter, 'scan-result.json'), f.scan);
+    expect(run('validate-full-analysis.mjs', f.root).stderr).toContain('import parser failures require explicit failed-file coverage');
+    failSecondBatch(f);
+    const result = run('finalize-full.mjs', f.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(read(join(f.ua, 'knowledge-graph.json')).analysis).toMatchObject({ status: 'partial', expectedFiles: ['a.ts', 'b.ts'], completedFiles: ['a.ts'] });
+  });
+
   it('retains successful files within a partially failed batch', () => {
     const f = fixture();
     f.manifest.batches[0].files.push(...f.manifest.batches[1].files);

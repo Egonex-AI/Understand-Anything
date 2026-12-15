@@ -404,16 +404,17 @@ function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentS
   run(process.execPath, [IMPORT_SCRIPT, inputPath, outputPath]);
   const extraction = readJson(outputPath);
   const failures = Array.isArray(extraction?.failures) ? extraction.failures : [];
-  if (failures.length > 0) {
-    const preview = failures
+  const currentPaths = new Set(currentScan.files.map(file => file.path));
+  const fatalFailures = failures.filter(failure => failure.stage !== 'file-analyze' || !currentPaths.has(failure.path));
+  if (fatalFailures.length > 0) {
+    const preview = fatalFailures
       .slice(0, 5)
       .map(failure => `${failure.path ?? '<global>'} (${failure.stage})`)
       .join(', ');
-    const suffix = failures.length > 5 ? ` (+${failures.length - 5} more)` : '';
+    const suffix = fatalFailures.length > 5 ? ` (+${fatalFailures.length - 5} more)` : '';
     throw new Error(`Import extraction reported failures: ${preview}${suffix}`);
   }
   const selective = extraction?.importMap ?? {};
-  const currentPaths = new Set(currentScan.files.map(file => file.path));
   const importMap = {};
   for (const file of currentScan.files) {
     const path = file.path;
@@ -424,7 +425,10 @@ function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentS
       ? sorted(candidate.filter(target => typeof target === 'string' && currentPaths.has(target)))
       : [];
   }
-  return importMap;
+  return {
+    importMap,
+    failures: failures.map(failure => ({ stage: 'structure', filePath: failure.path, message: `Import extraction: ${failure.message}` })),
+  };
 }
 
 function pruneExistingGraph(graph, pathsToReplace, importPathsToRefresh = new Set()) {
@@ -646,7 +650,7 @@ async function main() {
     }
   }
 
-  const filesToReanalyze = sorted(
+  let filesToReanalyze = sorted(
     decision.filesToReanalyze.filter(path => currentInventorySet.has(path)),
   );
   const missingImportEntries = currentInventory.filter(
@@ -663,13 +667,18 @@ async function main() {
   const importAnalysisPaths = importResolutionContextChanged
     ? currentInventory
     : sorted([...currentChangedPaths, ...missingImportEntries]);
-  const importMap = refreshImportMap({
+  const { importMap, failures: importFailures } = refreshImportMap({
     projectRoot,
     intermediateDir,
     previousScan: baselineScan,
     currentScan,
     analysisPaths: importAnalysisPaths,
   });
+  if (importFailures.length) {
+    filesToReanalyze = sorted([...filesToReanalyze, ...importFailures.map(failure => failure.filePath)]);
+    if (decision.action === 'SKIP') decision.action = 'PARTIAL_UPDATE';
+    decision.reason += '; file parser failures recorded for partial publication';
+  }
 
   const refreshedScan = {
     ...oldScan,
@@ -711,6 +720,9 @@ async function main() {
     rerunReview: previousAnalysis?.failures.some(failure => failure.stage === 'review') ?? false,
     reason: decision.reason,
   };
+  if (importFailures.length) {
+    atomicWriteJson(join(intermediateDir, 'incremental-failures.json'), { runId: plan.runId, failures: importFailures });
+  }
 
   // Always derive this manifest from the immutable pre-update graph, including
   // on repeated prepare calls after an unsuccessful merge/finalization.

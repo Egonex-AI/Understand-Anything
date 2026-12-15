@@ -50,6 +50,11 @@ export function readFullManifest(projectRoot) {
   manifest.runId = run.runId;
   if (scan.failures?.length) throw new Error('Project scan has unresolved failures');
   const files = pathsFrom(scan.files, 'scan-result.json');
+  const importFailures = scan.importFailures ?? [];
+  if (!Array.isArray(importFailures) || importFailures.some(failure => failure?.stage !== 'file-analyze'
+    || !files.includes(failure.path) || typeof failure.message !== 'string' || !failure.message.trim())) {
+    throw new Error('Import extraction has invalid or global failures');
+  }
   if (files.length === 0 || scan.totalFiles !== files.length) throw new Error('Scan inventory is empty or its file count is inconsistent');
   if (typeof manifest.runId !== 'string' || !manifest.runId) throw new Error('Batch manifest has no run ID; rerun compute-batches');
   if (!Array.isArray(manifest.batches) || manifest.totalBatches !== manifest.batches.length) throw new Error('Batch manifest count is inconsistent');
@@ -126,6 +131,10 @@ export function validateFullAnalysis(projectRoot, graph) {
     const receipt = readJson(join(intermediate, `batch-${batch.batchIndex}.complete.json`));
     if (receipt.runId !== manifest.runId || receipt.batchIndex !== batch.batchIndex) throw new Error(`batch ${batch.batchIndex}: completion receipt belongs to a different run`);
     const parts = readBatchOutput(intermediate, batch, receipt.partCount, receipt.failures);
+    const unreported = (input.scan.importFailures ?? []).filter(failure =>
+      batch.files.some(file => file.path === failure.path)
+      && !(receipt.failures ?? []).some(item => item.filePath === failure.path));
+    if (unreported.length) throw new Error(`batch ${batch.batchIndex}: import parser failures require explicit failed-file coverage`);
     if (JSON.stringify(parts) !== JSON.stringify(receipt.parts)) throw new Error(`batch ${batch.batchIndex}: output changed after completion`);
     failures.push(...(receipt.failures ?? []));
   }

@@ -729,6 +729,41 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
 });
 
 describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
+  it('keeps unrelated updates publishable while a source parser repeatedly fails', () => {
+    const { root, baseCommit } = setupRepository({
+      'config.json': '{ "name": "valid" }',
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 2;\n',
+      'src/c.ts': 'export const c = 3;\n',
+    });
+    writeProjectFile(root, 'config.json', '{ "broken": }');
+    let base = baseCommit;
+    for (const value of [2, 3]) {
+      writeProjectFile(root, 'src/a.ts', `export const a = ${value};\n`);
+      const head = commit(root, `update a to ${value}`);
+      const { plan, scan } = prepare(root, base);
+      expect(plan.action).toBe('PARTIAL_UPDATE');
+      expect(plan.filesToReanalyze).toEqual(['config.json', 'src/a.ts']);
+      const intermediate = join(root, '.ua', 'intermediate');
+      const input = join(intermediate, 'extract-input.json');
+      const output = join(intermediate, 'extract-output.json');
+      writeFileSync(input, JSON.stringify({ projectRoot: root, batchFiles: scan.files.filter(file => plan.filesToReanalyze.includes(file.path)), batchImportData: {} }));
+      run(process.execPath, [join(skillDir, 'extract-structure.mjs'), input, output], root);
+      const failures = JSON.parse(readFileSync(output, 'utf8')).failures;
+      expect(failures).toEqual([{ stage: 'structure', filePath: 'config.json', message: expect.stringContaining('ValueExpected') }]);
+      for (const failure of failures) run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), root, failure.stage, failure.message, failure.filePath], root);
+      writeFileSync(join(intermediate, 'batch-1.json'), JSON.stringify({ nodes: [{ id: 'file:src/a.ts', type: 'file', filePath: 'src/a.ts', name: 'a.ts', summary: `Exports ${value}`, tags: [], complexity: 'simple' }], edges: [] }));
+      run(python, [mergeScript, root], root);
+      run(process.execPath, [finalizeScript, root], root);
+      const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf8'));
+      expect(graph.analysis.status).toBe('partial');
+      expect(graph.nodes.find(node => node.filePath === 'src/a.ts').summary).toBe(`Exports ${value}`);
+      expect(graph.nodes.some(node => node.filePath === 'config.json')).toBe(false);
+      expect(JSON.parse(readFileSync(join(root, '.ua', 'fingerprints.json'), 'utf8')).files).not.toHaveProperty('config.json');
+      base = head;
+    }
+  });
+
   it('publishes a failed file as pending and retries it at the same commit', () => {
     const f = symbolFixture(2);
     writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
