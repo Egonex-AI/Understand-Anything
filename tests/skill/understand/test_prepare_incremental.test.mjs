@@ -957,7 +957,7 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     expect(readFileSync(scanPath, 'utf-8')).toBe(scanBefore);
   });
 
-  it('refreshes supplemental require imports even when fingerprints classify the edit as cosmetic', () => {
+  it('refreshes supplemental require imports and schedules content analysis', () => {
     const { root, baseCommit } = setupRepository({
       'src/index.js': "const value = require('./a');\nmodule.exports = value;\n",
       'src/a.js': 'module.exports = 1;\n',
@@ -972,18 +972,13 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     commit(root, 'change supplemental require');
 
     const { plan, scan } = prepare(root, baseCommit);
-    expect(plan.action).toBe('SKIP');
-    expect(plan.cosmeticFiles).toEqual(['src/index.js']);
-    expect(plan.filesToReanalyze).toEqual([]);
+    expect(plan.action).toBe('PARTIAL_UPDATE');
+    expect(plan.contentFiles).toEqual(['src/index.js']);
+    expect(plan.filesToReanalyze).toEqual(['src/index.js']);
     expect(scan.importMap['src/index.js']).toEqual(['src/b.js']);
-    run(process.execPath, [finalizeScript, root], root);
-    const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
-    expect(graph.edges.filter(edge => edge.source === 'file:src/index.js')).toEqual([
-      expect.objectContaining({ target: 'file:src/b.js', type: 'imports' }),
-    ]);
   });
 
-  it('treats LF-to-CRLF conversion as cosmetic and schedules no analyzer', () => {
+  it('requires analysis for changed bytes without proof of semantic equivalence', () => {
     const { root, baseCommit } = setupRepository({
       'src/a.ts': 'export function value() {\n  return 1;\n}\n',
       'src/b.ts': 'export const b = 2;\n',
@@ -994,10 +989,10 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     commit(root, 'convert line endings');
 
     const { plan, changedFiles } = prepare(root, baseCommit);
-    expect(plan.action).toBe('SKIP');
-    expect(plan.cosmeticFiles).toEqual(['src/a.ts']);
-    expect(plan.filesToReanalyze).toEqual([]);
-    expect(changedFiles).toEqual([]);
+    expect(plan.action).toBe('PARTIAL_UPDATE');
+    expect(plan.contentFiles).toEqual(['src/a.ts']);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    expect(changedFiles).toEqual(['src/a.ts']);
   });
 
   it('applies a new explicit exclude against the current inventory at the same commit', () => {
@@ -1031,7 +1026,7 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
 
     const { plan } = prepare(root, baseCommit);
     expect(plan.filesToReanalyze).toEqual(['docs/guide.md']);
-    expect(plan.reason).toContain('structural changes');
+    expect(plan.reason).toContain('require analysis');
   });
 
   it('treats parsed non-code content changes as structural', () => {
@@ -1052,33 +1047,45 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     expect(plan.filesToReanalyze).toEqual(['docs/guide.md']);
   });
 
-  it('classifies implementation-only edits as SKIP and advances fingerprints via finalize', () => {
+  it('keeps authorization summaries stale until changed content is analyzed', () => {
     const { root, baseCommit } = setupRepository({
-      'src/a.ts': 'export function value() { return 1; }\n',
+      'src/a.ts': 'export function authorize(isAdmin: boolean) { return isAdmin; }\n',
       'src/b.ts': 'export const b = 2;\n',
       'src/c.ts': 'export const c = 3;\n',
       'src/d.ts': 'export const d = 4;\n',
     });
-    writeProjectFile(root, 'src/a.ts', 'export function value() { return 2; }\n');
-    const headCommit = commit(root, 'implementation only');
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const previousGraph = JSON.parse(readFileSync(graphPath, 'utf-8'));
+    previousGraph.nodes.find(node => node.filePath === 'src/a.ts').summary = 'Only administrators are authorized.';
+    writeFileSync(graphPath, JSON.stringify(previousGraph));
+    const graphBefore = readFileSync(graphPath, 'utf-8');
+    const fingerprintPath = join(root, '.ua', 'fingerprints.json');
+    const fingerprintsBefore = readFileSync(fingerprintPath, 'utf-8');
+    const metaPath = join(root, '.ua', 'meta.json');
+    const metaBefore = readFileSync(metaPath, 'utf-8');
+    writeProjectFile(root, 'src/a.ts', 'export function authorize(isAdmin: boolean) { return true; }\n');
+    commit(root, 'change authorization behavior');
 
     const { plan } = prepare(root, baseCommit);
-    expect(plan.action).toBe('SKIP');
-    expect(plan.cosmeticFiles).toEqual(['src/a.ts']);
-    run(process.execPath, [finalizeScript, root], root);
+    expect(plan.action).toBe('PARTIAL_UPDATE');
+    expect(plan.contentFiles).toEqual(['src/a.ts']);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    const result = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf-8' });
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(graphPath, 'utf-8')).toBe(graphBefore);
+    expect(readFileSync(fingerprintPath, 'utf-8')).toBe(fingerprintsBefore);
+    expect(readFileSync(metaPath, 'utf-8')).toBe(metaBefore);
 
-    const meta = JSON.parse(readFileSync(join(root, '.ua', 'meta.json'), 'utf-8'));
-    const fingerprints = JSON.parse(
-      readFileSync(join(root, '.ua', 'fingerprints.json'), 'utf-8'),
-    );
-    const graph = JSON.parse(
-      readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'),
-    );
-    expect(meta.gitCommitHash).toBe(headCommit);
-    expect(fingerprints.gitCommitHash).toBe(headCommit);
-    expect(Object.keys(fingerprints.files)).toHaveLength(4);
-    expect(graph.project.gitCommitHash).toBe(headCommit);
-    expect(graph.project.analyzedAt).not.toBe('2026-01-01T00:00:00.000Z');
+    // 验证旧版 SKIP 决策不能绕过发布边界。
+    plan.action = 'SKIP';
+    plan.filesToReanalyze = [];
+    writeFileSync(join(root, '.ua', 'intermediate', 'incremental-plan.json'), JSON.stringify(plan));
+    const skipped = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf-8' });
+    expect(skipped.status).not.toBe(0);
+    expect(skipped.stderr).toContain('Content changes require analysis');
+    expect(readFileSync(graphPath, 'utf-8')).toBe(graphBefore);
+    expect(readFileSync(fingerprintPath, 'utf-8')).toBe(fingerprintsBefore);
+    expect(readFileSync(metaPath, 'utf-8')).toBe(metaBefore);
   });
 
   it('removes files newly covered by .understandignore without analyzing them', () => {
@@ -1542,12 +1549,6 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
       'src/a.js': 'module.exports = 1;\n',
       'src/b.js': 'module.exports = 2;\n',
     });
-    writeProjectFile(
-      root,
-      'src/index.js',
-      "const value = require('./b');\nmodule.exports = value;\n",
-    );
-    commit(root, 'cosmetic require change');
     const { plan } = prepare(root, baseCommit);
     expect(plan.action).toBe('SKIP');
     const dataDir = join(root, '.ua');
@@ -1600,7 +1601,7 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
     expect(existsSync(f.fingerprintPath)).toBe(false);
   });
 
-  it('still rolls the graph back when the fingerprint snapshot read fails on a corrupted store', () => {
+  it('rejects a corrupted fingerprint store before publishing the graph', () => {
     const f = setupSkipRun();
     const graphBefore = JSON.parse(readFileSync(f.graphPath, 'utf-8'));
     const corrupted = 'this is not json{';
@@ -1611,10 +1612,7 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
       encoding: 'utf-8',
     });
     expect(result.status).toBe(1);
-    // The snapshot read happens inside the try, so even a corrupted store
-    // (nothing to restore fingerprints from) must not escape with the new
-    // graph published; the graph still goes back to its previous state.
-    expect(result.stderr).toContain('Rolled back knowledge-graph.json and fingerprints.json');
+    expect(result.stderr).not.toContain('Rolled back');
     expect(JSON.parse(readFileSync(f.graphPath, 'utf-8'))).toEqual(graphBefore);
     expect(readFileSync(f.fingerprintPath, 'utf-8')).toBe(corrupted);
   });

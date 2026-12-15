@@ -336,7 +336,7 @@ function analyzeInventoryChanges({
   const fileChanges = [];
   const newFiles = [];
   const structurallyChangedFiles = [];
-  const cosmeticOnlyFiles = [];
+  const contentChangedFiles = [];
   const unchangedFiles = [];
 
   for (const filePath of currentChangedPaths) {
@@ -362,7 +362,7 @@ function analyzeInventoryChanges({
     const result = compareFingerprints(previous, current);
     fileChanges.push(result);
     if (result.changeLevel === 'STRUCTURAL') structurallyChangedFiles.push(filePath);
-    else if (result.changeLevel === 'COSMETIC') cosmeticOnlyFiles.push(filePath);
+    else if (result.changeLevel === 'CONTENT') contentChangedFiles.push(filePath);
     else unchangedFiles.push(filePath);
   }
 
@@ -375,7 +375,7 @@ function analyzeInventoryChanges({
     newFiles: sorted(newFiles),
     deletedFiles: sorted(deletedFiles),
     structurallyChangedFiles: sorted(structurallyChangedFiles),
-    cosmeticOnlyFiles: sorted(cosmeticOnlyFiles),
+    contentChangedFiles: sorted(contentChangedFiles),
     unchangedFiles: sorted(unchangedFiles),
   };
 }
@@ -607,7 +607,7 @@ async function main() {
   if (decision.action === 'SKIP') {
     if (onlyGeneratedArtifacts) {
       decision.reason = 'Only generated analysis artifacts changed; baseline not advanced';
-    } else if (ignoredFiles.length > 0 && analysis.cosmeticOnlyFiles.length === 0) {
+    } else if (ignoredFiles.length > 0) {
       decision.reason = `${ignoredFiles.length} changed file(s) are outside the current analysis inventory`;
     }
   }
@@ -655,7 +655,7 @@ async function main() {
 
   // Generated-only commits intentionally keep every baseline artifact tied to
   // the last analyzed source commit. Other zero-token paths still refresh the
-  // deterministic scan so cosmetic line counts and ignore changes are saved.
+  // deterministic scan so inventory and ignore changes are saved.
   if (!onlyGeneratedArtifacts) atomicWriteJson(scanPath, refreshedScan);
 
   const plan = {
@@ -664,7 +664,7 @@ async function main() {
     action: decision.action,
     filesToReanalyze,
     deletedFiles,
-    cosmeticFiles: analysis.cosmeticOnlyFiles,
+    contentFiles: analysis.contentChangedFiles,
     ignoredFiles,
     generatedArtifactFiles,
     importMapRefreshPaths: importAnalysisPaths,
@@ -721,7 +721,7 @@ async function main() {
 
   process.stdout.write(
     `Incremental plan: ${plan.action}; analyze=${filesToReanalyze.length}; ` +
-    `delete=${deletedFiles.length}; cosmetic=${plan.cosmeticFiles.length}; ` +
+    `delete=${deletedFiles.length}; content=${plan.contentFiles.length}; ` +
     `ignored=${ignoredFiles.length}; generated=${generatedArtifactFiles.length}\n`,
   );
 }

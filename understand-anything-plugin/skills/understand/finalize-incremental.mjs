@@ -348,7 +348,7 @@ function isGeneratedOnly(plan) {
   return plan.generatedArtifactFiles.length > 0
     && plan.filesToReanalyze.length === 0
     && plan.deletedFiles.length === 0
-    && plan.cosmeticFiles.length === 0
+    && plan.contentFiles.length === 0
     && plan.ignoredFiles.length === 0;
 }
 
@@ -406,12 +406,28 @@ async function main() {
   const patch = readJson(join(intermediateDir, 'fingerprint-patch.json'));
   const scan = readJson(join(intermediateDir, 'scan-result.json'), { totalFiles: 0 });
   if (!plan || !patch) throw new Error('Incremental plan or fingerprint patch is missing');
+  if (!Array.isArray(plan.contentFiles)) {
+    throw new Error('Incremental plan is outdated; rerun prepare-incremental before finalizing');
+  }
   if (patch.baseCommit !== plan.baseCommit || patch.headCommit !== plan.headCommit) {
     throw new Error('Fingerprint patch does not match the incremental plan commits');
   }
 
   if (plan.action === 'FULL_UPDATE') {
     throw new Error('FULL_UPDATE must run the full /understand pipeline');
+  }
+  const baselineFingerprints = normalizeFingerprintStore(
+    readJson(join(uaDir, 'fingerprints.json'), null), plan.baseCommit,
+  );
+  const unanalyzedChanges = Object.entries(patch.files ?? {}).filter(([path, fingerprint]) =>
+    baselineFingerprints.files[path]?.contentHash !== fingerprint.contentHash
+    && !plan.filesToReanalyze.includes(path),
+  ).map(([path]) => path);
+  if (unanalyzedChanges.length > 0) {
+    throw new Error(`Content changes require analysis before publication: ${unanalyzedChanges.join(', ')}`);
+  }
+  if (plan.action === 'SKIP' && (plan.filesToReanalyze.length > 0 || plan.deletedFiles.length > 0)) {
+    throw new Error('SKIP cannot publish changed or deleted analyzed files');
   }
   if (plan.action === 'SKIP' && isGeneratedOnly(plan)) {
     process.stdout.write('Generated artifacts only: analysis baseline unchanged\n');
