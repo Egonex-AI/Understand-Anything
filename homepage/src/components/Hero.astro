@@ -1,23 +1,8 @@
 ---
-const top = [
-  { t: 'llm-analyzer.ts', d: 'Prompt builders and response parsers for single-file analysis.', c: 'moderate', id: 'a' },
-  { t: 'index.ts', d: 'Barrel file that re-exports the public skill APIs.', c: 'simple', id: 'b' },
-  { t: 'understand-chat.ts', d: 'Builds a chat prompt from the knowledge graph.', c: 'simple', id: 'c' },
-];
-const bottom = [
-  { t: 'onboard-builder.ts', d: 'Generates an onboarding guide from the graph.', c: 'moderate', id: 'd', k: 'fn' },
-  { t: 'explain-builder.ts', d: 'Builds an ExplainContext for a file or function.', c: 'moderate', id: 'e' },
-  { t: 'diff-analyzer.ts', d: 'Maps changed files to the nodes they affect.', c: 'moderate', id: 'f', k: 'fn' },
-  { t: 'context-builder.ts', d: 'Builds a ChatContext by fuzzy search.', c: 'moderate', id: 'g' },
-];
-const edges = [
-  ['b', 'd', ''],
-  ['b', 'e', ''],
-  ['b', 'f', 'imports'],
-  ['b', 'g', ''],
-  ['a', 'e', 'calls'],
-  ['c', 'g', 'imports'],
-];
+const base = import.meta.env.BASE_URL;
+const demoUrl = `${base.endsWith('/') ? base : base + '/'}demo/index.html`;
+const structural = ['Hierarchical drill-down', 'Fuzzy & semantic search', 'Filter by type', '26+ file types'];
+const meaning = ['Domain mapping', 'Business flows', 'Process steps', 'AI-generated tours'];
 ---
 
 <section class="hero">
@@ -30,146 +15,29 @@ const edges = [
     </p>
     <div class="ctas reveal reveal-d2">
       <a class="btn btn-primary" href="#install">Get started</a>
-      <a class="btn btn-outline" href="#live-demo">Open the live demo</a>
+      <a class="btn btn-outline" href={demoUrl} target="_blank" rel="noopener">Open the demo full screen</a>
     </div>
     <p class="trend reveal reveal-d3"><span>#1</span> Repository of the Day on GitHub Trending</p>
   </div>
 
-  <div class="container">
-    <div class="window app reveal reveal-d2" aria-label="The Understand Anything dashboard">
-      <div class="app-top">
-        <span class="app-title">Understand Anything</span>
-        <span class="seg"><b>Overview</b><span>Learn</span><span>Deep Dive</span></span>
-        <span class="legend">
-          <span class="legend-on">Layers ON</span>
-          <span><i style="background:#8b6fb0"></i>Skill / Command Layer (7)</span>
-          <span><i style="background:#4a7c9b"></i>Core Analysis Engine (8)</span>
-          <span class="hide-s"><i style="background:#c9a06c"></i>Plugin System (3)</span>
-        </span>
-      </div>
-      <div class="app-search">
-        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <span class="ph">Search nodes by name, summary, or tags…</span>
-        <span class="seg small"><b>Fuzzy</b><span>Semantic</span></span>
-      </div>
-      <div class="app-body">
-        <div class="canvas" data-canvas>
-          <svg class="wires" data-wires aria-hidden="true"></svg>
-          <div class="layer l1">
-            <span class="layer-name"><i style="background:#8b6fb0"></i>Skill / Command Layer</span>
-            <div class="row r3">
-              {top.map((n) => (
-                <div class="node" data-node={n.id}>
-                  <div class="node-meta"><span>File</span><span>{n.c}</span></div>
-                  <div class="node-title">{n.t}</div>
-                  <div class="node-desc">{n.d}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div class="layer l2">
-            <span class="layer-name"><i style="background:#4a7c9b"></i>Core Analysis Engine</span>
-            <div class="row r4">
-              {bottom.map((n) => (
-                <div class:list={['node', n.k]} data-node={n.id}>
-                  <div class="node-meta"><span>{n.k === 'fn' ? 'Function' : 'File'}</span><span>{n.c}</span></div>
-                  <div class="node-title">{n.t}</div>
-                  <div class="node-desc">{n.d}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <script type="application/json" data-edges set:html={JSON.stringify(edges)} />
-        </div>
-        <aside class="overview">
-          <h3>Understand Anything</h3>
-          <p>Combines LLM analysis with static parsing to produce an interactive dashboard for any codebase.</p>
-          <div class="stats">
-            <div class="stat"><b>94</b><span>Nodes</span></div>
-            <div class="stat"><b>175</b><span>Edges</span></div>
-            <div class="stat"><b>7</b><span>Layers</span></div>
-            <div class="stat"><b>12</b><span>Tour steps</span></div>
-          </div>
-          <span class="ov-label">Languages</span>
-          <div class="pills"><span class="pill">TypeScript</span><span class="pill">TSX</span></div>
-          <span class="ov-label">Frameworks</span>
-          <div class="pills"><span class="pill">React</span><span class="pill">Vite</span><span class="pill">React Flow</span></div>
-          <a class="btn btn-outline tour" href="#live-demo">Start Guided Tour</a>
-        </aside>
+  <div class="container demo-wrap" id="live-demo">
+    <div class="window demo reveal reveal-d2">
+      <div class="window-bar"><i></i><i></i><i></i><span>Live demo · the real dashboard, exploring Google's microservices-demo</span></div>
+      <div class="frame">
+        <iframe src={`${demoUrl}?onboard=off`} title="Understand Anything — live demo"></iframe>
       </div>
     </div>
+
+    <div class="tags reveal">
+      {structural.map((t) => <span class="pill">{t}</span>)}
+      {meaning.map((t) => <span class="pill gold">{t}</span>)}
+    </div>
+
     <p class="works reveal">
       Works with <b>Claude Code</b><i>·</i><b>Codex</b><i>·</i><b>Gemini CLI</b><i>·</i><b>OpenCode</b><i>·</i>and more
     </p>
   </div>
 </section>
-
-<script>
-  const canvas = document.querySelector<HTMLElement>('[data-canvas]');
-  const svg = canvas?.querySelector<SVGSVGElement>('[data-wires]');
-  const edgesEl = canvas?.querySelector('[data-edges]');
-  const edges: [string, string, string][] = edgesEl ? JSON.parse(edgesEl.textContent || '[]') : [];
-  const NS = 'http://www.w3.org/2000/svg';
-
-  function draw() {
-    if (!canvas || !svg) return;
-    const box = canvas.getBoundingClientRect();
-    svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
-    svg.innerHTML = '';
-    for (const [from, to, label] of edges) {
-      const a = canvas.querySelector<HTMLElement>(`[data-node="${from}"]`);
-      const b = canvas.querySelector<HTMLElement>(`[data-node="${to}"]`);
-      if (!a || !b || !a.offsetParent || !b.offsetParent) continue;
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      const x1 = ra.left + ra.width / 2 - box.left;
-      const y1 = ra.bottom - box.top;
-      const x2 = rb.left + rb.width / 2 - box.left;
-      const y2 = rb.top - box.top;
-      const my = (y1 + y2) / 2;
-      const path = document.createElementNS(NS, 'path');
-      path.setAttribute('d', `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`);
-      path.dataset.from = from;
-      path.dataset.to = to;
-      svg.appendChild(path);
-      for (const [x, y] of [[x1, y1], [x2, y2]]) {
-        const dot = document.createElementNS(NS, 'circle');
-        dot.setAttribute('cx', String(x));
-        dot.setAttribute('cy', String(y));
-        dot.setAttribute('r', '2.2');
-        svg.appendChild(dot);
-      }
-      if (label) {
-        const t = document.createElementNS(NS, 'text');
-        t.setAttribute('x', String((x1 + x2) / 2));
-        t.setAttribute('y', String(my + 3));
-        t.setAttribute('text-anchor', 'middle');
-        t.textContent = label;
-        svg.appendChild(t);
-      }
-    }
-  }
-
-  // A guided-tour style highlight that walks the graph.
-  const order = ['b', 'f', 'g', 'c', 'e', 'a', 'd'];
-  let step = 0;
-  function walk() {
-    if (!canvas) return;
-    const id = order[step % order.length];
-    canvas.querySelectorAll('.node').forEach((n) => n.classList.toggle('lit', (n as HTMLElement).dataset.node === id));
-    canvas.querySelectorAll('path').forEach((p) => {
-      const d = (p as SVGPathElement).dataset;
-      p.classList.toggle('lit', d.from === id || d.to === id);
-    });
-    step++;
-  }
-
-  draw();
-  walk();
-  window.addEventListener('resize', draw);
-  document.fonts?.ready.then(draw);
-  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(walk, 2200);
-</script>
 
 <style>
   .hero {
@@ -231,251 +99,36 @@ const edges = [
     margin-right: 6px;
   }
 
-  /* ---- Dashboard replica ---- */
-  .app {
+  .demo-wrap {
+    max-width: 1320px;
     margin-top: 64px;
-    text-align: left;
+    scroll-margin-top: 88px;
   }
 
-  .app-top {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    height: 54px;
-    padding: 0 18px;
-    border-bottom: 1px solid var(--line);
-    background: #0d0d0d;
-    overflow: hidden;
-  }
-
-  .app-title {
-    font-family: var(--font-serif);
-    font-size: 1.15rem;
-    white-space: nowrap;
-  }
-
-  .seg {
-    display: inline-flex;
-    padding: 3px;
-    gap: 2px;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.03);
-    font-size: 0.8rem;
-    color: var(--text-muted);
-    white-space: nowrap;
-  }
-
-  .seg > * {
-    padding: 4px 11px;
-    border-radius: 6px;
-    font-weight: 400;
-  }
-
-  .seg b {
-    background: rgba(212, 165, 116, 0.16);
-    color: var(--accent-bright);
-  }
-
-  .seg.small {
-    font-size: 0.72rem;
-    margin-left: auto;
-  }
-
-  .legend {
-    display: flex;
-    gap: 16px;
-    margin-left: auto;
-    font-size: 0.76rem;
-    color: var(--text-secondary);
-    white-space: nowrap;
-  }
-
-  .legend i {
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    margin-right: 6px;
-  }
-
-  .legend-on {
-    padding: 2px 9px;
-    border-radius: 5px;
-    background: rgba(212, 165, 116, 0.16);
-    color: var(--accent-bright);
-  }
-
-  .app-search {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 12px 18px;
-    height: 38px;
-    padding: 0 6px 0 12px;
-    border-radius: 8px;
-    border: 1px solid var(--line-neutral);
-    background: #121212;
-    color: var(--text-muted);
-    font-size: 0.85rem;
-  }
-
-  .ph {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .app-body {
-    display: grid;
-    grid-template-columns: 1fr 290px;
-    border-top: 1px solid var(--line);
-  }
-
-  .canvas {
+  .frame {
     position: relative;
-    padding: 28px 26px 30px;
-    display: grid;
-    gap: 64px;
-    align-content: center;
-    background-image: radial-gradient(rgba(212, 165, 116, 0.1) 1px, transparent 1px);
-    background-size: 20px 20px;
+    aspect-ratio: 16 / 9.2;
+    background: var(--root);
   }
 
-  .wires {
+  .frame iframe {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    pointer-events: none;
-    overflow: visible;
+    border: 0;
   }
 
-  .wires :global(path) {
-    fill: none;
-    stroke: var(--edge);
-    stroke-width: 1.2;
-    transition: stroke 0.35s ease, stroke-width 0.35s ease;
-  }
-
-  .wires :global(path.lit) {
-    stroke: var(--accent-bright);
-    stroke-width: 1.8;
-    stroke-dasharray: 5 5;
-    animation: flow 0.9s linear infinite;
-  }
-
-  .wires :global(circle) {
-    fill: rgba(212, 165, 116, 0.55);
-  }
-
-  .wires :global(text) {
-    font-family: var(--font-mono);
-    font-size: 9px;
-    fill: var(--text-secondary);
-    paint-order: stroke;
-    stroke: #111;
-    stroke-width: 4px;
-  }
-
-  @keyframes flow {
-    to {
-      stroke-dashoffset: -10;
-    }
-  }
-
-  .row {
-    display: grid;
-    gap: 16px;
-    position: relative;
-    z-index: 1;
-  }
-
-  .r3 {
-    grid-template-columns: repeat(3, 1fr);
-    padding: 0 6%;
-  }
-
-  .r4 {
-    grid-template-columns: repeat(4, 1fr);
-  }
-
-  .layer {
-    position: relative;
-    z-index: 1;
-  }
-
-  .node {
-    transition: box-shadow 0.35s ease, border-color 0.35s ease, transform 0.35s ease;
-  }
-
-  .node.lit {
-    border-color: rgba(212, 165, 116, 0.55);
-    border-left-color: var(--accent);
-    box-shadow: 0 0 0 1px rgba(212, 165, 116, 0.25), 0 0 28px -4px rgba(212, 165, 116, 0.45);
-    transform: translateY(-1px);
-  }
-
-  .overview {
-    border-left: 1px solid var(--line);
-    background: #0f0f0f;
-    padding: 22px 20px;
-  }
-
-  .overview h3 {
-    font-size: 1.45rem;
-  }
-
-  .overview p {
-    font-size: 0.82rem;
-    color: var(--text-secondary);
-    margin-top: 8px;
-    line-height: 1.55;
-  }
-
-  .stats {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    margin-top: 18px;
-  }
-
-  .stats .stat {
-    padding: 12px 13px;
-  }
-
-  .stats .stat b {
-    font-size: 1.6rem;
-  }
-
-  .ov-label {
-    display: block;
-    margin-top: 18px;
-    font-size: 0.7rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--accent);
-  }
-
-  .pills {
+  .tags {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 8px;
-  }
-
-  .pills .pill {
-    padding: 4px 10px;
-    font-size: 0.74rem;
-  }
-
-  .tour {
-    width: 100%;
-    margin-top: 20px;
-    height: 40px;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 28px;
   }
 
   .works {
-    margin-top: 28px;
+    margin-top: 24px;
     text-align: center;
     font-size: 0.9rem;
     color: var(--text-muted);
@@ -492,23 +145,9 @@ const edges = [
     color: var(--line-strong);
   }
 
-  @media (max-width: 1080px) {
-    .hide-s {
-      display: none;
-    }
-  }
-
-  @media (max-width: 920px) {
-    .app-body {
-      grid-template-columns: 1fr;
-    }
-
-    .overview {
-      display: none;
-    }
-
-    .legend {
-      display: none;
+  @media (max-width: 720px) {
+    .frame {
+      aspect-ratio: 3 / 4;
     }
   }
 
@@ -517,34 +156,8 @@ const edges = [
       padding-top: 48px;
     }
 
-    .r3 {
-      grid-template-columns: repeat(2, 1fr);
-      padding: 0;
-    }
-
-    .r3 .node:nth-child(1) {
-      display: none;
-    }
-
-    .r4 {
-      grid-template-columns: repeat(2, 1fr);
-    }
-
-    .canvas {
-      padding: 20px 14px;
-      gap: 44px;
-    }
-
-    .seg:not(.small) {
-      display: none;
-    }
-
-    .node-desc {
-      display: none;
-    }
-
-    .wires :global(text) {
-      display: none;
+    .demo-wrap {
+      margin-top: 44px;
     }
 
     h1 br {

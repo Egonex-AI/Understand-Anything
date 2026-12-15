@@ -52,6 +52,8 @@ function shouldShowOnboarding(): boolean {
   if (typeof window === "undefined") return false;
   const params = new URLSearchParams(window.location.search);
   if (params.get("onboard") === "force") return true;
+  // Embeds (the homepage hero) open straight onto the graph.
+  if (params.get("onboard") === "off") return false;
   return window.localStorage.getItem(ONBOARDING_DISMISSED_KEY) !== "1";
 }
 
