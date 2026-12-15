@@ -28,7 +28,7 @@ The first run signs you in: the command prints a link and a short code to confir
 | `--project <id>` | Project ID (default: the repository folder name) |
 | `--pull` | Download the latest uploaded graph into `.understand-anything/`, for example on another computer |
 | `--whoami` | Show the signed-in account and its workspaces |
-| `--logout` | Sign out on this computer |
+| `--logout` | Sign out on this computer and revoke its token |
 
 Environment variables: `UA_CLOUD_TOKEN` (an API token, for CI) and `UA_CLOUD_URL` (a self-hosted server).
 
