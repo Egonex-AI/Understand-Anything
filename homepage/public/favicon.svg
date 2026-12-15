@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#0a0a0a"/>
-  <rect x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="#d4a574" stroke-opacity="0.3"/>
-  <path d="M10 9v8.5a6 6 0 0 0 12 0V9" fill="none" stroke="#d4a574" stroke-width="2.4" stroke-linecap="round"/>
-  <circle cx="10" cy="8.6" r="2.7" fill="#e8c49a"/>
-  <circle cx="22" cy="8.6" r="2.7" fill="#e8c49a"/>
-  <circle cx="16" cy="23.5" r="2.7" fill="#e8c49a"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2d6b0"/><stop offset="1" stop-color="#cf9b68"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="#100e0c"/><path d="M20 21v12a12 12 0 0 0 24 0V21" fill="none" stroke="url(#g)" stroke-width="5.6" stroke-linecap="round"/><circle cx="20" cy="18.5" r="5.6" fill="#100e0c" stroke="#f2d6b0" stroke-width="3.8"/><circle cx="44" cy="18.5" r="5.6" fill="#100e0c" stroke="#f2d6b0" stroke-width="3.8"/><circle cx="32" cy="45" r="6.6" fill="#f2d6b0"/></svg>
