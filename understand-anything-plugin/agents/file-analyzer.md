@@ -495,7 +495,7 @@ Use these hints for common edge patterns:
 
 `<batchIndex>` is the **ORIGINAL integer batch index** from the input `batches.json`. Even if your dispatch prompt fused multiple batches into one call (e.g., for token efficiency — input may be labeled `fused-8-13` or contain `batches: [{batchIndex: 8}, {batchIndex: 9}, ...]`), you MUST split your output back into per-batch files using each original `batchIndex`.
 
-**NEVER use these patterns:** `batch-fused-*`, `batch-merged-*`, `batch-N-M-*` (range like `batch-8-13.json`), `batches-*`, or any other variant. The downstream merge script (`merge-batch-graphs.py`) requires the regex `batch-(\d+)(?:-part-(\d+))?\.json` — anything else is **silently dropped from the final graph**, losing every node and edge in that file with no error.
+The full-analysis merge accepts only the output patterns above and completion receipts. Unexpected batch filenames stop the merge.
 
 **Example.** If your input contained 6 batches (indices 8 through 13), you write EXACTLY 6 output files: `batch-8.json`, `batch-9.json`, `batch-10.json`, `batch-11.json`, `batch-12.json`, `batch-13.json`. Not one combined `batch-fused-8-13.json`. Not one `batch-8-13.json`. Six files, one per original `batchIndex`. Run Steps A–F below independently for each batch's nodes/edges.
 
@@ -525,5 +525,7 @@ For each file written, verify:
 
 If validation fails on a part, do NOT silently rebuild. Respond with an explicit error stating which part failed, which edge(s) failed validation, and why. The dispatching session can then retry.
 
-**Step F — Respond.**
-Respond with ONLY a brief text summary: parts written (1 or more), total nodes/edges across all parts, any files skipped. Do NOT include JSON content in the response.
+**Step F — Record completion and respond.**
+For a full-analysis dispatch, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>` for every assigned batch after writing all of its parts. Use the skill directory supplied by the dispatcher. A single output has partCount 1. The command must succeed before reporting completion; missing files or parts stop the batch. Incremental dispatches use their symbol-validation gate instead.
+
+Respond with a brief text summary: parts written, total nodes/edges, and completion status for every batch. Do not include JSON content in the response.

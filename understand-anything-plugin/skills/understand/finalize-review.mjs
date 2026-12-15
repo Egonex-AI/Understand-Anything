@@ -1,0 +1,35 @@
+import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { contentHash, resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
+import { assertFileCoverage, readJson, verifySourceSnapshot } from './full-analysis-contract.mjs';
+
+const [argument] = process.argv.slice(2);
+if (!argument || process.argv.length !== 3) throw new Error('Usage: node finalize-review.mjs <projectRoot>');
+const root = realpathSync(argument);
+const uaDir = resolveUaDir(root);
+const intermediate = join(uaDir, 'intermediate');
+const previous = readJson(join(uaDir, 'knowledge-graph.json'));
+const fingerprints = readJson(join(uaDir, 'fingerprints.json'));
+const candidate = readJson(join(intermediate, 'assembled-graph.json'));
+const validation = validateGraph(candidate);
+if (!validation.success || validation.issues.length > 0) {
+  throw new Error(`Reviewed graph validation failed: ${validation.fatal ?? validation.issues.map(issue => issue.message).join('; ')}`);
+}
+const graph = validation.data;
+const commit = previous.project.gitCommitHash;
+if (graph.project.gitCommitHash !== commit || fingerprints.gitCommitHash !== commit) {
+  throw new Error('Reviewed graph does not match the published analysis baseline');
+}
+const files = verifySourceSnapshot(root, readJson(join(intermediate, 'scan-result.json')), commit);
+assertFileCoverage(graph.nodes, files, 'reviewed graph');
+if (Object.keys(fingerprints.files).length !== files.length) throw new Error('Published fingerprint inventory is incomplete');
+for (const path of files) {
+  if (fingerprints.files[path]?.contentHash !== contentHash(readFileSync(join(root, path), 'utf8'))) {
+    throw new Error(`Published fingerprint does not match source: ${path}`);
+  }
+}
+// 复核只更新图谱，已发布的分析基线保持不变。
+const staged = join(intermediate, `knowledge-graph.review-${process.pid}.json`);
+writeFileSync(staged, JSON.stringify(graph, null, 2));
+renameSync(staged, join(uaDir, 'knowledge-graph.json'));
+process.stdout.write(`Reviewed graph finalized: ${files.length} files\n`);

@@ -640,6 +640,9 @@ async function main() {
   const refreshedScan = {
     ...oldScan,
     contentDigest: currentScan.contentDigest,
+    excludePatterns: currentScan.excludePatterns,
+    excludeAnalysisData: currentScan.excludeAnalysisData,
+    failures: currentScan.failures,
     files: currentScan.files,
     totalFiles: currentScan.totalFiles,
     filteredByIgnore: currentScan.filteredByIgnore,

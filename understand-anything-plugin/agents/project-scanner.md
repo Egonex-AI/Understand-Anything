@@ -63,7 +63,7 @@ UA_DIR="$PROJECT_ROOT/$([ -d "$PROJECT_ROOT/.understand-anything" ] && echo .und
 mkdir -p $UA_DIR/tmp
 node $PLUGIN_ROOT/skills/understand/scan-project.mjs \
   "$PROJECT_ROOT" \
-  "$UA_DIR/tmp/ua-scan-files.json"
+  "$UA_DIR/tmp/ua-scan-files.json" --exclude-analysis-data
 ```
 
 With exclude patterns (add the `--exclude` flag after the output path):
@@ -72,7 +72,7 @@ With exclude patterns (add the `--exclude` flag after the output path):
 node $PLUGIN_ROOT/skills/understand/scan-project.mjs \
   "$PROJECT_ROOT" \
   "$UA_DIR/tmp/ua-scan-files.json" \
-  --exclude "tests/*,docs/*"
+  --exclude "tests/*,docs/*" --exclude-analysis-data
 ```
 
 Output JSON shape (you will read this verbatim and merge into the final scan-result):
@@ -186,6 +186,8 @@ After Steps A + B + C have all completed, read:
 3. Your Step A in-memory notes (`name`, `rawDescription`, `readmeHead`, `frameworks`, `languages` narrative).
 
 Do NOT re-walk the file tree, re-count lines, or re-derive categories — trust `scan-project.mjs` entirely. Do NOT re-implement import resolution — trust `extract-import-map.mjs` entirely.
+
+Preserve `contentDigest`, `excludePatterns`, `excludeAnalysisData`, and `failures` from the scanner in `scan-result.json`. The finalizer uses these fields to verify that the analyzed source inventory has not changed. If either scanner or import extraction reports failures, stop this phase and report them; do not emit a successful scan result.
 
 **IMPORTANT:** The final output must NOT contain the `scriptCompleted` or `stats` fields from either bundled script, nor your transient `rawDescription` / `readmeHead` work-strings. Strip them when assembling the final JSON. The final `importMap` MUST equal the `importMap` field from `extract-import-map.mjs` verbatim (do not edit, re-sort, or filter it). The final `files` array MUST equal Step B's `files` array verbatim (do not re-order, drop, or augment it).
 
