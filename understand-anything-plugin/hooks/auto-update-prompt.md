@@ -45,6 +45,8 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
 
 Read `filesToAnalyze` and `preparedFailures` from the plan. Dispatch only `filesToAnalyze`; `filesToReanalyze` is the full coverage inventory and also includes prepared parser failures. Those failures are recorded in `incremental-failures.json` and `scan-result.json.importFailures`, and excluded from `changed-files.json`. Keep their original records, emit no nodes or edges for those files, and include the failures in the result summary. A subsequent preparation retries their parser before scheduling file analysis.
 
+The dispatch list includes source files whose semantic edges targeted a pending file. Reanalyze those callers and regenerate current edges to recovered targets. Preserve the pending symbol checklist supplied by `incremental-symbol-baseline.json`, including its per-file source revision; it is validation evidence, not graph output to copy.
+
 - If the list is empty, dispatch no agent and create no new batch file. Continue directly to merge; `batch-existing.json` already contains the pruned graph. This covers deletion-only updates at zero token cost.
 - Otherwise compute only changed batches:
 

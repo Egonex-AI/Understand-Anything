@@ -152,6 +152,7 @@ export interface AnalysisReport {
   recovery?: Array<{
     filePath: string;
     sourceCommit: string;
+    dependentFiles?: string[];
     nodes: Array<Pick<GraphNode, "id" | "type" | "name" | "filePath" | "lineRange">>;
     edges: Array<Pick<GraphEdge, "source" | "target" | "type">>;
   }>;

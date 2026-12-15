@@ -27,6 +27,7 @@ export const AnalysisReportSchema = z.object({
   recovery: z.array(z.object({
     filePath: relativePath,
     sourceCommit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    dependentFiles: z.array(relativePath).optional(),
     nodes: z.array(z.object({
       id: z.string().min(1), type: z.enum(["class", "function"]), name: z.string().min(1),
       filePath: relativePath, lineRange: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
@@ -48,6 +49,7 @@ export const AnalysisReportSchema = z.object({
   if (new Set(recovery.map(file => file.filePath)).size !== recovery.length || recovery.some(file => {
     const ids = new Set(file.nodes.map(node => node.id));
     return !failed.has(file.filePath) || ids.size !== file.nodes.length
+      || file.dependentFiles?.some(path => !expected.has(path) || path === file.filePath)
       || file.nodes.some(node => node.filePath !== file.filePath || (node.lineRange && node.lineRange[1] < node.lineRange[0]))
       || file.edges.some(edge => !ids.has(edge.source) || !ids.has(edge.target));
   })) ctx.addIssue({ code: "custom", message: "Recovery evidence must describe pending files and valid symbol containment" });

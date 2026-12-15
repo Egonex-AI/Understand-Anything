@@ -49,6 +49,7 @@ export function incrementalAnalysisReport(intermediate, plan, scan, previous, gr
     const ids = new Set(nodes.map(node => node.id));
     return {
       filePath, sourceCommit: file.sourceCommit ?? plan.baseCommit, nodes,
+      dependentFiles: (file.dependentFiles ?? []).filter(path => paths.includes(path)),
       edges: file.edges.filter(edge => edge.type === 'contains' && ids.has(edge.source) && ids.has(edge.target))
         .map(({ source, target, type }) => ({ source, target, type })),
     };

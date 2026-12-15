@@ -828,6 +828,57 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     expect(prepare(f.root, head).plan.action).toBe('SKIP');
   });
 
+  it.each([false, true])('reanalyzes inbound semantic sources during recovery (caller changed: %s)', changedCaller => {
+    const f = symbolFixture(2, { 'src/b.ts': 'import { Service } from "./a";\nexport const result = new Service().method0();\n' });
+    const previous = JSON.parse(f.persisted()[0]);
+    previous.edges.push({ source: 'file:src/b.ts', target: f.methodNodes[0].id, type: 'calls', direction: 'forward', weight: 1 });
+    writeFileSync(join(f.dataDir, 'knowledge-graph.json'), JSON.stringify(previous));
+    writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
+    const head = commit(f.root, 'extend callee');
+    prepare(f.root, f.baseCommit);
+    run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), f.root, 'file-analysis', 'Failed callee analysis', 'src/a.ts'], f.root);
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const partial = JSON.parse(f.persisted()[0]);
+    expect(partial.analysis.recovery[0].dependentFiles).toEqual(['src/b.ts']);
+    expect(partial.edges.some(edge => edge.type === 'calls')).toBe(false);
+    if (changedCaller) {
+      writeProjectFile(f.root, 'src/b.ts', 'export const result = 42;\n');
+      commit(f.root, 'remove call from source');
+    }
+    const retry = prepare(f.root, head);
+    expect(retry.plan.filesToAnalyze).toEqual(['src/a.ts', 'src/b.ts']);
+    const methods = f.methodNodes.map(node => ({ ...node, id: `${node.id}:recovered` }));
+    f.write('batch-1.json', {
+      nodes: [f.fileNode, f.classNode, ...methods, previous.nodes.find(node => node.id === 'file:src/b.ts')],
+      edges: [
+        ...methods.map(node => ({ source: f.classNode.id, target: node.id, type: 'contains', direction: 'forward', weight: 1 })),
+        ...(changedCaller ? [] : [{ source: 'file:src/b.ts', target: methods[0].id, type: 'calls', direction: 'forward', weight: 1 }]),
+      ],
+    });
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const complete = JSON.parse(f.persisted()[0]);
+    expect(complete.analysis.status).toBe('complete');
+    expect(complete.edges.filter(edge => edge.type === 'calls')).toEqual(changedCaller ? [] : [{ source: 'file:src/b.ts', target: methods[0].id, type: 'calls', direction: 'forward', weight: 1 }]);
+  });
+
+  it('validates deleted pending symbols against their original source revision', () => {
+    const f = symbolFixture(2);
+    writeProjectFile(f.root, 'src/a.ts', f.source([f.names[1]]));
+    const head = commit(f.root, 'delete method before failed analysis');
+    prepare(f.root, f.baseCommit);
+    run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), f.root, 'file-analysis', 'Failed after deletion', 'src/a.ts'], f.root);
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    prepare(f.root, head);
+    f.write('batch-1.json', { nodes: [f.fileNode, f.classNode, f.methodNodes[1]], edges: [{ source: f.classNode.id, target: f.methodNodes[1].id, type: 'contains', direction: 'forward', weight: 1 }] });
+    run(python, [mergeScript, f.root], f.root);
+    expect(f.read('incremental-symbol-report.json').files[0].missing).toMatchObject([{ id: f.methodNodes[0].id, status: 'deleted' }]);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(JSON.parse(f.persisted()[0]).analysis.status).toBe('complete');
+  });
+
   it('rejects failure reports from a previous preparation', () => {
     const f = symbolFixture(2);
     writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));

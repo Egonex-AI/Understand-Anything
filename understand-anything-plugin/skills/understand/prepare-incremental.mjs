@@ -558,6 +558,8 @@ async function main() {
   const pendingFiles = sorted(previousAnalysis?.failures.flatMap(failure =>
     failure.filePath && currentInventorySet.has(failure.filePath) ? [failure.filePath] : [],
   ) ?? []);
+  const recoveryFiles = sorted([...pendingFiles, ...(previousAnalysis?.recovery ?? [])
+    .flatMap(file => file.dependentFiles ?? []).filter(path => currentInventorySet.has(path))]);
   // The durable graph may have advanced before a failed fingerprints/meta save.
   // Use only the preserved graph, even when retrying against a different HEAD.
   const oldInventory = inventoryFrom(baselineScan, baselineGraph, oldFingerprints);
@@ -592,7 +594,7 @@ async function main() {
   const currentChangedPaths = sorted([
     ...nonGeneratedDiffPaths.filter(path => currentInventorySet.has(path)),
     ...currentInventory.filter(path => !oldInventorySet.has(path)),
-    ...pendingFiles,
+    ...recoveryFiles,
   ]);
 
   const currentFingerprints = await buildCurrentFingerprints(
@@ -622,14 +624,14 @@ async function main() {
   );
   if (!requiresBaselineRebuild && previousAnalysis?.status === 'partial') {
     const pendingPhases = previousAnalysis.failures.filter(failure => !failure.filePath);
-    const sourceChanges = currentChangedPaths.filter(path => !pendingFiles.includes(path));
+    const sourceChanges = currentChangedPaths.filter(path => !recoveryFiles.includes(path));
     if (sourceChanges.length === 0 && deletedFiles.length === 0) {
       decision.action = pendingPhases.length ? 'ARCHITECTURE_UPDATE' : 'PARTIAL_UPDATE';
-      decision.filesToReanalyze = pendingFiles;
+      decision.filesToReanalyze = recoveryFiles;
       decision.rerunArchitecture = pendingPhases.some(failure => failure.stage === 'architecture');
       decision.rerunTour = pendingPhases.some(failure => failure.stage === 'tour');
     }
-    decision.filesToReanalyze = sorted([...decision.filesToReanalyze, ...pendingFiles]);
+    decision.filesToReanalyze = sorted([...decision.filesToReanalyze, ...recoveryFiles]);
     if (pendingPhases.some(failure => failure.stage === 'architecture')) decision.rerunArchitecture = true;
     if (pendingPhases.some(failure => failure.stage === 'tour')) decision.rerunTour = true;
     if (pendingPhases.length && decision.action === 'SKIP') decision.action = 'ARCHITECTURE_UPDATE';
@@ -740,6 +742,9 @@ async function main() {
     return {
       filePath,
       sourceCommit: baseCommit,
+      dependentFiles: sorted(baselineGraph.edges.filter(edge => edge.type !== 'imports' && ids.has(edge.target) && !ids.has(edge.source))
+        .map(edge => baselineGraph.nodes.find(node => node.id === edge.source)?.filePath)
+        .filter(path => currentInventorySet.has(path))),
       nodes,
       edges: baselineGraph.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),
     };
