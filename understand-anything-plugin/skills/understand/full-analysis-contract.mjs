@@ -133,8 +133,9 @@ export function validateFullAnalysis(projectRoot, graph) {
     const parts = readBatchOutput(intermediate, batch, receipt.partCount, receipt.failures);
     const unreported = (input.scan.importFailures ?? []).filter(failure =>
       batch.files.some(file => file.path === failure.path)
-      && !(receipt.failures ?? []).some(item => item.filePath === failure.path));
-    if (unreported.length) throw new Error(`batch ${batch.batchIndex}: import parser failures require explicit failed-file coverage`);
+      && !(receipt.failures ?? []).some(item => item.filePath === failure.path
+        && item.stage === 'structure' && item.message.trim() === failure.message.trim()));
+    if (unreported.length) throw new Error(`batch ${batch.batchIndex}: import parser failures require explicit failed-file coverage with the original structure error`);
     if (JSON.stringify(parts) !== JSON.stringify(receipt.parts)) throw new Error(`batch ${batch.batchIndex}: output changed after completion`);
     failures.push(...(receipt.failures ?? []));
   }
