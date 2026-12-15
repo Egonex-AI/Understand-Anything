@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { MarkdownParser } from "../plugins/parsers/markdown-parser.js";
 import { YAMLConfigParser } from "../plugins/parsers/yaml-parser.js";
-import { JSONConfigParser, stripJsoncSyntax } from "../plugins/parsers/json-parser.js";
+import { JSONConfigParser } from "../plugins/parsers/json-parser.js";
 import { TOMLParser } from "../plugins/parsers/toml-parser.js";
 import { EnvParser } from "../plugins/parsers/env-parser.js";
 import { DockerfileParser } from "../plugins/parsers/dockerfile-parser.js";
@@ -149,10 +149,9 @@ describe("JSONConfigParser", () => {
     expect(refs).toHaveLength(0);
   });
 
-  it("handles invalid JSON gracefully", () => {
+  it("rejects invalid JSON with its source filename", () => {
     const content = "not json at all";
-    const result = parser.analyzeFile("broken.json", content);
-    expect(result.sections).toHaveLength(0);
+    expect(() => parser.analyzeFile("broken.json", content)).toThrow(/broken.json: .* at offset/);
   });
 
   it("declares json plus the JSON-flavored special formats as supported languages", () => {
@@ -217,40 +216,6 @@ describe("JSONConfigParser", () => {
     expect(result.sections).toEqual([
       { name: "a", level: 1, lineRange: [3, 3] },
     ]);
-  });
-});
-
-describe("stripJsoncSyntax", () => {
-  it("strips line comments", () => {
-    expect(stripJsoncSyntax('{"a": 1} // tail')).toBe('{"a": 1} ');
-    expect(stripJsoncSyntax('{\r// comment\r"a": 1\r}')).toBe('{\r\r"a": 1\r}');
-  });
-
-  it("strips block comments", () => {
-    expect(stripJsoncSyntax('{/* x */ "a": 1}')).toBe('{ "a": 1}');
-  });
-
-  it("strips trailing commas before } and ]", () => {
-    expect(stripJsoncSyntax('{"a": 1,}')).toBe('{"a": 1}');
-    expect(stripJsoncSyntax('[1, 2,]')).toBe('[1, 2]');
-  });
-
-  it("does not strip trailing-comma-like sequences inside strings", () => {
-    const input = '{"pattern": "[a-z, ]", "fmt": "{a,}", "a, ]": 1}';
-    expect(stripJsoncSyntax(input)).toBe(input);
-  });
-
-  it("does not strip // inside strings", () => {
-    expect(stripJsoncSyntax('{"u": "http://x"}')).toBe('{"u": "http://x"}');
-  });
-
-  it("handles escaped quotes inside strings", () => {
-    expect(stripJsoncSyntax('{"q": "say \\"hi\\""}')).toBe('{"q": "say \\"hi\\""}');
-  });
-
-  it("leaves plain JSON unchanged", () => {
-    const plain = '{"a": 1, "b": [2, 3]}';
-    expect(stripJsoncSyntax(plain)).toBe(plain);
   });
 });
 

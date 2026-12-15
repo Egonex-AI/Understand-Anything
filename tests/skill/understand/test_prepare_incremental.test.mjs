@@ -948,9 +948,7 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
       encoding: 'utf-8',
     });
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain(
-      'Import extraction reported failures: tsconfig.json (resolver-config-parse)',
-    );
+    expect(result.stderr).toMatch(/tsconfig\.json: .* at offset/);
     expect(readFileSync(graphPath, 'utf-8')).toBe(graphBefore);
     expect(readFileSync(fingerprintPath, 'utf-8')).toBe(fingerprintsBefore);
     expect(readFileSync(metaPath, 'utf-8')).toBe(metaBefore);
