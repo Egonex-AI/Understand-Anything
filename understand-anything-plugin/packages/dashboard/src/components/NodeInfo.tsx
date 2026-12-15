@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useDashboardStore } from "../store";
 import { useI18n } from "../contexts/I18nContext";
+import { CLOUD, cloudSourceUrl } from "../cloud";
 import type { NodeType, EdgeType, KnowledgeGraph, GraphNode } from "@understand-anything/core/types";
 
 // Badge color classes keyed by NodeType — must be kept in sync with core NodeType union.
@@ -419,13 +420,29 @@ export default function NodeInfo() {
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => openCodeViewer(node.id)}
-              className="shrink-0 text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded border border-accent/30 text-accent hover:text-accent-bright hover:border-accent/60 transition-colors"
-            >
-              {t.common.openCode}
-            </button>
+            {CLOUD ? (
+              // Source code is not uploaded to the cloud: open the file on the repository host, at the analyzed
+              // commit. A graph published without a repository link has nowhere to send the reader.
+              cloudSourceUrl(CLOUD, node.filePath, node.lineRange) && (
+                <a
+                  href={cloudSourceUrl(CLOUD, node.filePath, node.lineRange)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={t.cloud.viewSource}
+                  className="shrink-0 text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded border border-accent/30 text-accent hover:text-accent-bright hover:border-accent/60 transition-colors"
+                >
+                  {t.common.openCode} ↗
+                </a>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => openCodeViewer(node.id)}
+                className="shrink-0 text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded border border-accent/30 text-accent hover:text-accent-bright hover:border-accent/60 transition-colors"
+              >
+                {t.common.openCode}
+              </button>
+            )}
           </div>
         </div>
       )}
