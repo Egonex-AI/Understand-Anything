@@ -1,0 +1,215 @@
+---
+import LegalPage from '../components/LegalPage.astro';
+
+const sections = [
+  { id: 'agreement', h: '1. Agreement' },
+  { id: 'open-source', h: '2. Open-source software' },
+  { id: 'accounts', h: '3. Accounts and workspaces' },
+  { id: 'content', h: '4. Your content' },
+  { id: 'use', h: '5. Acceptable use' },
+  { id: 'plans', h: '6. Plans, billing and cancellation' },
+  { id: 'api', h: '7. API, MCP and integrations' },
+  { id: 'ip', h: '8. Our intellectual property' },
+  { id: 'termination', h: '9. Suspension and termination' },
+  { id: 'disclaimers', h: '10. Disclaimers and limitation of liability' },
+  { id: 'indemnity', h: '11. Indemnification' },
+  { id: 'arbitration', h: '12. Arbitration and class action waiver' },
+  { id: 'law', h: '13. Governing law' },
+  { id: 'general', h: '14. General' },
+  { id: 'changes', h: '15. Changes to these Terms' },
+  { id: 'contact', h: '16. Contact' },
+];
+const contact = 'support@egonex.ai';
+---
+
+<LegalPage
+  title="Terms of Service"
+  description="The terms that govern Understand Anything Cloud."
+  updated="December 15, 2026"
+  sections={sections}
+>
+  <h2 id="agreement">1. Agreement</h2>
+  <p>
+    These Terms of Service (“Terms”) are a binding agreement between you and <strong>Infinite Universe, Inc.</strong>, a
+    Delaware corporation registered at 8 The Green, Ste A, Dover, DE 19901, United States (“we”, “us” or “our”). They
+    govern your use of Understand Anything Cloud, including the website at understand-anything.com, the hosted viewer,
+    workspaces, the API and the hosted MCP server (together, the “Service”).
+  </p>
+  <p>
+    By creating an account, signing in or using the Service, you accept these Terms and our
+    <a href="/privacy">Privacy Policy</a>. If you use the Service on behalf of an organization, you confirm that you are
+    authorized to accept these Terms for it, and “you” includes that organization. If your organization has signed a
+    separate agreement with us, that agreement governs where it differs from these Terms.
+  </p>
+
+  <h2 id="open-source">2. Open-source software</h2>
+  <p>
+    The Understand Anything plugin, command-line tools and dashboard are open source and licensed under the
+    <a href="https://github.com/Egonex-AI/Understand-Anything/blob/main/LICENSE">MIT License</a>. Your use of that
+    software is governed by its license, not by these Terms. These Terms apply to the hosted Service only.
+  </p>
+
+  <h2 id="accounts">3. Accounts and workspaces</h2>
+  <p>
+    You must be at least 16 years old and able to form a binding contract to use the Service. You sign in with GitHub,
+    Google or, on plans that include it, your organization’s single sign-on. Keep your sign-in credentials and API tokens
+    secure; you are responsible for activity under your account and tokens.
+  </p>
+  <p>
+    Every account has a personal workspace. You can create team workspaces and invite others. The owners and admins of a
+    team workspace control its members, projects, settings and plan, and may add or remove members at any time.
+  </p>
+
+  <h2 id="content">4. Your content</h2>
+  <p>
+    “Your Content” means the knowledge graphs, project details and other material you or your workspace publish to the
+    Service. You keep all rights in Your Content. You grant us a worldwide, non-exclusive license to host, store, copy,
+    process and display Your Content only as needed to operate, secure and improve the Service and to make it available
+    to the people and agents you choose.
+  </p>
+  <ul>
+    <li><strong>Private projects</strong> are available only to members of the workspace and to API tokens they create.</li>
+    <li><strong>Public projects</strong> are available to anyone with the link and may be indexed by search engines.</li>
+  </ul>
+  <p>
+    You are responsible for Your Content and confirm that you have the rights needed to publish it. We may remove
+    content that violates these Terms or the law.
+  </p>
+
+  <h2 id="use">5. Acceptable use</h2>
+  <p>You agree not to:</p>
+  <ul>
+    <li>publish content you do not have the right to share, or that infringes the rights of others;</li>
+    <li>use the Service for unlawful, harmful or deceptive purposes;</li>
+    <li>access projects, workspaces or accounts you are not authorized to access;</li>
+    <li>interfere with the Service, probe it for vulnerabilities without our written permission, or bypass its limits;</li>
+    <li>send automated traffic that places an unreasonable load on the Service;</li>
+    <li>resell or provide the Service to third parties as a hosted offering without our written agreement.</li>
+  </ul>
+
+  <h2 id="plans">6. Plans, billing and cancellation</h2>
+  <p>
+    The Service offers a Free plan and paid plans, as described on the <a href="/pricing">pricing page</a>. Paid plans
+    are subscriptions billed in advance, monthly or yearly, through our payment processor. Prices exclude taxes, which
+    are added where required.
+  </p>
+  <ul>
+    <li><strong>Renewal.</strong> Subscriptions renew automatically at the end of each billing period until canceled.</li>
+    <li>
+      <strong>Team seats.</strong> Team plans are billed per member. Adding or removing members adjusts the subscription,
+      prorated for the rest of the billing period.
+    </li>
+    <li>
+      <strong>Cancellation.</strong> You can cancel at any time from the billing page of your workspace. Your plan stays
+      active until the end of the period you paid for. Payments are non-refundable except where the law requires
+      otherwise.
+    </li>
+    <li>
+      <strong>Unpaid invoices.</strong> If a payment fails and is not resolved, the workspace moves to the Free plan.
+    </li>
+    <li>
+      <strong>After a paid plan ends.</strong> Projects you have already published stay in your workspace and remain
+      available to its members. Features that require a paid plan stop working until you subscribe again.
+    </li>
+    <li>
+      <strong>Price changes.</strong> We will tell you at least 30 days before a price change applies to your
+      subscription. The new price applies from your next billing period.
+    </li>
+  </ul>
+
+  <h2 id="api">7. API, MCP and integrations</h2>
+  <p>
+    You may use the API and the hosted MCP server to read and publish graphs in workspaces you belong to, including
+    through AI agents and tools you connect. You are responsible for the agents, tools and tokens you authorize. We may
+    apply reasonable rate limits. Third-party services you connect, such as GitHub, Google or AI tools, are governed by
+    their own terms.
+  </p>
+
+  <h2 id="ip">8. Our intellectual property</h2>
+  <p>
+    Except for the open-source software and Your Content, the Service, including its design, hosted features and the
+    Understand Anything name and logo, belongs to us. These Terms do not grant you rights in our trademarks. If you send us
+    feedback, we may use it without obligation to you.
+  </p>
+
+  <h2 id="termination">9. Suspension and termination</h2>
+  <p>
+    You can stop using the Service at any time, delete your projects and workspaces from the Service, and ask us to
+    delete your account by writing to <a href={`mailto:${contact}`}>{contact}</a>. We may suspend or end your access if
+    you materially breach these Terms, if required by law, or to protect the Service or other users. Where practical, we
+    will tell you in advance and give you an opportunity to export Your Content. Sections 4, 8, 10, 11, 12, 13 and 14
+    survive termination.
+  </p>
+
+  <h2 id="disclaimers">10. Disclaimers and limitation of liability</h2>
+  <p class="caps">
+    The Service is provided “as is” and “as available”. To the maximum extent permitted by law, we disclaim all
+    warranties, express or implied, including warranties of merchantability, fitness for a particular purpose,
+    non-infringement and accuracy. Graphs, summaries and tours are generated from your code by software and AI models you
+    choose and may be incomplete or inaccurate.
+  </p>
+  <p class="caps">
+    To the maximum extent permitted by law, our total liability arising out of or relating to these Terms or the Service
+    is limited to the greater of (a) USD 100 or (b) the amounts you paid us for the Service in the twelve months before
+    the event giving rise to the claim. We are not liable for indirect, incidental, special, consequential, exemplary or
+    punitive damages, or for loss of profits, revenue, goodwill or data.
+  </p>
+  <p>Some jurisdictions do not allow these limitations, so they may not fully apply to you.</p>
+
+  <h2 id="indemnity">11. Indemnification</h2>
+  <p>
+    You will defend and indemnify us against third-party claims arising from Your Content or your violation of these
+    Terms or the law, including reasonable legal fees.
+  </p>
+
+  <h2 id="arbitration">12. Arbitration and class action waiver</h2>
+  <p>
+    <strong>Please read this section carefully; it affects your legal rights.</strong> Any dispute arising out of or
+    relating to these Terms or the Service will be resolved by final and binding individual arbitration administered by
+    the American Arbitration Association under its Consumer Arbitration Rules or, for business customers, its Commercial
+    Arbitration Rules. Class, collective and representative proceedings are not permitted.
+  </p>
+  <ul>
+    <li>
+      <strong>Informal resolution first.</strong> Before starting arbitration or a small claims case, each party will send
+      the other a written notice describing the claim (to us at <a href={`mailto:${contact}`}>{contact}</a>) and try in
+      good faith to resolve it for 60 days.
+    </li>
+    <li><strong>Small claims.</strong> Either party may bring an individual claim in small claims court instead.</li>
+    <li>
+      <strong>30-day opt-out.</strong> You may opt out of this section by emailing
+      <a href={`mailto:${contact}`}>{contact}</a> within 30 days of first accepting these Terms, with your name, the email
+      address of your account and a clear statement that you opt out.
+    </li>
+  </ul>
+  <p>This section is governed by the Federal Arbitration Act.</p>
+
+  <h2 id="law">13. Governing law</h2>
+  <p>
+    These Terms are governed by the laws of the State of Delaware and applicable U.S. federal law, without regard to
+    conflict-of-laws principles. Claims that are not arbitrated will be brought in the state or federal courts located in
+    Delaware. If you are a consumer in the European Economic Area, the United Kingdom or Switzerland, you also keep the
+    protection of the mandatory laws of your country of residence.
+  </p>
+
+  <h2 id="general">14. General</h2>
+  <p>
+    These Terms, together with the Privacy Policy and any order form or separate agreement you sign with us, are the entire
+    agreement between you and us about the Service. If any provision is found unenforceable, the rest remains in effect.
+    Our failure to enforce a provision is not a waiver. You may not assign these Terms without our consent; we may assign
+    them in connection with a merger, acquisition or sale of assets.
+  </p>
+
+  <h2 id="changes">15. Changes to these Terms</h2>
+  <p>
+    We may update these Terms. We will post the new version on this page and, for material changes, tell you by email or
+    in the Service at least 15 days before they take effect, except for changes required by law or made for security
+    reasons. If you keep using the Service after a change takes effect, you accept the updated Terms.
+  </p>
+
+  <h2 id="contact">16. Contact</h2>
+  <p>
+    Infinite Universe, Inc.<br />8 The Green, Ste A, Dover, DE 19901, United States<br />
+    <a href={`mailto:${contact}`}>{contact}</a>
+  </p>
+</LegalPage>

@@ -94,9 +94,8 @@ const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
 ];
 
 const faqs = [
-  { q: 'Is my source code uploaded?', a: 'No. Only the knowledge graph files are uploaded. The hosted viewer links each file to your repository at the analyzed commit instead of storing it.' },
   { q: 'Do I need the cloud to use Understand Anything?', a: 'No. The plugin is free, open source and runs entirely on your machine. The cloud adds private sharing, team workspaces, hosted MCP and automatic updates.' },
-  { q: 'Who pays for the analysis?', a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions. The cloud stores and serves the result, which is why the plans cost what they do.' },
+  { q: 'Who pays for the analysis?', a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions.' },
   { q: 'How are Team seats counted?', a: 'Each member of a team workspace is one seat. Adding or removing members adjusts the subscription automatically, prorated by day.' },
   { q: 'Can I cancel at any time?', a: 'Yes. Manage or cancel from the billing page in your workspace. Your plan stays active until the end of the period you paid for.' },
   { q: 'Can we run it on our own infrastructure?', a: 'Yes. Enterprise includes a self-hosted build that runs on Docker with your own database and storage, plus single sign-on and an audit log.' },

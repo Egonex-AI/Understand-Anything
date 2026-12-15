@@ -6,7 +6,7 @@ argument-hint: "[--public | --private] [--workspace <id>] [--project <id>]"
 
 # /understand-publish
 
-Upload this project's knowledge graph to Understand Anything Cloud so teammates can open it in the browser, AI agents can query it over MCP, and public graphs can be shared with a link. Only the graph files in `.understand-anything/` (or `.ua/`) are uploaded. Source code is never uploaded.
+Upload this project's knowledge graph to Understand Anything Cloud so teammates can open it in the browser, AI agents can query it over MCP, and public graphs can be shared with a link. It uploads the graph files in `.understand-anything/` (or `.ua/`).
 
 ## Instructions
 
