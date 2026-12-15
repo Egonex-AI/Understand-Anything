@@ -1037,7 +1037,8 @@ describe('path redaction', () => {
   );
 });
 
-describe('Git metadata probes', () => {
+// 集成测试创建上千个真实文件并调用 Git，预算包含 CI 文件系统延迟。
+describe('Git metadata probes', { timeout: 30_000 }, () => {
   const cleanup = [];
 
   afterEach(async () => {

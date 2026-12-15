@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,39 +19,42 @@ function fixture(existing = true) {
   return { root, directory, next };
 }
 
-it("publishes all artifacts and removes the recovery journal", () => {
-  const { directory, next } = fixture();
-  commitAnalysisPublication(directory);
-  for (const name of names) expect(JSON.parse(readFileSync(join(directory, name), "utf8"))).toEqual(next[name]);
-  expect(recoverAnalysisPublication(directory)).toBe(false);
-});
+// 发布和恢复执行真实 fsync，集成测试预算包含 CI 存储延迟。
+describe("analysis publication with a real filesystem", { timeout: 30_000 }, () => {
+  it("publishes all artifacts and removes the recovery journal", () => {
+    const { directory, next } = fixture();
+    commitAnalysisPublication(directory);
+    for (const name of names) expect(JSON.parse(readFileSync(join(directory, name), "utf8"))).toEqual(next[name]);
+    expect(recoverAnalysisPublication(directory)).toBe(false);
+  });
 
-it.each([0, 1, 2, 3])("recovers an interrupted transaction after %i replaced artifacts", count => {
-  const { root, directory } = fixture();
-  const journal = JSON.parse(readFileSync(join(directory, "publication.json"), "utf8"));
-  for (const name of names.slice(0, count)) writeFileSync(join(directory, name), journal.next[name]);
-  for (const load of [loadGraph, loadMeta, loadFingerprints]) expect(() => load(root)).toThrow("publication is incomplete");
-  expect(() => stageAnalysisPublication(directory, journal.next)).toThrow("publication is incomplete");
-  expect(recoverAnalysisPublication(directory)).toBe(true);
-  for (const name of names) expect(readFileSync(join(directory, name), "utf8")).toBe(journal.previous[name]);
-  expect(recoverAnalysisPublication(directory)).toBe(false);
-});
+  it.each([0, 1, 2, 3])("recovers an interrupted transaction after %i replaced artifacts", count => {
+    const { root, directory } = fixture();
+    const journal = JSON.parse(readFileSync(join(directory, "publication.json"), "utf8"));
+    for (const name of names.slice(0, count)) writeFileSync(join(directory, name), journal.next[name]);
+    for (const load of [loadGraph, loadMeta, loadFingerprints]) expect(() => load(root)).toThrow("publication is incomplete");
+    expect(() => stageAnalysisPublication(directory, journal.next)).toThrow("publication is incomplete");
+    expect(recoverAnalysisPublication(directory)).toBe(true);
+    for (const name of names) expect(readFileSync(join(directory, name), "utf8")).toBe(journal.previous[name]);
+    expect(recoverAnalysisPublication(directory)).toBe(false);
+  });
 
-it("recovers the absence of artifacts on an interrupted initial publication", () => {
-  const { directory } = fixture(false);
-  writeFileSync(join(directory, names[0]), "{}");
-  recoverAnalysisPublication(directory);
-  for (const name of names) expect(existsSync(join(directory, name))).toBe(false);
-});
+  it("recovers the absence of artifacts on an interrupted initial publication", () => {
+    const { directory } = fixture(false);
+    writeFileSync(join(directory, names[0]), "{}");
+    recoverAnalysisPublication(directory);
+    for (const name of names) expect(existsSync(join(directory, name))).toBe(false);
+  });
 
-it("retains recovery evidence when a filesystem obstruction prevents rollback", () => {
-  const { directory } = fixture();
-  const journal = JSON.parse(readFileSync(join(directory, "publication.json"), "utf8"));
-  rmSync(join(directory, "meta.json"));
-  mkdirSync(join(directory, "meta.json"));
-  expect(() => commitAnalysisPublication(directory)).toThrow("not a regular file");
-  expect(existsSync(join(directory, "publication.json"))).toBe(true);
-  rmSync(join(directory, "meta.json"), { recursive: true });
-  recoverAnalysisPublication(directory);
-  for (const name of names) expect(readFileSync(join(directory, name), "utf8")).toBe(journal.previous[name]);
+  it("retains recovery evidence when a filesystem obstruction prevents rollback", () => {
+    const { directory } = fixture();
+    const journal = JSON.parse(readFileSync(join(directory, "publication.json"), "utf8"));
+    rmSync(join(directory, "meta.json"));
+    mkdirSync(join(directory, "meta.json"));
+    expect(() => commitAnalysisPublication(directory)).toThrow("not a regular file");
+    expect(existsSync(join(directory, "publication.json"))).toBe(true);
+    rmSync(join(directory, "meta.json"), { recursive: true });
+    recoverAnalysisPublication(directory);
+    for (const name of names) expect(readFileSync(join(directory, name), "utf8")).toBe(journal.previous[name]);
+  });
 });
