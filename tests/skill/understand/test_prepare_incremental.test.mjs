@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { stageAnalysisPublication } from '../../../understand-anything-plugin/packages/core/dist/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../../..');
@@ -1516,6 +1517,45 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
 });
 
 describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
+  it('recovers an interrupted advanced baseline before planning changed files', () => {
+    const { root, baseCommit } = setupRepository({
+      'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n',
+      'c.ts': 'export const c = 3;\n', 'd.ts': 'export const d = 4;\n',
+    });
+    const ua = join(root, '.ua');
+    const graph = JSON.parse(readFileSync(join(ua, 'knowledge-graph.json'), 'utf8'));
+    const fingerprints = JSON.parse(readFileSync(join(ua, 'fingerprints.json'), 'utf8'));
+    const meta = JSON.parse(readFileSync(join(ua, 'meta.json'), 'utf8'));
+    writeProjectFile(root, 'a.ts', 'export const a = 9;\n');
+    const head = commit(root, 'change source');
+    stageAnalysisPublication(ua, {
+      'knowledge-graph.json': { ...graph, project: { ...graph.project, gitCommitHash: head } },
+      'fingerprints.json': { ...fingerprints, gitCommitHash: head },
+      'meta.json': { ...meta, gitCommitHash: head },
+    });
+    const journal = JSON.parse(readFileSync(join(ua, 'publication.json'), 'utf8'));
+    for (const name of ['fingerprints.json', 'meta.json']) writeFileSync(join(ua, name), journal.next[name]);
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.filesToAnalyze).toContain('a.ts');
+    expect(JSON.parse(readFileSync(join(ua, 'meta.json'), 'utf8'))).toEqual(meta);
+    expect(existsSync(join(ua, 'publication.json'))).toBe(false);
+  });
+
+  it('schedules distinct non-UTF-8 source bytes and migrates the decoded-string policy', () => {
+    const { root, baseCommit } = setupRepository({
+      'README.md': Buffer.from([0x80]), 'a.ts': 'export const a = 1;\n',
+      'b.ts': 'export const b = 2;\n', 'c.ts': 'export const c = 3;\n',
+    });
+    writeFileSync(join(root, 'README.md'), Buffer.from([0x81]));
+    commit(root, 'change raw bytes');
+    expect(prepare(root, baseCommit).plan.filesToAnalyze).toContain('README.md');
+    const path = join(root, '.ua', 'fingerprints.json');
+    const fingerprints = JSON.parse(readFileSync(path, 'utf8'));
+    fingerprints.analysisPolicy = 'content-v1';
+    writeFileSync(path, JSON.stringify(fingerprints));
+    expect(prepare(root, baseCommit).plan.action).toBe('FULL_UPDATE');
+  });
+
   it('rejects invalid analyzer nodes before advancing any published artifact', () => {
     const { root, baseCommit } = setupRepository({
       'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n',
@@ -1771,7 +1811,7 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
   });
 });
 
-describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () => {
+describe('publication failure preserves the baseline', { timeout: 30_000 }, () => {
   function setupSkipRun() {
     const { root, baseCommit } = setupRepository({
       'src/index.js': "const value = require('./a');\nmodule.exports = value;\n",
@@ -1784,9 +1824,6 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
     const graphPath = join(dataDir, 'knowledge-graph.json');
     const fingerprintPath = join(dataDir, 'fingerprints.json');
     const metaPath = join(dataDir, 'meta.json');
-    // Replace meta.json with a directory so the rename in advanceMeta's
-    // atomic write fails with EISDIR AFTER the graph and fingerprints were
-    // already written — exactly the late-failure window the rollback covers.
     const breakMeta = () => {
       if (existsSync(metaPath)) rmSync(metaPath);
       mkdirSync(metaPath);
@@ -1794,11 +1831,8 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
     return { root, baseCommit, plan, graphPath, fingerprintPath, metaPath, breakMeta };
   }
 
-  it('restores the previous graph and fingerprints when the meta patch fails after the graph is saved', () => {
+  it('preserves the previous graph and fingerprints when metadata is not a regular file', () => {
     const f = setupSkipRun();
-    // Compare parsed contents: the rollback rewrites via atomicWriteJson
-    // (pretty-printed), so byte identity with the compact baseline is not
-    // expected — content identity is the contract.
     const graphBefore = JSON.parse(readFileSync(f.graphPath, 'utf-8'));
     const fingerprintsBefore = JSON.parse(readFileSync(f.fingerprintPath, 'utf-8'));
     f.breakMeta();
@@ -1807,7 +1841,7 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
       encoding: 'utf-8',
     });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Rolled back knowledge-graph.json and fingerprints.json');
+    expect(result.stderr).toMatch(/EISDIR|not a regular file/);
     expect(JSON.parse(readFileSync(f.graphPath, 'utf-8'))).toEqual(graphBefore);
     expect(JSON.parse(readFileSync(f.fingerprintPath, 'utf-8'))).toEqual(fingerprintsBefore);
   });

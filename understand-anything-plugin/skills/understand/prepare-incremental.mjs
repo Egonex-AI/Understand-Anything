@@ -60,6 +60,7 @@ const {
   classifyUpdate,
   createIgnoreFilter,
   resolveUaDir,
+  recoverAnalysisPublication,
 } = core;
 
 const SCAN_SCRIPT = join(__dirname, 'scan-project.mjs');
@@ -490,6 +491,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const projectRoot = realpathSync(args.projectRoot);
   const uaDir = resolveUaDir(projectRoot);
+  recoverAnalysisPublication(uaDir);
   const intermediateDir = join(uaDir, 'intermediate');
   mkdirSync(intermediateDir, { recursive: true });
 

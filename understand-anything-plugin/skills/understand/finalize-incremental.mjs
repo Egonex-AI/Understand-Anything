@@ -6,10 +6,9 @@
  *
  * For PARTIAL_UPDATE / ARCHITECTURE_UPDATE, reads assembled-graph.json plus
  * either the previous or regenerated layers/tour, performs deterministic
- * dangling-reference cleanup and local layer placement, then atomically saves
- * knowledge-graph.json. Only after that succeeds does it patch fingerprints
- * and advance meta.json. SKIP applies the fingerprint/meta patch only; a
- * generated-artifact-only SKIP deliberately advances nothing.
+ * dangling-reference cleanup and local layer placement, then publishes graph,
+ * fingerprints and metadata through a recoverable transaction.
+ * A generated-artifact-only SKIP deliberately advances nothing.
  */
 
 import { createRequire } from 'node:module';
@@ -19,9 +18,7 @@ import {
   existsSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs';
 import { validateIncrementalSymbols, formatSymbolReport } from './validate-incremental-symbols.mjs';
 import { incrementalAnalysisReport, readIncrementalFailures } from './incremental-analysis-report.mjs';
@@ -38,7 +35,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { FINGERPRINT_ANALYSIS_POLICY, resolveUaDir, validateGraph } = core;
+const { commitAnalysisPublication, FINGERPRINT_ANALYSIS_POLICY, recoverAnalysisPublication, resolveUaDir, stageAnalysisPublication, validateGraph } = core;
 const LAYER_NODE_TYPES = new Set([
   'file',
   'config',
@@ -65,14 +62,6 @@ const WHOLE_FILE_TYPES = new Set([
 function readJson(path, fallback = null) {
   if (!existsSync(path)) return fallback;
   return JSON.parse(readFileSync(path, 'utf-8'));
-}
-
-function atomicWriteJson(path, value) {
-  const tempPath = `${path}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
-  renameSync(tempPath, path);
-  // Verify the durable target, not the temporary file.
-  JSON.parse(readFileSync(path, 'utf-8'));
 }
 
 function validatedGraph(graph) {
@@ -370,25 +359,25 @@ function patchFingerprints(uaDir, plan, patch, failedPaths) {
     files[filePath] = fingerprint;
   }
   for (const filePath of failedPaths) delete files[filePath];
-  atomicWriteJson(fingerprintPath, {
+  return {
     version: '1.0.0',
     analysisPolicy: FINGERPRINT_ANALYSIS_POLICY,
     gitCommitHash: plan.headCommit,
     generatedAt: new Date().toISOString(),
     files,
-  });
+  };
 }
 
 function advanceMeta(uaDir, plan, analyzedFiles) {
   const metaPath = join(uaDir, 'meta.json');
   const previous = readJson(metaPath, {});
-  atomicWriteJson(metaPath, {
+  return {
     ...previous,
     lastAnalyzedAt: new Date().toISOString(),
     gitCommitHash: plan.headCommit,
     version: previous.version ?? '1.0.0',
     analyzedFiles,
-  });
+  };
 }
 
 function projectMetadata(previousProject, plan, scan) {
@@ -412,6 +401,7 @@ async function main() {
   }
   const projectRoot = realpathSync(args[0]);
   const uaDir = resolveUaDir(projectRoot);
+  recoverAnalysisPublication(uaDir);
   const intermediateDir = join(uaDir, 'intermediate');
   const plan = readJson(join(intermediateDir, 'incremental-plan.json'));
   const patch = readJson(join(intermediateDir, 'fingerprint-patch.json'));
@@ -452,17 +442,12 @@ async function main() {
   }
 
   const graphPath = join(uaDir, 'knowledge-graph.json');
-  const fingerprintPath = join(uaDir, 'fingerprints.json');
   const importMapRefreshPaths = Array.isArray(plan.importMapRefreshPaths)
     ? plan.importMapRefreshPaths
     : [];
 
-  // Rollback material: capture the previous graph before any write below. A
-  // graph save that succeeds while the fingerprint/meta patch below fails must
-  // not leave the NEW graph published with a non-zero exit — the previous
-  // code-lessons sidecar would sit beside a tour it no longer matches.
-  let previousGraph = readJson(graphPath, null);
-  let graphWritten = false;
+  const previousGraph = readJson(graphPath, null);
+  let publishedGraph;
   let publishedAnalysis;
   if (plan.runId) verifySourceSnapshot(projectRoot, scan, plan.headCommit);
 
@@ -479,11 +464,10 @@ async function main() {
       publishedAnalysis = incrementalAnalysisReport(intermediateDir, plan, scan, previousGraph.analysis, refreshedGraph);
       refreshedGraph.analysis = publishedAnalysis;
     }
-    atomicWriteJson(graphPath, validatedGraph({
+    publishedGraph = validatedGraph({
       ...refreshedGraph,
       project: projectMetadata(previousGraph.project, plan, scan),
-    }));
-    graphWritten = true;
+    });
   }
 
   if (plan.action !== 'SKIP') {
@@ -538,44 +522,17 @@ async function main() {
       graph.analysis = publishedAnalysis;
     }
 
-    // Ordering is intentional: a failed graph save must never advance the
-    // structural baseline and hide the failed update from the next run.
-    // Recheck the actual graph being saved, never trust a prior merge report.
     const symbolReport = await validateIncrementalSymbols(projectRoot, { graph, intermediateDir });
     process.stderr.write(`${formatSymbolReport(symbolReport)}\n`);
     if (!symbolReport.ok) throw new Error('Unresolved incremental symbol loss; baseline not advanced');
-    atomicWriteJson(graphPath, validatedGraph(graph));
-    graphWritten = true;
+    publishedGraph = validatedGraph(graph);
   }
 
-  // Snapshot the fingerprint store before patching so a failure below can
-  // restore both the old graph and the old fingerprint baseline. Restoring
-  // fingerprints matters as much as restoring the graph: a stale graph with
-  // fresh fingerprints would make the next run misclassify every change.
-  // The snapshot read happens INSIDE the try: a corrupted store must also
-  // roll the graph back instead of escaping with the new graph published.
-  const fingerprintsExisted = existsSync(fingerprintPath);
-  let fingerprintBackup = null;
-  try {
-    if (fingerprintsExisted) fingerprintBackup = readJson(fingerprintPath);
-    patchFingerprints(uaDir, plan, patch, new Set(publishedAnalysis?.failures.flatMap(failure => failure.filePath ? [failure.filePath] : []) ?? failedPaths));
-    advanceMeta(uaDir, plan, publishedAnalysis?.completedFiles.length ?? scan.totalFiles);
-  } catch (error) {
-    if (graphWritten) {
-      if (previousGraph && Array.isArray(previousGraph.nodes)) {
-        atomicWriteJson(graphPath, previousGraph);
-      }
-      if (fingerprintsExisted && fingerprintBackup && typeof fingerprintBackup === 'object' && !Array.isArray(fingerprintBackup)) {
-        atomicWriteJson(fingerprintPath, fingerprintBackup);
-      } else if (!fingerprintsExisted && existsSync(fingerprintPath)) {
-        // The patch created the store after the graph was written; a failed
-        // run must not leave fresh fingerprints beside a rolled-back graph.
-        rmSync(fingerprintPath);
-      }
-      process.stderr.write('Rolled back knowledge-graph.json and fingerprints.json to their previous state\n');
-    }
-    throw error;
-  }
+  const fingerprints = patchFingerprints(uaDir, plan, patch, new Set(publishedAnalysis?.failures.flatMap(failure => failure.filePath ? [failure.filePath] : []) ?? failedPaths));
+  const meta = advanceMeta(uaDir, plan, publishedAnalysis?.completedFiles.length ?? scan.totalFiles);
+  if (plan.runId) verifySourceSnapshot(projectRoot, scan, plan.headCommit);
+  stageAnalysisPublication(uaDir, { 'knowledge-graph.json': publishedGraph, 'fingerprints.json': fingerprints, 'meta.json': meta });
+  commitAnalysisPublication(uaDir);
   rmSync(join(intermediateDir, 'incremental-baseline.json'), { force: true });
   process.stdout.write(
     `Incremental update finalized: ${plan.action}; status=${publishedAnalysis?.status ?? 'complete'}; analyzedFiles=${publishedAnalysis?.completedFiles.length ?? scan.totalFiles}/${scan.totalFiles}\n`,
