@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:demo": "tsc -b && vite build --config vite.config.demo.ts",
+    "build:cloud": "tsc -b && vite build --base /app/viewer/ --outDir dist-cloud",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

@@ -20,11 +20,14 @@
  * analyzed project. Omitting them preserves the normal /understand paths.
  */
 
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -647,7 +650,24 @@ async function main() {
 
   const outPath = outputPath ?? join(uaDir, 'intermediate', 'batches.json');
   mkdirSync(dirname(outPath), { recursive: true });
+  const runId = randomUUID();
+  if (changedFiles === null && !outputPath && !scanResultValue) {
+    const intermediate = dirname(outPath);
+    const stale = readdirSync(intermediate).filter(name =>
+      /^batch-.*\.json$/.test(name) || name.startsWith('incremental-')
+      || ['phase-failures.json', 'fingerprint-patch.json', 'assembled-graph.json', 'layers.json', 'tour.json', 'tour.normalized.json', 'code-lessons.normalized.json'].includes(name),
+    );
+    if (stale.length) {
+      const archive = join(uaDir, `.trash-analysis-${runId}`);
+      mkdirSync(archive);
+      for (const name of stale) renameSync(join(intermediate, name), join(archive, name));
+    }
+  }
   writeFileSync(outPath, JSON.stringify(output, null, 2), 'utf-8');
+  writeFileSync(join(dirname(outPath), 'analysis-run.json'), JSON.stringify({
+    runId,
+    manifestDigest: createHash('sha256').update(readFileSync(outPath)).digest('hex'),
+  }, null, 2));
   const batchSizes = finalBatches.map(b => b.files.length);
   const maxSize = batchSizes.length ? Math.max(...batchSizes) : 0;
   const minSize = batchSizes.length ? Math.min(...batchSizes) : 0;

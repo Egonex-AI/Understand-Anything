@@ -1261,6 +1261,9 @@ export function summarizeStructureOutput(batch, output) {
     ? output.filesSkipped
     : [];
   const outcomeCounts = output?.analysisOutcomes;
+  const failures = Array.isArray(output?.failures) ? output.failures : [];
+  const failedPaths = new Set(failures.map(failure => failure?.filePath));
+  const attemptedFiles = results.length + failedPaths.size;
   const hasOutcomeCounts = outcomeCounts !== undefined;
   const isCount = (value) => Number.isInteger(value) && value >= 0;
   const structureSucceeded = hasOutcomeCounts
@@ -1292,8 +1295,13 @@ export function summarizeStructureOutput(batch, output) {
     !isCount(callGraphSucceeded) ||
     !isCount(callGraphFailed) ||
     !isCount(callGraphSkipped) ||
-    structureSucceeded + structureFailed !== results.length ||
-    callGraphSucceeded + callGraphFailed + callGraphSkipped !== results.length;
+    structureSucceeded + structureFailed !== attemptedFiles ||
+    callGraphSucceeded + callGraphFailed + callGraphSkipped !== attemptedFiles ||
+    (output.failures !== undefined && (!Array.isArray(output.failures)
+      || failures.some(failure => !failure || !['structure', 'call-graph'].includes(failure.stage)
+        || typeof failure.filePath !== 'string' || !failure.filePath
+        || typeof failure.message !== 'string' || !failure.message)
+      || output.analysisStatus !== (failures.length ? 'partial' : 'complete')));
 
   const pathCounts = new Map();
   const entities = emptyEntityCounts();
@@ -1318,6 +1326,7 @@ export function summarizeStructureOutput(batch, output) {
     }
     pathCounts.set(path, (pathCounts.get(path) ?? 0) + 1);
   }
+  for (const path of failedPaths) pathCounts.set(path, (pathCounts.get(path) ?? 0) + 1);
 
   const accountedExpectedPaths = [...expectedPaths].filter((path) =>
     pathCounts.has(path),
@@ -1335,6 +1344,7 @@ export function summarizeStructureOutput(batch, output) {
     digest: canonicalSha256(output),
     complete:
       !malformed &&
+      failures.length === 0 &&
       structureFailed === 0 &&
       callGraphFailed === 0 &&
       missingStructurePaths === 0 &&
