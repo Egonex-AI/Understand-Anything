@@ -22,7 +22,8 @@ export function readIncrementalFailures(intermediate, plan) {
     if (failure.stage === 'tour' && !plan.rerunTour) throw new Error('Tour was not scheduled');
     return failure;
   });
-  for (const prepared of plan.preparedFailures ?? []) {
+  for (const value of plan.preparedFailures ?? []) {
+    const prepared = AnalysisFailureSchema.parse(value);
     if (!failures.some(failure => failure.stage === prepared.stage && failure.filePath === prepared.filePath
       && failure.message === prepared.message)) throw new Error('Prepared parser failures must retain their original stage and message');
   }

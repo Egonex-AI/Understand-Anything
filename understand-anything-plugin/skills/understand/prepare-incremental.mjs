@@ -427,7 +427,7 @@ function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentS
   }
   return {
     importMap,
-    failures: failures.map(failure => ({ stage: 'structure', filePath: failure.path, message: `Import extraction: ${failure.message}` })),
+    failures: failures.map(failure => ({ stage: 'structure', filePath: failure.path, message: `Import extraction: ${failure.message}`.trim() })),
   };
 }
 
@@ -734,6 +734,7 @@ async function main() {
 
   // Always derive this manifest from the immutable pre-update graph, including
   // on repeated prepare calls after an unsuccessful merge/finalization.
+  const baselinePaths = new Map(baselineGraph.nodes.map(node => [node.id, normalizeRelativePath(node.filePath)]));
   const symbolFiles = filesToReanalyze.map(filePath => {
     const pending = previousAnalysis?.recovery?.find(file => file.filePath === filePath);
     if (pending) return pending;
@@ -743,7 +744,7 @@ async function main() {
       filePath,
       sourceCommit: baseCommit,
       dependentFiles: sorted(baselineGraph.edges.filter(edge => edge.type !== 'imports' && ids.has(edge.target) && !ids.has(edge.source))
-        .map(edge => baselineGraph.nodes.find(node => node.id === edge.source)?.filePath)
+        .map(edge => baselinePaths.get(edge.source))
         .filter(path => currentInventorySet.has(path))),
       nodes,
       edges: baselineGraph.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),

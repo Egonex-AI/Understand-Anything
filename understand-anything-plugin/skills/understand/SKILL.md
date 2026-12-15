@@ -823,11 +823,8 @@ Pass these parameters in the dispatch prompt:
 
 5. **If `issues` array is non-empty:**
    - Review the `issues` list
-   - Apply automated fixes where possible:
-     - Remove edges with dangling references
-     - Fill missing required fields with sensible defaults (e.g., empty `tags` -> `["untagged"]`, empty `summary` -> `"No summary available"`)
-     - Remove nodes with invalid types
-   - Re-run the final graph validation after automated fixes
+   - Correct the candidate using source evidence and the current run's valid batch results. Preserve required file and symbol coverage; summaries and relationships must describe the source.
+   - Re-run `validate-review.mjs` with the same validation mode after corrections.
    - If issues remain, stop before publication and report them. Preserve intermediate results for diagnosis; keep the published graph and baseline unchanged.
 
 6. **If `issues` array is empty:** Proceed to Phase 7.
