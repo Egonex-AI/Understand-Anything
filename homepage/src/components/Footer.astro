@@ -46,7 +46,9 @@ const ext = (href: string) => href.startsWith('http');
         <div class="col">
           <span class="h">{c.h}</span>
           {c.links.map(([label, href]) => (
-            <a href={href} {...(ext(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{label}</a>
+            <a href={href} {...(ext(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
+              {label === 'Sign in' ? (<><span class="when-out">Sign in</span><span class="when-in">Workspaces</span></>) : label}
+            </a>
           ))}
         </div>
       ))}
