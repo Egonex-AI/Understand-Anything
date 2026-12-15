@@ -33,7 +33,8 @@ function assertSamePaths(expected, actual, label) {
 
 export function assertFileCoverage(nodes, expected, label) {
   if (!Array.isArray(nodes)) throw new Error(`${label}: nodes must be an array`);
-  const covered = nodes.filter(node => wholeFileTypes.has(node?.type) && typeof node.filePath === 'string').map(node => node.filePath);
+  const covered = nodes.filter(node => wholeFileTypes.has(node?.type)
+    && typeof node.filePath === 'string' && node.id === `${node.type}:${node.filePath}`).map(node => node.filePath);
   assertSamePaths(expected, covered, `${label}: whole-file coverage`);
 }
 
