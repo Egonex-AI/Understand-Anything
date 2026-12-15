@@ -48,8 +48,9 @@ function fixture() {
   return { root, ua, inter, graph, manifest, scan };
 }
 
-afterEach(() => {
+afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  await new Promise(resolve => setImmediate(resolve));
 });
 
 function expectUnpublished(fixture) {
@@ -70,6 +71,41 @@ function failSecondBatch(f) {
 }
 
 describe('full analysis publication contract', { timeout: 30_000 }, () => {
+  it('retains successful files within a partially failed batch', () => {
+    const f = fixture();
+    f.manifest.batches[0].files.push(...f.manifest.batches[1].files);
+    f.manifest.batches.pop();
+    f.manifest.totalBatches = 1;
+    save(join(f.inter, 'batches.json'), f.manifest);
+    saveRun(f.inter);
+    rmSync(join(f.inter, 'batch-2.json'));
+    rmSync(join(f.inter, 'batch-2.complete.json'));
+    save(join(f.inter, 'failures.json'), [{ stage: 'structure', filePath: 'b.ts', message: 'Parser failed' }]);
+    expect(run('complete-batch.mjs', f.root, '1', '1', join(f.inter, 'failures.json')).status).toBe(0);
+    f.graph.nodes = [node('a.ts')];
+    save(join(f.inter, 'assembled-graph.json'), f.graph);
+    expect(run('finalize-full.mjs', f.root).status).toBe(0);
+    expect(read(join(f.ua, 'knowledge-graph.json')).analysis.completedFiles).toEqual(['a.ts']);
+  });
+
+  it('persists a failed review and clears only the review failure after recovery', () => {
+    const f = fixture();
+    failSecondBatch(f);
+    expect(run('finalize-full.mjs', f.root).status).toBe(0);
+    const before = read(join(f.ua, 'knowledge-graph.json'));
+    const baseline = readFileSync(join(f.ua, 'fingerprints.json'), 'utf8');
+    save(join(f.inter, 'assembled-graph.json'), { nodes: 'invalid review output' });
+    const failed = run('finalize-review.mjs', f.root, '--failure', 'Reviewer timed out');
+    expect(failed.status, failed.stderr).toBe(0);
+    const reviewed = read(join(f.ua, 'knowledge-graph.json'));
+    expect(reviewed.nodes).toEqual(before.nodes);
+    expect(reviewed.analysis.failures.map(item => item.stage)).toEqual(['file-analysis', 'review']);
+    save(join(f.inter, 'assembled-graph.json'), reviewed);
+    expect(run('finalize-review.mjs', f.root).status).toBe(0);
+    expect(read(join(f.ua, 'knowledge-graph.json')).analysis).toEqual(before.analysis);
+    expect(readFileSync(join(f.ua, 'fingerprints.json'), 'utf8')).toBe(baseline);
+  });
+
   it('publishes successful batches with durable failures and fingerprints only for completed files', () => {
     const f = fixture();
     failSecondBatch(f);
