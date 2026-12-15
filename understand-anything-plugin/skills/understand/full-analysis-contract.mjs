@@ -124,7 +124,7 @@ export function validateFullAnalysis(projectRoot, graph) {
   const { intermediate, manifest, batchIds, files } = input;
   const failures = [];
   for (const name of readdirSync(intermediate).filter(name => name.startsWith('batch-') && name.endsWith('.json'))) {
-    const match = /^batch-(\d+)(?:-part-\d+|\.complete)?\.json$/.exec(name);
+    const match = /^batch-([1-9]\d*)(?:-part-[1-9]\d*|\.complete)?\.json$/.exec(name);
     if (!match || !batchIds.has(Number(match[1]))) throw new Error(`Unexpected batch output: ${name}`);
   }
   for (const batch of manifest.batches) {
@@ -165,6 +165,7 @@ export function verifySourceSnapshot(projectRoot, scan, commit) {
   if (currentScan.failures.length || currentScan.contentDigest !== scan.contentDigest) {
     throw new Error('Source inventory changed since analysis; graph baseline not published');
   }
+  assertSamePaths(pathsFrom(currentScan.files, 'publication scan'), pathsFrom(scan.files, 'analysis scan'), 'Scan inventory');
   if (commit && execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectRoot, encoding: 'utf8' }).trim() !== commit) {
     throw new Error('Graph commit no longer matches HEAD; rerun analysis');
   }

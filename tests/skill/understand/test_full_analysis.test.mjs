@@ -254,6 +254,31 @@ describe('full analysis publication contract', { timeout: 30_000 }, () => {
     expect(expectUnpublished(f).stderr).toContain('output changed after completion');
   });
 
+  it.each(['batch-01.json', 'batch-01-part-2.json', 'batch-1-part-02.json', 'batch-1-part-0.json', 'batch-01.complete.json'])('rejects unreceipted noncanonical output %s', name => {
+    const f = fixture();
+    save(join(f.inter, name), { nodes: [{ ...node('a.ts'), summary: 'Unverified output' }], edges: [] });
+    const result = merge(f.root);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`Unexpected batch output: ${name}`);
+    expect(expectUnpublished(f).stderr).toContain(`Unexpected batch output: ${name}`);
+  });
+
+  it('rejects an omitted scan path even when the original content digest is retained', () => {
+    const f = fixture();
+    f.scan.files = f.scan.files.filter(file => file.path !== 'b.ts');
+    f.scan.totalFiles = 1;
+    save(join(f.inter, 'scan-result.json'), f.scan);
+    f.manifest.batches.pop();
+    f.manifest.totalBatches = 1;
+    save(join(f.inter, 'batches.json'), f.manifest);
+    saveRun(f.inter);
+    rmSync(join(f.inter, 'batch-2.json'));
+    rmSync(join(f.inter, 'batch-2.complete.json'));
+    f.graph.nodes.pop();
+    save(join(f.inter, 'assembled-graph.json'), f.graph);
+    expect(expectUnpublished(f).stderr).toContain('Scan inventory: missing [b.ts]');
+  });
+
   it('rejects a missing last part even when its whole-file node is in the first part', () => {
     const f = fixture();
     rmSync(join(f.inter, 'batch-1.json'));
