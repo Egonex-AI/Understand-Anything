@@ -41,7 +41,7 @@ const {
           var utm = keys.filter(function (k) { return q.get(k[0]); });
           var ref = '';
           try { var h = new URL(document.referrer).hostname; if (h && h !== location.hostname) ref = h; } catch (e) {}
-          if (prev && (prev.get('s') || prev.get('c') || !utm.length)) return;
+          if (prev && (keys.some(function (k) { return prev.get(k[1]); }) || !utm.length)) return;
           if (!utm.length && !ref) return;
           var v = new URLSearchParams();
           utm.forEach(function (k) { v.set(k[1], q.get(k[0]).slice(0, 100)); });
