@@ -361,6 +361,8 @@ For each batch, dispatch a subagent using the `file-analyzer` agent definition (
 
 Dispatch prompt template (fill in batch-specific values from `batches.json[i]`):
 
+Include the `Full analysis completion` line only for full-analysis dispatches. Omit it from incremental and symbol-retry prompts; explicitly identify those dispatches as incremental so the analyzer uses per-file failures and symbol validation.
+
 > Analyze these files and produce GraphNode and GraphEdge objects.
 > Project root: `$PROJECT_ROOT`
 > Project: `<projectName>`
@@ -417,7 +419,7 @@ Include the script's warnings in `$PHASE_WARNINGS` for the reviewer.
 
 `prepare-incremental.mjs` has already refreshed the complete file inventory and `importMap`, written the exact analyzer list, and pruned changed/deleted paths from the old graph into `batch-existing.json`.
 
-1. If `filesToReanalyze` is non-empty, dispatch file-analyzer only for the batches from the incremental `batches.json`, using the same prompt template as the full path. Include `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
+1. If `filesToAnalyze` is non-empty, dispatch file-analyzer only for the batches from the incremental `batches.json`, using the prompt template with the `Full analysis completion` line omitted. Label the dispatch incremental. Include `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
 2. If `filesToReanalyze` is empty, dispatch no agent and create no new batch file.
    After one retry, record each unresolved file with `node "<SKILL_DIR>/record-incremental-failure.mjs" "$PROJECT_ROOT" file-analysis "<actual failure reason>" "<filePath>"` (use `structure` or `call-graph` for extraction failures). Remove that file's nodes and incident edges from current batch outputs, retaining successful files. These records belong to the prepared run. Do not call `complete-batch.mjs` for incremental batches.
 3. Run the merge script in both cases:
@@ -448,7 +450,7 @@ When the report has `unresolvedFiles`, prepare exactly one repair:
 node "<SKILL_DIR>/prepare-symbol-retry.mjs" "$PROJECT_ROOT"
 ```
 
-This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the normal file-analyzer prompt and output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
+This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the file-analyzer prompt with the `Full analysis completion` line omitted and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
 
 If repair preparation fails, stop and retain diagnostics. If the repair dispatch or second symbol check still cannot account for a file, record that file with `record-incremental-failure.mjs`, including the unresolved IDs and reason. Remove all of that file's nodes and incident edges from the current batches, then merge the retained successful results. The published analysis report marks the omitted file as pending; it receives no analyzed fingerprint. Never concatenate old nodes or old semantic edges into the candidate to satisfy the gate. Other merge failures without eligible unresolved files stop immediately. On success, continue to the applicable architecture/tour phases.
 
@@ -903,8 +905,8 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
 | `config` | Configuration file (YAML, JSON, TOML, env) | `config:<relative-path>` |
 | `document` | Documentation file (Markdown, RST, TXT) | `document:<relative-path>` |
 | `service` | Deployable service definition (Dockerfile, K8s) | `service:<relative-path>` |
-| `table` | Database table or migration | `table:<relative-path>:<table-name>` |
-| `endpoint` | API endpoint or route definition | `endpoint:<relative-path>:<endpoint-name>` |
+| `table` | SQL file; named tables are children | Whole file: `table:<relative-path>`; child: `table:<relative-path>:<table-name>` |
+| `endpoint` | API specification file; named endpoints are children | Whole file: `endpoint:<relative-path>`; child: `endpoint:<relative-path>:<endpoint-name>` |
 | `pipeline` | CI/CD pipeline configuration | `pipeline:<relative-path>` |
 | `schema` | Schema definition (GraphQL, Protobuf, Prisma) | `schema:<relative-path>` |
 | `resource` | Infrastructure resource (Terraform, CloudFormation) | `resource:<relative-path>` |

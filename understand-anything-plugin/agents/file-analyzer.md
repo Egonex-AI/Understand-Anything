@@ -327,13 +327,17 @@ You MUST use these exact prefixes for node IDs:
 | Config | `config:<relative-path>` | `config:tsconfig.json` |
 | Document | `document:<relative-path>` | `document:README.md` |
 | Service | `service:<relative-path>` | `service:Dockerfile` |
-| Table | `table:<relative-path>:<table-name>` | `table:migrations/001.sql:users` |
-| Endpoint | `endpoint:<relative-path>:<endpoint-name>` | `endpoint:api/openapi.yaml:/users` |
+| SQL whole file | `table:<relative-path>` | `table:migrations/001.sql` |
+| Named table | `table:<relative-path>:<table-name>` | `table:migrations/001.sql:users` |
+| API specification whole file | `endpoint:<relative-path>` | `endpoint:api/openapi.yaml` |
+| Named endpoint | `endpoint:<relative-path>:<endpoint-name>` | `endpoint:api/openapi.yaml:/users` |
 | Pipeline | `pipeline:<relative-path>` | `pipeline:.github/workflows/ci.yml` |
 | Schema | `schema:<relative-path>` | `schema:schema.graphql` |
 | Resource | `resource:<relative-path>` | `resource:main.tf` |
 
 **Scope restriction:** Only produce node types listed above. The `module:` and `concept:` node types are reserved for higher-level analysis and MUST NOT be created by this agent.
+
+Every completed file requires exactly one canonical whole-file node with ID `<type>:<relative-path>` and matching `filePath`, including SQL and OpenAPI files. Emit named tables/endpoints as separate child nodes with the same `filePath` and a `contains` edge from their whole-file node. A named child alone does not account for file coverage.
 
 > **WARNING:** Node IDs MUST use the exact prefix formats shown above. Do NOT prefix IDs with the project name (e.g., `my-project:file:src/foo.ts` is WRONG). Do NOT use bare file paths without a type prefix (e.g., `src/foo.ts` is WRONG). Invalid IDs will be auto-corrected during assembly, which may cause unexpected edge rewiring.
 
