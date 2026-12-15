@@ -1,0 +1,128 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveUaDir } from '../../packages/core/dist/index.js';
+
+const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
+export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
+export const fileDigest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+function pathsFrom(files, label) {
+  if (!Array.isArray(files)) throw new Error(`${label}: files must be an array`);
+  const paths = files.map(file => file?.path);
+  for (const path of paths) {
+    if (typeof path !== 'string' || !path || path === '.' || path === '..' || posix.isAbsolute(path) || posix.normalize(path) !== path || path.startsWith('../')) {
+      throw new Error(`${label}: invalid project-relative file path ${JSON.stringify(path)}`);
+    }
+  }
+  if (new Set(paths).size !== paths.length) throw new Error(`${label}: duplicate file assignments`);
+  return paths;
+}
+
+function assertSamePaths(expected, actual, label) {
+  const expectedSet = new Set(expected);
+  const actualSet = new Set(actual);
+  const missing = expected.filter(path => !actualSet.has(path));
+  const extra = actual.filter(path => !expectedSet.has(path));
+  if (missing.length || extra.length) {
+    throw new Error(`${label}: missing [${missing.join(', ')}]; unexpected [${extra.join(', ')}]`);
+  }
+}
+
+export function assertFileCoverage(nodes, expected, label) {
+  if (!Array.isArray(nodes)) throw new Error(`${label}: nodes must be an array`);
+  const covered = nodes.filter(node => wholeFileTypes.has(node?.type)
+    && typeof node.filePath === 'string' && node.id === `${node.type}:${node.filePath}`).map(node => node.filePath);
+  assertSamePaths(expected, covered, `${label}: whole-file coverage`);
+}
+
+export function readFullManifest(projectRoot) {
+  const intermediate = join(resolveUaDir(projectRoot), 'intermediate');
+  const scan = readJson(join(intermediate, 'scan-result.json'));
+  const manifest = readJson(join(intermediate, 'batches.json'));
+  const run = readJson(join(intermediate, 'analysis-run.json'));
+  if (typeof run.runId !== 'string' || !run.runId || run.manifestDigest !== fileDigest(join(intermediate, 'batches.json'))) {
+    throw new Error('Batch manifest does not match the analysis run; rerun compute-batches');
+  }
+  manifest.runId = run.runId;
+  if (scan.failures?.length) throw new Error('Project scan has unresolved failures');
+  const files = pathsFrom(scan.files, 'scan-result.json');
+  if (files.length === 0 || scan.totalFiles !== files.length) throw new Error('Scan inventory is empty or its file count is inconsistent');
+  if (typeof manifest.runId !== 'string' || !manifest.runId) throw new Error('Batch manifest has no run ID; rerun compute-batches');
+  if (!Array.isArray(manifest.batches) || manifest.totalBatches !== manifest.batches.length) throw new Error('Batch manifest count is inconsistent');
+  const assigned = [];
+  const batchIds = new Set();
+  for (const batch of manifest.batches) {
+    if (!Number.isSafeInteger(batch.batchIndex) || batch.batchIndex < 1 || batchIds.has(batch.batchIndex)) throw new Error('Batch manifest has invalid or duplicate batch indices');
+    batchIds.add(batch.batchIndex);
+    const batchFiles = pathsFrom(batch.files, `batch ${batch.batchIndex}`);
+    if (batchFiles.length === 0) throw new Error(`batch ${batch.batchIndex}: no files assigned`);
+    assigned.push(...batchFiles);
+  }
+  if (new Set(assigned).size !== assigned.length) throw new Error('Batch manifest assigns a file more than once');
+  assertSamePaths(files, assigned, 'Batch manifest inventory');
+  return { intermediate, scan, manifest, files, batchIds };
+}
+
+export function readBatchOutput(intermediate, batch, partCount) {
+  if (!Number.isSafeInteger(partCount) || partCount < 1) throw new Error(`batch ${batch.batchIndex}: invalid part count`);
+  const prefix = `batch-${batch.batchIndex}`;
+  const present = readdirSync(intermediate).filter(name => name === `${prefix}.json` || name.startsWith(`${prefix}-part-`));
+  if (partCount > present.length) {
+    const existing = new Set(present);
+    let missingPart = 1;
+    while (existing.has(`${prefix}-part-${missingPart}.json`)) missingPart += 1;
+    throw new Error(`batch ${batch.batchIndex}: output parts: missing [${prefix}-part-${missingPart}.json]; expected ${partCount}, found ${present.length}`);
+  }
+  const names = partCount === 1 && present.includes(`${prefix}.json`)
+    ? [`${prefix}.json`]
+    : Array.from({ length: partCount }, (_, index) => `${prefix}-part-${index + 1}.json`);
+  assertSamePaths(names, present, `batch ${batch.batchIndex}: output parts`);
+  const nodes = [];
+  const parts = names.map(name => {
+    const path = join(intermediate, name);
+    const output = readJson(path);
+    if (!Array.isArray(output.nodes) || !Array.isArray(output.edges)) throw new Error(`${name}: nodes and edges must be arrays`);
+    nodes.push(...output.nodes);
+    return { name, sha256: fileDigest(path) };
+  });
+  assertFileCoverage(nodes, pathsFrom(batch.files, prefix), prefix);
+  return parts;
+}
+
+export function validateFullAnalysis(projectRoot, graph) {
+  const input = readFullManifest(projectRoot);
+  const { intermediate, manifest, batchIds, files } = input;
+  for (const name of readdirSync(intermediate).filter(name => name.startsWith('batch-') && name.endsWith('.json'))) {
+    const match = /^batch-(\d+)(?:-part-\d+|\.complete)?\.json$/.exec(name);
+    if (!match || !batchIds.has(Number(match[1]))) throw new Error(`Unexpected batch output: ${name}`);
+  }
+  for (const batch of manifest.batches) {
+    const receipt = readJson(join(intermediate, `batch-${batch.batchIndex}.complete.json`));
+    if (receipt.runId !== manifest.runId || receipt.batchIndex !== batch.batchIndex) throw new Error(`batch ${batch.batchIndex}: completion receipt belongs to a different run`);
+    const parts = readBatchOutput(intermediate, batch, receipt.partCount);
+    if (JSON.stringify(parts) !== JSON.stringify(receipt.parts)) throw new Error(`batch ${batch.batchIndex}: output changed after completion`);
+  }
+  if (graph !== undefined) assertFileCoverage(graph.nodes, files, 'assembled graph');
+  return input;
+}
+
+export function verifySourceSnapshot(projectRoot, scan, commit) {
+  if (typeof scan.contentDigest !== 'string' || !Array.isArray(scan.excludePatterns) || scan.excludeAnalysisData !== true) {
+    throw new Error('Scan snapshot is incomplete; rerun project-scanner with --exclude-analysis-data');
+  }
+  const verificationPath = join(resolveUaDir(projectRoot), 'intermediate', 'publication-scan.json');
+  const scanArgs = [join(dirname(fileURLToPath(import.meta.url)), 'scan-project.mjs'), projectRoot, verificationPath, '--exclude-analysis-data'];
+  if (scan.excludePatterns.length) scanArgs.push('--exclude', scan.excludePatterns.join(','));
+  execFileSync(process.execPath, scanArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const currentScan = readJson(verificationPath);
+  if (currentScan.failures.length || currentScan.contentDigest !== scan.contentDigest) {
+    throw new Error('Source inventory changed since analysis; graph baseline not published');
+  }
+  if (commit && execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectRoot, encoding: 'utf8' }).trim() !== commit) {
+    throw new Error('Graph commit no longer matches HEAD; rerun analysis');
+  }
+  return pathsFrom(currentScan.files, 'publication scan');
+}

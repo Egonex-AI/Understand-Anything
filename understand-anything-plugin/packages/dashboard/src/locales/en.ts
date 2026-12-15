@@ -225,8 +225,6 @@ export const en = {
   },
   search: {
     placeholder: "Search nodes by name, summary, or tags...",
-    fuzzy: "Fuzzy",
-    semantic: "Semantic",
     result: "result",
   },
   export: {

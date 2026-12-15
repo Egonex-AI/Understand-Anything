@@ -225,8 +225,6 @@ export const ko = {
   },
   search: {
     placeholder: "노드 이름, 요약, 태그로 검색...",
-    fuzzy: "퍼지",
-    semantic: "시맨틱",
     result: "결과",
   },
   export: {

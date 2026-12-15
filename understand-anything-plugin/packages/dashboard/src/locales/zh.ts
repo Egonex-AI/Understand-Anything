@@ -225,8 +225,6 @@ export const zh = {
   },
   search: {
     placeholder: "搜索节点名称、摘要或标签...",
-    fuzzy: "模糊",
-    semantic: "语义",
     result: "结果",
   },
   export: {

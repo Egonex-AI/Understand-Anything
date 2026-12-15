@@ -70,8 +70,8 @@ Trỏ `/understand-knowledge` vào một [wiki LLM kiểu Karpathy](https://gist
       <p>Tự động tạo các bài hướng dẫn kiến trúc, được sắp xếp theo phụ thuộc. Học codebase theo đúng thứ tự.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Tìm kiếm Fuzzy & Semantic</h3>
-      <p>Tìm mọi thứ theo tên hoặc theo ý nghĩa. Tìm kiếm "phần nào xử lý auth?" và nhận kết quả phù hợp trên toàn đồ thị.</p>
+      <h3>🔍 Tìm kiếm mờ</h3>
+      <p>Tìm các nút theo tên, mô tả và thẻ. Nhập "auth" để tìm các tệp và hàm liên quan.</p>
     </td>
   </tr>
   <tr>

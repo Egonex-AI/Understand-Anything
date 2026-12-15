@@ -225,8 +225,6 @@ export const zhTW = {
   },
   search: {
     placeholder: "搜尋節點名稱、摘要或標籤...",
-    fuzzy: "模糊",
-    semantic: "語意",
     result: "結果",
   },
   export: {

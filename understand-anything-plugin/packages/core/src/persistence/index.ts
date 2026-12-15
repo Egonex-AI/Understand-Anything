@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, isAbsolute, relative, basename } from "node:path";
 import type { KnowledgeGraph, AnalysisMeta, ProjectConfig } from "../types.js";
 import type { FingerprintStore } from "../fingerprint.js";
-import { validateGraph } from "../schema.js";
+import { validateGraph, type GraphIssue } from "../schema.js";
 
 const UA_DIR = ".ua";
 const LEGACY_UA_DIR = ".understand-anything";
@@ -97,26 +97,38 @@ export function saveGraph(projectRoot: string, graph: KnowledgeGraph): void {
   );
 }
 
-export function loadGraph(
+export class GraphValidationError extends Error {
+  constructor(label: string, public readonly issues: GraphIssue[], fatal?: string) {
+    super(`Invalid ${label}: ${fatal ?? issues.map(issue => issue.message).join('; ')}`);
+    this.name = "GraphValidationError";
+  }
+}
+
+function loadGraphFile(
   projectRoot: string,
+  filename: string,
+  label: string,
   options?: { validate?: boolean },
 ): KnowledgeGraph | null {
-  const filePath = join(resolveUaDir(projectRoot), GRAPH_FILE);
+  const filePath = join(resolveUaDir(projectRoot), filename);
   if (!existsSync(filePath)) return null;
 
   const data = JSON.parse(readFileSync(filePath, "utf-8"));
 
   if (options?.validate !== false) {
     const result = validateGraph(data);
-    if (!result.success) {
-      throw new Error(
-        `Invalid knowledge graph: ${result.fatal ?? "unknown error"}`,
-      );
+    if (!result.success || result.issues.length > 0) {
+      throw new GraphValidationError(label, result.issues, result.fatal);
     }
     return result.data as KnowledgeGraph;
   }
 
   return data as KnowledgeGraph;
+}
+
+/** Load a graph without silently discarding validation diagnostics. */
+export function loadGraph(projectRoot: string, options?: { validate?: boolean }): KnowledgeGraph | null {
+  return loadGraphFile(projectRoot, GRAPH_FILE, "knowledge graph", options);
 }
 
 export function saveMeta(projectRoot: string, meta: AnalysisMeta): void {
@@ -178,20 +190,5 @@ export function loadDomainGraph(
   projectRoot: string,
   options?: { validate?: boolean },
 ): KnowledgeGraph | null {
-  const filePath = join(resolveUaDir(projectRoot), DOMAIN_GRAPH_FILE);
-  if (!existsSync(filePath)) return null;
-
-  const data = JSON.parse(readFileSync(filePath, "utf-8"));
-
-  if (options?.validate !== false) {
-    const result = validateGraph(data);
-    if (!result.success) {
-      throw new Error(
-        `Invalid domain graph: ${result.fatal ?? "unknown error"}`,
-      );
-    }
-    return result.data as KnowledgeGraph;
-  }
-
-  return data as KnowledgeGraph;
+  return loadGraphFile(projectRoot, DOMAIN_GRAPH_FILE, "domain graph", options);
 }

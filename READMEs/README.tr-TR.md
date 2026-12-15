@@ -70,8 +70,8 @@ Alan görünümüne geçin ve kodunuzun gerçek iş süreçleriyle nasıl eşle�
       <p>Bağımlılığa göre sıralanmış, mimarinin otomatik oluşturulmuş gözden geçirmeleri. Kod tabanını doğru sırayla öğren.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Bulanık ve Anlamsal Arama</h3>
-      <p>İsme veya anlamına göre her şeyi bul. "Kimlik doğrulamayı hangi parçalar yönetiyor?" ara ve grafik boyunca ilgili sonuçları al.</p>
+      <h3>🔍 Bulanık Arama</h3>
+      <p>Grafik düğümlerini ad, açıklama ve etiketlere göre ara. İlgili dosya ve işlevleri bulmak için "auth" yaz.</p>
     </td>
   </tr>
   <tr>

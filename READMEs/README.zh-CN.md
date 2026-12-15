@@ -69,8 +69,8 @@ Understand Anything 是一个 [Claude Code Plugin](https://code.claude.com/docs/
       <p>自动生成架构学习路径，按依赖顺序学习。</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 语义搜索</h3>
-      <p>支持模糊搜索 + 语义搜索，例如搜索"哪些部分处理身份验证？"即可在整个图中获取相关结果。</p>
+      <h3>🔍 模糊搜索</h3>
+      <p>通过名称、描述和标签查找图谱节点，例如搜索“auth”来定位相关文件和函数。</p>
     </td>
   </tr>
   <tr>

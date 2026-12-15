@@ -225,8 +225,6 @@ export const vi = {
   },
   search: {
     placeholder: "Tìm node theo tên, tóm tắt hoặc thẻ...",
-    fuzzy: "Fuzzy",
-    semantic: "Ngữ nghĩa",
     result: "kết quả",
   },
   export: {

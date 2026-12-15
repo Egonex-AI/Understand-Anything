@@ -225,8 +225,6 @@ export const ru = {
   },
   search: {
     placeholder: "Поиск узлов по имени, описанию или тегам...",
-    fuzzy: "Нечёткий",
-    semantic: "Семантический",
     result: "результат",
   },
   export: {

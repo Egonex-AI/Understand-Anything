@@ -2,7 +2,7 @@
 
 Incrementally update the knowledge graph after a commit. Do not ask the user for confirmation.
 
-**Cost rule:** deletion-only, ignored-only, generated-artifact-only, and cosmetic-only updates dispatch no LLM agent. Local structural updates dispatch file-analyzer only for the current files that actually changed structurally. Whole-graph architecture/tour agents run only when the prepared plan requests them.
+**Analysis rule:** every content change in the analysis inventory requires file-analyzer, including implementation and comment edits with unchanged signatures. Deletion-only, ignored-only, and generated-artifact-only updates need no file-analyzer. Whole-graph architecture/tour agents run when the prepared plan requests them.
 
 ## Phase 0 — Pre-flight and deterministic preparation
 
@@ -13,7 +13,7 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    ```
 
 2. Require `$UA_DIR/knowledge-graph.json` and `$UA_DIR/meta.json`. If either is missing, report that `/understand` must create a baseline and **STOP**.
-3. Read `gitCommitHash` from meta as `$LAST_COMMIT_HASH`; get `$HEAD_COMMIT` with `git rev-parse HEAD`. If they match, report that the graph is current and **STOP**.
+3. Read `analysisPolicy` from `$UA_DIR/fingerprints.json`. If the file or field is missing, or its value is not `content-v1`, invoke `/understand --full` to rebuild the baseline and stop this incremental path. Otherwise read `gitCommitHash` from meta as `$LAST_COMMIT_HASH`; get `$HEAD_COMMIT` with `git rev-parse HEAD`. If they match, report that the graph is current and **STOP**.
 4. Resolve `$PLUGIN_ROOT` from `$CLAUDE_PLUGIN_ROOT`, then `$DEVIN_PLUGIN_ROOT`, then the parent of the `hooks/` directory containing this prompt file (the path the hook told you to read — this covers Devin plugin installs, whose agent shell has no plugin-root variable), then `$HOME/.understand-anything-plugin`, validating that it contains `skills/understand/prepare-incremental.mjs`. If it cannot be found, report the error and **STOP** without changing metadata.
 5. Ensure core is built, then run the bundled helper with parameterized arguments:
 
@@ -28,7 +28,7 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
 
    | Action | Required behavior |
    |---|---|
-   | `SKIP` | Run the finalizer below. It advances scan/fingerprint/meta for safe cosmetic or irrelevant changes and intentionally advances nothing for generated-only commits. Report zero tokens spent and **STOP**. |
+   | `SKIP` | Run the finalizer below. It advances scan/fingerprint/meta only when analyzed content is unchanged, and intentionally advances nothing for generated-only commits. Report zero tokens spent and **STOP**. |
    | `PARTIAL_UPDATE` | Continue with targeted analysis. |
    | `ARCHITECTURE_UPDATE` | Continue with targeted analysis, then rerun architecture and tour. |
    | `FULL_UPDATE` | Immediately invoke `/understand --full`; do not patch the incremental baseline. |
@@ -43,7 +43,7 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
 
 ## Phase 1 — Targeted file analysis
 
-Read `filesToReanalyze` from the plan. It never contains deleted, ignored, cosmetic, or generated-artifact paths.
+Read `filesToReanalyze` from the plan. It includes content and structural changes, and excludes deleted, ignored, and generated-artifact paths.
 
 - If the list is empty, dispatch no agent and create no new batch file. Continue directly to merge; `batch-existing.json` already contains the pruned graph. This covers deletion-only updates at zero token cost.
 - Otherwise compute only changed batches:
@@ -114,7 +114,7 @@ Report:
 
 - action taken;
 - files structurally analyzed;
-- deleted/ignored/cosmetic/generated counts from the plan;
+- deleted/ignored/content/generated counts from the plan;
 - whether architecture/tour ran;
 - output path.
 

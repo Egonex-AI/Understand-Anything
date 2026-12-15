@@ -71,8 +71,8 @@ Point `/understand-knowledge` at a [Karpathy-pattern LLM wiki](https://gist.gith
       <p>Auto-generated walkthroughs of the architecture, ordered by dependency. Learn the codebase in the right order.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Fuzzy & Semantic Search</h3>
-      <p>Find anything by name or by meaning. Search "which parts handle auth?" and get relevant results across the graph.</p>
+      <h3>🔍 Fuzzy Search</h3>
+      <p>Find graph nodes by matching names, descriptions, and tags. Search "auth" to locate relevant files and functions.</p>
     </td>
   </tr>
   <tr>

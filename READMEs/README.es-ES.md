@@ -69,8 +69,8 @@ Apunta `/understand-knowledge` a un [wiki LLM con patrón Karpathy](https://gist
       <p>Recorridos generados automáticamente de la arquitectura, ordenados por dependencia. Aprende el código en el orden correcto.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Búsqueda Difusa y Semántica</h3>
-      <p>Encuentra cualquier cosa por nombre o por significado. Busca "¿qué partes manejan la autenticación?" y obtén resultados relevantes en todo el grafo.</p>
+      <h3>🔍 Búsqueda Difusa</h3>
+      <p>Busca nodos por nombre, descripción y etiquetas. Escribe "auth" para localizar archivos y funciones relacionados.</p>
     </td>
   </tr>
   <tr>
