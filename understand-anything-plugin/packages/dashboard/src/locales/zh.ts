@@ -1,4 +1,10 @@
 export const zh = {
+  analysis: {
+    partial: "分析部分完成",
+    coverage: "已完成 {completed}/{expected} 个文件",
+    retry: "再次运行 /understand 可以重试待处理的文件和阶段。已有结果仍可使用。",
+    stages: { "file-analysis": "文件分析", structure: "结构抽取", "call-graph": "调用关系", architecture: "架构分析", tour: "导览生成", review: "图谱复核" },
+  },
   common: {
     loading: "加载项目...",
     computingGraphLayout: "正在计算图布局...",

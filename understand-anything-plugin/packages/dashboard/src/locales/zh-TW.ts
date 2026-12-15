@@ -1,4 +1,10 @@
 export const zhTW = {
+  analysis: {
+    partial: "分析部分完成",
+    coverage: "已完成 {completed}/{expected} 個檔案",
+    retry: "再次執行 /understand 可以重試待處理的檔案和階段。已有結果仍可使用。",
+    stages: { "file-analysis": "檔案分析", structure: "結構擷取", "call-graph": "呼叫關係", architecture: "架構分析", tour: "導覽生成", review: "圖譜複核" },
+  },
   common: {
     loading: "載入專案...",
     computingGraphLayout: "正在計算圖形配置...",

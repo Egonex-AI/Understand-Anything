@@ -1,4 +1,10 @@
 export const vi = {
+  analysis: {
+    partial: "Phân tích hoàn tất một phần",
+    coverage: "Đã hoàn tất {completed}/{expected} tệp",
+    retry: "Chạy lại /understand để thử lại các tệp và giai đoạn chưa hoàn tất. Kết quả đã có vẫn sử dụng được.",
+    stages: { "file-analysis": "Phân tích tệp", structure: "Trích xuất cấu trúc", "call-graph": "Đồ thị lời gọi", architecture: "Kiến trúc", tour: "Hướng dẫn", review: "Đánh giá" },
+  },
   common: {
     loading: "Đang tải dự án...",
     computingGraphLayout: "Đang tính bố cục đồ thị...",
