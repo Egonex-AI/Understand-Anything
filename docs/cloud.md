@@ -9,7 +9,7 @@ Understand Anything is free and open source, and everything runs locally. Unders
 - **MCP for AI agents.** Give Claude Code, Cursor or any MCP client access to every graph in your workspaces, with no local analysis.
 - **Enterprise.** Single sign-on (OpenID Connect), audit log and self-hosting.
 
-Only the graph files in `.understand-anything/` (or `.ua/`) are uploaded. **Source code is never uploaded**; the hosted viewer links each file to your repository instead.
+The command uploads the graph files in `.understand-anything/` (or `.ua/`). The hosted viewer links each file to your repository.
 
 ## Publish a graph
 
@@ -103,7 +103,7 @@ The server offers `list_projects`, `project_overview`, `search_graph` and `expla
 
 | | Free | Pro | Team | Enterprise |
 | --- | --- | --- | --- | --- |
-| Price | $0 | $5 / month, or $48 / year | $10 per member / month, or $96 / year | Custom |
+| Price | $0 | $5 / month, or $48 / year | $10 per member / month, or $96 per member / year | Custom |
 | Public graphs | ✓ | ✓ | ✓ | ✓ |
 | Private graphs | | ✓ | ✓ | ✓ |
 | Team workspace, roles | | | ✓ | ✓ |
