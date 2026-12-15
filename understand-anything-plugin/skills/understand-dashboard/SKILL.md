@@ -154,6 +154,8 @@ Start the Understand Anything dashboard to visualize the knowledge graph for the
    ```
    **Important:** Always include the `?token=` parameter in the URL you share. If you omit it, the user will be blocked by the token gate and have to manually find the token in the terminal output.
 
+   Then run `node "$PLUGIN_ROOT/hooks/update-check.mjs"`. If it prints a line (a newer Understand Anything release is available), add it after the report, keeping version numbers, commands and links unchanged. It prints nothing otherwise; never report its silence as an error.
+
 ## Notes
 
 - The fast path (step 4) downloads a version-pinned, self-contained viewer from the GitHub release — nothing is installed into the plugin directory and no build runs
