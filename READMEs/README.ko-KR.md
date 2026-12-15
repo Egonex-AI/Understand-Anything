@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/logo.svg" width="88" height="88" alt="Understand Anything logo" />
+</p>
+
 <h1 align="center">Understand Anything</h1>
 <p align="center">
   <strong>모든 코드베이스, 지식 베이스 또는 문서를 탐색, 검색, 질문할 수 있는 인터랙티브 지식 그래프로 변환합니다.</strong>

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" width="88" height="88" alt="Understand Anything logo" />
+</p>
+
 <h1 align="center">Understand Anything</h1>
 
 <p align="center">
