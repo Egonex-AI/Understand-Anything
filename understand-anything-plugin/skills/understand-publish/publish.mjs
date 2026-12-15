@@ -51,7 +51,9 @@ function saveCreds(all) {
   writeFileSync(credFile, JSON.stringify(all, null, 2));
   try {
     chmodSync(credFile, 0o600);
-  } catch {}
+  } catch {
+    // Some filesystems (e.g. Windows) do not support POSIX modes.
+  }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -110,7 +112,9 @@ function tryOpen(url) {
   const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
   try {
     execFileSync(cmd, argv, { stdio: "ignore", timeout: 3000 });
-  } catch {}
+  } catch {
+    // No browser available; the link is already printed.
+  }
 }
 
 function git(dir, ...a) {
