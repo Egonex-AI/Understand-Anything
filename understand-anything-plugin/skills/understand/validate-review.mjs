@@ -1,6 +1,6 @@
 import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
+import { assertPublicationComplete, resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
 import { assertFileCoverage, readJson, validateFullAnalysis, verifySourceSnapshot } from './full-analysis-contract.mjs';
 
 const [argument, mode] = process.argv.slice(2);
@@ -9,6 +9,7 @@ if (!argument || !['full', 'published'].includes(mode) || process.argv.length !=
 }
 const root = realpathSync(argument);
 const uaDir = resolveUaDir(root);
+assertPublicationComplete(uaDir);
 const intermediate = join(uaDir, 'intermediate');
 const candidate = readJson(join(intermediate, 'assembled-graph.json'));
 const scan = readJson(join(intermediate, 'scan-result.json'));
@@ -25,7 +26,7 @@ if (mode === 'full') {
   }
   analysis = validation.data.analysis;
 }
-const inventory = verifySourceSnapshot(root, scan, candidate.project?.gitCommitHash);
+const inventory = verifySourceSnapshot(root, scan, candidate.project?.gitCommitHash, { allowAdvancedHead: mode === 'published' });
 const completed = analysis?.completedFiles ?? inventory;
 if (!completed.length) throw new Error('No files completed analysis');
 if (analysis && JSON.stringify([...analysis.expectedFiles].sort()) !== JSON.stringify([...inventory].sort())) {

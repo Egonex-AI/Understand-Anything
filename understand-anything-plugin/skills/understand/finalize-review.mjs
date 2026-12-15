@@ -1,13 +1,14 @@
 import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { contentHash, FINGERPRINT_ANALYSIS_POLICY, resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
+import { contentHash, FINGERPRINT_ANALYSIS_POLICY, recoverAnalysisPublication, resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
 import { assertFileCoverage, readJson, verifySourceSnapshot } from './full-analysis-contract.mjs';
 
 const [argument, flag, failureMessage] = process.argv.slice(2);
 if (!argument || (process.argv.length !== 3 && !(process.argv.length === 5 && flag === '--failure' && failureMessage?.trim()))) throw new Error('Usage: node finalize-review.mjs <projectRoot> [--failure <message>]');
 const root = realpathSync(argument);
 const uaDir = resolveUaDir(root);
+recoverAnalysisPublication(uaDir);
 const intermediate = join(uaDir, 'intermediate');
 const previous = readJson(join(uaDir, 'knowledge-graph.json'));
 const fingerprints = readJson(join(uaDir, 'fingerprints.json'));
@@ -27,7 +28,8 @@ const commit = previous.project.gitCommitHash;
 if (graph.project.gitCommitHash !== commit || fingerprints.gitCommitHash !== commit) {
   throw new Error('Reviewed graph does not match the published analysis baseline');
 }
-const inventory = verifySourceSnapshot(root, readJson(join(intermediate, 'scan-result.json')), commit);
+const scan = readJson(join(intermediate, 'scan-result.json'));
+const inventory = verifySourceSnapshot(root, scan, commit, { allowAdvancedHead: true });
 const files = previous.analysis?.completedFiles ?? inventory;
 if (previous.analysis && JSON.stringify([...previous.analysis.expectedFiles].sort()) !== JSON.stringify([...inventory].sort())) {
   throw new Error('Reviewed analysis inventory does not match the current source');
@@ -37,7 +39,7 @@ const failed = new Set(previous.analysis?.failures.flatMap(failure => failure.fi
 if (graph.nodes.some(node => failed.has(node.filePath))) throw new Error('Review cannot introduce nodes for failed files');
 if (Object.keys(fingerprints.files).length !== files.length) throw new Error('Published fingerprint inventory is incomplete');
 for (const path of files) {
-  if (fingerprints.files[path]?.contentHash !== contentHash(readFileSync(join(root, path), 'utf8'))) {
+  if (fingerprints.files[path]?.contentHash !== contentHash(readFileSync(join(root, path)))) {
     throw new Error(`Published fingerprint does not match source: ${path}`);
   }
 }
@@ -50,6 +52,7 @@ if (graph.analysis) {
   graph.analysis.status = graph.analysis.failures.length ? 'partial' : 'complete';
 }
 // 复核只更新图谱，已发布的分析基线保持不变。
+verifySourceSnapshot(root, scan, commit, { allowAdvancedHead: true });
 const staged = join(intermediate, `knowledge-graph.review-${process.pid}.json`);
 writeFileSync(staged, JSON.stringify(graph, null, 2));
 renameSync(staged, join(uaDir, 'knowledge-graph.json'));

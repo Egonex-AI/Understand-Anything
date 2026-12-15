@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveUaDir } from '../../packages/core/dist/index.js';
+import { createIgnoreFilter, resolveUaDir } from '../../packages/core/dist/index.js';
 import { AnalysisReportSchema, AnalysisFailureSchema } from '../../packages/core/dist/schema.js';
 
 const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
@@ -153,7 +153,7 @@ export function validateFullAnalysis(projectRoot, graph) {
   return { ...input, analysis };
 }
 
-export function verifySourceSnapshot(projectRoot, scan, commit) {
+export function verifySourceSnapshot(projectRoot, scan, commit, { allowAdvancedHead = false } = {}) {
   if (typeof scan.contentDigest !== 'string' || !Array.isArray(scan.excludePatterns) || scan.excludeAnalysisData !== true) {
     throw new Error('Scan snapshot is incomplete; rerun project-scanner with --exclude-analysis-data');
   }
@@ -166,8 +166,18 @@ export function verifySourceSnapshot(projectRoot, scan, commit) {
     throw new Error('Source inventory changed since analysis; graph baseline not published');
   }
   assertSamePaths(pathsFrom(currentScan.files, 'publication scan'), pathsFrom(scan.files, 'analysis scan'), 'Scan inventory');
-  if (commit && execFileSync('git', ['rev-parse', 'HEAD'], { cwd: projectRoot, encoding: 'utf8' }).trim() !== commit) {
-    throw new Error('Graph commit no longer matches HEAD; rerun analysis');
+  if (commit) {
+    const git = args => execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8' });
+    if (!allowAdvancedHead && git(['rev-parse', 'HEAD']).trim() !== commit) {
+      throw new Error('Graph commit no longer matches HEAD; rerun analysis');
+    }
+    const ignore = createIgnoreFilter(projectRoot, scan.excludePatterns);
+    const dirty = new Set([
+      ...git(['diff', 'HEAD', '--name-only', '-z', '--relative', '--', '.']).split('\0'),
+      ...git(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']).split('\0'),
+    ].filter(path => path && !['.ua', '.understand-anything'].includes(path.split('/')[0])
+      && (['.gitignore', '.understandignore'].includes(path.split('/').at(-1)) || !ignore.isIgnored(path))));
+    if (dirty.size) throw new Error(`Working tree has relevant uncommitted changes: ${[...dirty].join(', ')}; graph baseline not published`);
   }
   return pathsFrom(currentScan.files, 'publication scan');
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -9,6 +9,21 @@ const skill = resolve('understand-anything-plugin/skills/understand');
 const roots = [];
 const save = (path, value) => writeFileSync(path, JSON.stringify(value));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
+function git(root, ...args) {
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr);
+  return result.stdout.trim();
+}
+function trackFixture(f) {
+  git(f.root, 'init', '-b', 'main');
+  git(f.root, 'config', 'user.email', 'test@example.com');
+  git(f.root, 'config', 'user.name', 'Test');
+  git(f.root, 'config', 'core.autocrlf', 'false');
+  git(f.root, 'add', 'a.ts', 'b.ts');
+  git(f.root, 'commit', '-m', 'source baseline');
+  f.graph.project.gitCommitHash = git(f.root, 'rev-parse', 'HEAD');
+  save(join(f.inter, 'assembled-graph.json'), f.graph);
+}
 function saveRun(inter, runId = 'analysis-run') {
   save(join(inter, 'analysis-run.json'), { runId, manifestDigest: createHash('sha256').update(readFileSync(join(inter, 'batches.json'))).digest('hex') });
 }
@@ -81,6 +96,57 @@ function failSecondBatch(f) {
 }
 
 describe('full analysis publication contract', { timeout: 30_000 }, () => {
+  it('rejects a stable dirty source snapshot as a Git baseline', () => {
+    const f = fixture();
+    trackFixture(f);
+    writeFileSync(join(f.root, 'a.ts'), 'export const a = 99;\n');
+    expect(run('scan-project.mjs', f.root, join(f.inter, 'scan-result.json'), '--exclude-analysis-data').status).toBe(0);
+    expect(expectUnpublished(f).stderr).toContain('Working tree has relevant uncommitted changes');
+  });
+
+  it('rechecks the source after the initial publication scan', async () => {
+    const f = fixture();
+    let changed = false;
+    const watcher = watch(f.inter, (_event, name) => {
+      if (String(name) === 'publication-scan.json' && !changed) {
+        changed = true;
+        writeFileSync(join(f.root, 'a.ts'), 'export const a = 99;\n');
+      }
+    });
+    const result = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [join(skill, 'finalize-full.mjs'), f.root]);
+      let stderr = '';
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      child.on('error', reject);
+      child.on('close', status => { watcher.close(); resolve({ status, stderr }); });
+    });
+    expect(changed).toBe(true);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Source inventory changed');
+    for (const name of ['knowledge-graph.json', 'fingerprints.json', 'meta.json']) expect(read(join(f.ua, name))).toEqual({ previous: name });
+  });
+
+  it('reviews an unchanged source baseline after a generated-artifact-only commit', () => {
+    const f = fixture();
+    trackFixture(f);
+    for (const phase of ['architecture', 'tour']) expect(run('record-phase-failure.mjs', f.root, phase, 'Phase unavailable').status).toBe(0);
+    expect(run('finalize-full.mjs', f.root).status).toBe(0);
+    const baseline = readFileSync(join(f.ua, 'fingerprints.json'), 'utf8');
+    const meta = readFileSync(join(f.ua, 'meta.json'), 'utf8');
+    git(f.root, 'add', '.ua/knowledge-graph.json');
+    git(f.root, 'commit', '-m', 'publish graph');
+    const candidate = read(join(f.ua, 'knowledge-graph.json'));
+    candidate.nodes[0].summary = 'Reviewed source';
+    save(join(f.inter, 'assembled-graph.json'), candidate);
+    const validated = run('validate-review.mjs', f.root, 'published');
+    expect(validated.status, validated.stderr).toBe(0);
+    const result = run('finalize-review.mjs', f.root);
+    expect(result.status, result.stderr).toBe(0);
+    expect(read(join(f.ua, 'knowledge-graph.json')).project.gitCommitHash).toBe(f.graph.project.gitCommitHash);
+    expect(readFileSync(join(f.ua, 'fingerprints.json'), 'utf8')).toBe(baseline);
+    expect(readFileSync(join(f.ua, 'meta.json'), 'utf8')).toBe(meta);
+  });
+
   it('validates accounted omissions and publishes after a failed optional reviewer without review.json', () => {
     const f = fixture();
     failSecondBatch(f);
