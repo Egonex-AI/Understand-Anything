@@ -8,39 +8,6 @@ function escapeXml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-type Box = { x: number; y: number; w: number; h: number };
-
-/** `value` shortened with an ellipsis to fit `width` pixels at font size `size` (about half an em per character). */
-const CHAR_EM = 0.54;
-
-function fit(value: string, width: number, size: number): string {
-  const max = Math.max(4, Math.floor(width / (size * CHAR_EM)));
-  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
-}
-
-/** `value` broken into at most `maxLines` lines that fit `width` pixels at font size `size`. */
-function wrap(value: string, width: number, size: number, maxLines: number): string[] {
-  if (maxLines <= 0) return [];
-  const max = Math.max(4, Math.floor(width / (size * CHAR_EM)));
-  const lines: string[] = [];
-  let line = "";
-  for (const word of value.split(/\s+/).filter(Boolean)) {
-    const next = line ? `${line} ${word}` : word;
-    if (next.length <= max) {
-      line = next;
-    } else {
-      if (line) lines.push(line);
-      line = word;
-    }
-  }
-  if (line) lines.push(line);
-  if (lines.length <= maxLines) return lines.map((l) => fit(l, width, size));
-  const kept = lines.slice(0, maxLines);
-  const last = kept[maxLines - 1];
-  kept[maxLines - 1] = last.length + 1 > max ? `${last.slice(0, max - 1)}…` : `${last}…`;
-  return kept.map((l) => fit(l, width, size));
-}
-
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -80,96 +47,58 @@ export default function ExportMenu() {
   const buildCleanSvg = () => {
     if (!reactFlowInstance) return null;
 
-    const nodes = reactFlowInstance.getNodes().filter((n) => !n.hidden && n.type !== "group");
+    const nodes = reactFlowInstance.getNodes();
+    const edges = reactFlowInstance.getEdges();
     if (nodes.length === 0) return null;
 
-    // Children of an expanded folder or cluster are positioned relative to it; draw everything in graph space.
-    const boxes = new Map<string, Box>();
-    for (const n of nodes) {
-      const at = reactFlowInstance.getInternalNode(n.id)?.internals.positionAbsolute ?? n.position;
-      boxes.set(n.id, {
-        x: at.x,
-        y: at.y,
-        w: n.measured?.width ?? n.width ?? 200,
-        h: n.measured?.height ?? n.height ?? 80,
-      });
-    }
-
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const b of boxes.values()) {
-      minX = Math.min(minX, b.x);
-      minY = Math.min(minY, b.y);
-      maxX = Math.max(maxX, b.x + b.w);
-      maxY = Math.max(maxY, b.y + b.h);
-    }
+    nodes.forEach((node) => {
+      const x = node.position.x;
+      const y = node.position.y;
+      const width = (node.width ?? 200);
+      const height = (node.height ?? 80);
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + width);
+      maxY = Math.max(maxY, y + height);
+    });
 
     const padding = 40;
-    const width = Math.ceil(maxX - minX + padding * 2);
-    const height = Math.ceil(maxY - minY + padding * 2);
-    const ox = -minX + padding;
-    const oy = -minY + padding;
-    const text = (x: number, y: number, size: number, fill: string, value: string, weight = 400) =>
-      `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}">${escapeXml(value)}</text>`;
+    const width = maxX - minX + padding * 2;
+    const height = maxY - minY + padding * 2;
+    const offsetX = -minX + padding;
+    const offsetY = -minY + padding;
 
-    const corner = (right: number, y: number, value: string) =>
-      `<text x="${right}" y="${y}" font-size="9" fill="#8c7d6e" text-anchor="end">${escapeXml(value)}</text>`;
+    let svgContent = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`;
+    svgContent += `<rect width="100%" height="100%" fill="#0a0a0a"/>`;
 
-    let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`;
-    svg += `<rect width="100%" height="100%" fill="#0a0a0a"/>`;
-    svg += `<g font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">`;
+    edges.forEach((edge) => {
+      const sourceNode = nodes.find((n) => n.id === edge.source);
+      const targetNode = nodes.find((n) => n.id === edge.target);
+      if (!sourceNode || !targetNode) return;
 
-    // Folders and clusters first, as frames behind the files inside them.
-    for (const n of nodes) {
-      if (n.type !== "container") continue;
-      const b = boxes.get(n.id)!;
-      const d = n.data as { name?: string; childCount?: number };
-      const name = d.name === "~" ? "(root)" : String(d.name ?? n.id);
-      svg += `<rect x="${b.x + ox}" y="${b.y + oy}" width="${b.w}" height="${b.h}" rx="10" fill="rgba(255,255,255,0.02)" stroke="rgba(212,165,116,0.28)" stroke-dasharray="5 4"/>`;
-      svg += text(b.x + ox + 12, b.y + oy + 20, 12, "#a39787", fit(`${name}${d.childCount ? ` · ${d.childCount}` : ""}`, b.w - 24, 12), 600);
-    }
+      const sx = sourceNode.position.x + (sourceNode.width ?? 200) / 2 + offsetX;
+      const sy = sourceNode.position.y + (sourceNode.height ?? 80) / 2 + offsetY;
+      const tx = targetNode.position.x + (targetNode.width ?? 200) / 2 + offsetX;
+      const ty = targetNode.position.y + (targetNode.height ?? 80) / 2 + offsetY;
 
-    for (const edge of reactFlowInstance.getEdges()) {
-      if (edge.hidden) continue;
-      const s = boxes.get(edge.source);
-      const t = boxes.get(edge.target);
-      if (!s || !t) continue;
-      svg += `<line x1="${s.x + s.w / 2 + ox}" y1="${s.y + s.h / 2 + oy}" x2="${t.x + t.w / 2 + ox}" y2="${t.y + t.h / 2 + oy}" stroke="rgba(212,165,116,0.3)" stroke-width="1.5"/>`;
-    }
+      svgContent += `<line x1="${sx}" y1="${sy}" x2="${tx}" y2="${ty}" stroke="rgba(212,165,116,0.3)" stroke-width="1.5"/>`;
+    });
 
-    for (const n of nodes) {
-      if (n.type === "container") continue;
-      const b = boxes.get(n.id)!;
-      const x = b.x + ox;
-      const y = b.y + oy;
-      const inner = b.w - 24;
-      const d = n.data as Record<string, unknown>;
-      svg += `<rect x="${x}" y="${y}" width="${b.w}" height="${b.h}" rx="8" fill="#1a1a1a" stroke="rgba(212,165,116,0.25)" stroke-width="1"/>`;
-      if (n.type === "layer-cluster") {
-        // A layer: its name, what it is for, and how many files it holds.
-        svg += text(x + 12, y + 18, 10, "#d4a574", "LAYER");
-        if (d.aggregateComplexity) svg += corner(x + b.w - 12, y + 18, String(d.aggregateComplexity));
-        svg += text(x + 12, y + 38, 15, "#f5f0eb", fit(String(d.layerName ?? n.id), inner, 15), 600);
-        wrap(String(d.layerDescription ?? ""), inner, 11, Math.max(0, Math.floor((b.h - 78) / 15))).forEach((line, i) => {
-          svg += text(x + 12, y + 58 + i * 15, 11, "#a39787", line);
-        });
-        if (typeof d.fileCount === "number") svg += text(x + 12, y + b.h - 12, 10, "#8c7d6e", `${d.fileCount} files`);
-      } else if (typeof d.label === "string") {
-        // A file, class or function: its kind, name and summary.
-        const kind = typeof d.nodeType === "string" ? d.nodeType.toUpperCase() : "";
-        if (kind) svg += text(x + 10, y + 15, 9, "#d4a574", kind);
-        if (d.complexity) svg += corner(x + b.w - 10, y + 15, String(d.complexity));
-        svg += text(x + 10, y + (kind ? 31 : 22), 12, "#f5f0eb", fit(d.label, b.w - 20, 12), 600);
-        wrap(String(d.summary ?? ""), b.w - 20, 10, Math.max(0, Math.floor((b.h - 42) / 13))).forEach((line, i) => {
-          svg += text(x + 10, y + 46 + i * 13, 10, "#a39787", line);
-        });
-      } else {
-        const label = String(d.label ?? d.layerName ?? d.name ?? d.targetLayerName ?? n.id);
-        svg += `<text x="${x + b.w / 2}" y="${y + b.h / 2}" fill="#d4a574" text-anchor="middle" dominant-baseline="middle" font-size="12">${escapeXml(fit(label, inner, 12))}</text>`;
-      }
-    }
+    nodes.forEach((node) => {
+      if (node.type === "group") return;
 
-    svg += `</g></svg>`;
-    return { svgContent: svg, width, height };
+      const x = node.position.x + offsetX;
+      const y = node.position.y + offsetY;
+      const w = node.width ?? 200;
+      const h = node.height ?? 80;
+
+      svgContent += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="#1a1a1a" stroke="rgba(212,165,116,0.2)" stroke-width="1"/>`;
+      svgContent += `<text x="${x + w / 2}" y="${y + h / 2}" fill="#d4a574" text-anchor="middle" dominant-baseline="middle" font-size="12">${escapeXml(String(node.data.label ?? node.id))}</text>`;
+    });
+
+    svgContent += `</svg>`;
+    return { svgContent, width, height };
   };
 
   const exportPNG = async () => {

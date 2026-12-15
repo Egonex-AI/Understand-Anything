@@ -294,17 +294,17 @@ export const en = {
       },
       {
         title: "Three views at the top",
-        body: "Overview gives a high-level view of the architecture. Learn opens the full dashboard with guided learning. Deep Dive focuses on the code, with chat. Each view answers a different question.",
+        body: "Overview shows the big picture (force-directed). Learn follows a preset learning path. Deep Dive shows type and complexity stats. Each view answers a different question.",
         hint: "Decide what you're asking before you switch",
       },
       {
         title: "Search + click a node",
-        body: "The search box matches node names, summaries and tags. Click a node to see its summary, file and connections in the panel on the right.",
+        body: "The top search box fuzzy-matches node name / summary / tags. Click any node and the right panel opens with summary, neighbors, and Open Article.",
         hint: "Search centers and highlights; clicking a node highlights its edges",
       },
       {
         title: "Layer switch + Project Tour",
-        body: "Each card on the graph is a layer of the project: click one to see its files, and press Esc to go back. Project Tour in the right panel walks through the project step by step.",
+        body: "The layer tabs next to All filter the graph to one category, sourced from index.md. Project Tour on the right walks you through the editor's preset sequence.",
         hint: "Use Layer when nodes are too dense; start Tour when you have no entry point",
       },
       {
