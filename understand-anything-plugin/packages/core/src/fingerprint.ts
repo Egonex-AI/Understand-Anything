@@ -39,8 +39,11 @@ export interface FileFingerprint {
   hasStructuralAnalysis: boolean;
 }
 
+export const FINGERPRINT_ANALYSIS_POLICY = "content-v1";
+
 export interface FingerprintStore {
   version: "1.0.0";
+  analysisPolicy?: typeof FINGERPRINT_ANALYSIS_POLICY;
   gitCommitHash: string;
   generatedAt: string;
   files: Record<string, FileFingerprint>;
@@ -50,12 +53,12 @@ export interface FingerprintBuildOptions {
   /**
    * Languages whose StructuralAnalysis fields are fully represented by
    * FileFingerprint. Other languages receive content-only fingerprints so a
-   * content change is classified conservatively instead of as cosmetic.
+   * content change is classified as structural when signatures are unavailable.
    */
   structuralFingerprintLanguages?: ReadonlySet<string>;
 }
 
-export type ChangeLevel = "NONE" | "COSMETIC" | "STRUCTURAL";
+export type ChangeLevel = "NONE" | "CONTENT" | "STRUCTURAL";
 
 export interface FileChangeResult {
   filePath: string;
@@ -68,7 +71,7 @@ export interface ChangeAnalysis {
   newFiles: string[];
   deletedFiles: string[];
   structurallyChangedFiles: string[];
-  cosmeticOnlyFiles: string[];
+  contentChangedFiles: string[];
   unchangedFiles: string[];
 }
 
@@ -83,8 +86,8 @@ export function contentHash(content: string): string {
 
 /**
  * Extract a structural fingerprint from a file using its tree-sitter analysis.
- * The fingerprint captures only the elements that affect the knowledge graph
- * (function/class/import/export signatures), not implementation details.
+ * Signatures describe structural changes; the content hash also tracks changes
+ * to implementation, comments, and other inputs to semantic graph analysis.
  */
 export function extractFileFingerprint(
   filePath: string,
@@ -136,7 +139,7 @@ export function extractFileFingerprint(
  * Compare two file fingerprints and determine the change level.
  *
  * - NONE: content hash identical (file unchanged)
- * - COSMETIC: content differs but structural signatures match (internal logic only)
+ * - CONTENT: content differs but structural signatures match; reanalysis required
  * - STRUCTURAL: signature-level changes detected
  */
 export function compareFingerprints(
@@ -279,8 +282,8 @@ export function compareFingerprints(
   // Content changed but structure is identical
   return {
     filePath: newFp.filePath,
-    changeLevel: "COSMETIC",
-    details: ["internal logic changed (no structural impact)"],
+    changeLevel: "CONTENT",
+    details: ["content changed; semantic analysis required"],
   };
 }
 
@@ -348,6 +351,7 @@ export function buildFingerprintStore(
 
   return {
     version: "1.0.0",
+    analysisPolicy: FINGERPRINT_ANALYSIS_POLICY,
     gitCommitHash,
     generatedAt: new Date().toISOString(),
     files,
@@ -368,7 +372,7 @@ export function analyzeChanges(
   const newFiles: string[] = [];
   const deletedFiles: string[] = [];
   const structurallyChangedFiles: string[] = [];
-  const cosmeticOnlyFiles: string[] = [];
+  const contentChangedFiles: string[] = [];
   const unchangedFiles: string[] = [];
 
   for (const filePath of changedFiles) {
@@ -429,8 +433,8 @@ export function analyzeChanges(
       case "NONE":
         unchangedFiles.push(filePath);
         break;
-      case "COSMETIC":
-        cosmeticOnlyFiles.push(filePath);
+      case "CONTENT":
+        contentChangedFiles.push(filePath);
         break;
       case "STRUCTURAL":
         structurallyChangedFiles.push(filePath);
@@ -443,7 +447,7 @@ export function analyzeChanges(
     newFiles,
     deletedFiles,
     structurallyChangedFiles,
-    cosmeticOnlyFiles,
+    contentChangedFiles,
     unchangedFiles,
   };
 }

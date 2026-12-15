@@ -184,12 +184,14 @@ Determine whether to run a full analysis or incremental update.
 
 5. Check if `$UA_DIR/knowledge-graph.json` exists. If it does, read it.
 6. Check if `$UA_DIR/meta.json` exists. If it does, read its `gitCommitHash` and store it as `$LAST_COMMIT_HASH`.
+   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `content-v1` requires a full rebuild, including when HEAD is unchanged.
 7. **Decision logic:**
 
    | Condition | Action |
    |---|---|
    | `--full` flag in `$ARGUMENTS` | Full analysis (all phases) |
    | No existing graph or meta | Full analysis (all phases) |
+   | Fingerprint `analysisPolicy` is missing or differs from `content-v1` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
    | Existing graph + explicit `--exclude` | Run deterministic incremental preparation even when the commit hash is unchanged, so the new inventory rules take effect immediately |
    | `--review` flag + existing graph + unchanged commit hash | Skip to Phase 6 (review-only — reuse existing assembled graph) |
    | Existing graph + unchanged commit hash | Ask the user: "The graph is up to date at this commit. Would you like to: **(a)** run a full rebuild (`--full`), **(b)** run the LLM graph reviewer (`--review`), or **(c)** do nothing?" Then follow their choice. If they pick (c), STOP. |
@@ -223,12 +225,12 @@ Determine whether to run a full analysis or incremental update.
 
    | Prepared action | Next step |
    |---|---|
-   | `SKIP` | Run `node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"`. It updates graph metadata, scan, fingerprints, and meta for cosmetic or irrelevant changes, but intentionally advances nothing for generated-artifact-only commits. Without `--review`, report zero LLM tokens spent and **STOP**. With explicit `--review`, copy `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json` and jump to the `--review` graph-reviewer path in Phase 6 instead of stopping. |
+   | `SKIP` | Run `node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"`. It updates graph metadata, scan, fingerprints, and meta only when analyzed content is unchanged, and intentionally advances nothing for generated-artifact-only commits. Without `--review`, report zero LLM tokens spent and **STOP**. With explicit `--review`, copy `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json` and jump to the `--review` graph-reviewer path in Phase 6 instead of stopping. |
    | `PARTIAL_UPDATE` | Skip Phase 0.5 and Phase 1; continue with the incremental Phase 1.5/2 path. |
    | `ARCHITECTURE_UPDATE` | Skip Phase 0.5 and Phase 1; continue with incremental analysis, then rerun Phase 4 and Phase 5. |
    | `FULL_UPDATE` | Switch to the existing full pipeline beginning at Phase 0.5. Do not patch fingerprints or metadata from the incremental helper. |
 
-   `filesToReanalyze` contains only current, non-ignored files with structural changes. Deletions, newly ignored files, cosmetic changes, and generated artifacts are never passed to file-analyzer.
+   `filesToReanalyze` contains current, non-ignored files with content or structural changes. Implementation, comment, and formatting changes require analysis because signatures do not prove semantic equivalence. Deletions, newly ignored files, and generated artifacts are never passed to file-analyzer.
 
 8. **Collect project context for subagent injection:**
    - Read `README.md` (or `README.rst`, `readme.md`) from `$PROJECT_ROOT` if it exists. Store as `$README_CONTENT` (first 3000 characters).
@@ -320,7 +322,7 @@ node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT"
 For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToReanalyze` from the prepared plan:
 
 - If it is empty, skip batching and file-analyzer entirely. `batch-existing.json` already contains the deletion/ignore cleanup baseline; continue to the merge step in Phase 2. This is the zero-token deletion path.
-- Otherwise run batching against the helper-produced file, which contains only structurally changed current files:
+- Otherwise run batching against the helper-produced file, which contains only changed current files:
 
   ```bash
   node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT" \
@@ -361,6 +363,7 @@ Dispatch prompt template (fill in batch-specific values from `batches.json[i]`):
 > Batch: `<batchIndex>/<totalBatches>`
 > Skill directory (for bundled scripts): `<SKILL_DIR>`
 > Output: write to `$UA_DIR/intermediate/batch-<batchIndex>.json` (single-file mode) OR `batch-<batchIndex>-part-<k>.json` (split mode, per Step B of your output protocol).
+> Full analysis completion: after all output parts for this batch are written, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>`. A single output uses partCount 1. Do not report success until this command succeeds. It records the run ID and exact output parts for the merge and publication checks.
 >
 > Pre-resolved import data for this batch (use directly — do NOT re-resolve imports from source):
 > ```json
@@ -377,9 +380,9 @@ Dispatch prompt template (fill in batch-specific values from `batches.json[i]`):
 > 2. `<path>` (<sizeLines> lines, language: `<language>`, fileCategory: `<fileCategory>`)
 > ...
 
-**Output naming is per-batchIndex — no fusion.** If you fuse multiple small batches into a single file-analyzer dispatch for token efficiency, the dispatched agent must STILL write one output file per original `batchIndex` using `batch-<batchIndex>.json` or `batch-<batchIndex>-part-<k>.json`. The merge script's regex (`batch-(\d+)(?:-part-(\d+))?\.json`) silently drops any other naming (e.g., `batch-fused-8-13.json`, `batch-8-13.json`), losing every node and edge in that file. After each dispatch returns, verify each `batchIndex` in the dispatched input has a corresponding `batch-<batchIndex>.json` (or `batch-<batchIndex>-part-*.json`) on disk before proceeding to the next dispatch.
+**Output naming is per-batchIndex.** When multiple batches share one dispatch, write each original `batchIndex` separately using `batch-<batchIndex>.json` or `batch-<batchIndex>-part-<k>.json`. Full analysis rejects unexpected filenames and requires a completion receipt for each batch. After each dispatch returns, verify every assigned batch completed successfully.
 
-After ALL batches complete, report to the user: `Phase 2 complete. All <totalBatches> batches analyzed.`
+After ALL batches complete, run `node "<SKILL_DIR>/validate-full-analysis.mjs" "$PROJECT_ROOT"`. Only after it succeeds, report: `Phase 2 complete. All <totalBatches> batches analyzed.` Missing batches, incomplete parts, changed outputs, and missing file-level coverage are hard failures. Preserve intermediate files for diagnosis and stop the phase.
 
 Run the merge-and-normalize script bundled with this skill (located next to this SKILL.md file — use the skill directory path, not the project root):
 ```bash
@@ -405,7 +408,7 @@ Include the script's warnings in `$PHASE_WARNINGS` for the reviewer.
 
 `prepare-incremental.mjs` has already refreshed the complete file inventory and `importMap`, written the exact analyzer list, and pruned changed/deleted paths from the old graph into `batch-existing.json`.
 
-1. If `filesToReanalyze` is non-empty, dispatch file-analyzer only for the batches from the incremental `batches.json`, using the same prompt template as the full path. Include `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `cosmeticFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
+1. If `filesToReanalyze` is non-empty, dispatch file-analyzer only for the batches from the incremental `batches.json`, using the same prompt template as the full path. Include `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
 2. If `filesToReanalyze` is empty, dispatch no agent and create no new batch file.
 3. Run the merge script in both cases:
 
@@ -763,7 +766,7 @@ Assemble the full KnowledgeGraph JSON object:
    - Every `layers[*].nodeIds` entry exists in the merged node set
    - Every `tour[*].nodeIds` entry exists in the merged node set
 
-   If validation fails, automatically normalize and rewrite the graph into this shape before saving. If the graph still fails final validation after the normalization pass, save it with warnings but mark dashboard auto-launch as skipped.
+   If validation fails, correct the intermediate candidate and validate it again. Unresolved validation issues stop publication.
 
 2. Write the assembled graph to `$UA_DIR/intermediate/assembled-graph.json`.
 
@@ -888,7 +891,7 @@ Pass these parameters in the dispatch prompt:
      - Fill missing required fields with sensible defaults (e.g., empty `tags` -> `["untagged"]`, empty `summary` -> `"No summary available"`)
      - Remove nodes with invalid types
    - Re-run the final graph validation after automated fixes
-   - If critical issues remain after one fix attempt, save the graph anyway but include the warnings in the final report and mark dashboard auto-launch as skipped
+   - If issues remain, stop before publication and report them. Preserve intermediate results for diagnosis; keep the published graph and baseline unchanged.
 
 6. **If `issues` array is empty:** Proceed to Phase 7.
 
@@ -898,48 +901,17 @@ Pass these parameters in the dispatch prompt:
 
 Report to the user: `[Phase 7/7] Saving knowledge graph...`
 
-1. Write the final knowledge graph to `$UA_DIR/knowledge-graph.json`.
+1. Keep the final candidate at `$UA_DIR/intermediate/assembled-graph.json` and run:
+
+   ```bash
+   node "<SKILL_DIR>/finalize-full.mjs" "$PROJECT_ROOT"
+   ```
+
+   This command independently verifies batch completion, file coverage, graph validation, source snapshot, and commit identity. It builds the complete fingerprint baseline before publishing fingerprints, metadata, and finally the graph. A non-zero exit stops Phase 7; do not write these durable artifacts manually. Incremental updates use their existing `finalize-incremental.mjs` gate. For review-only runs and incremental `--review`, use `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT"` to publish the reviewed candidate after checking it against the already published baseline.
 
    Then publish lessons under the same rules as **Lesson publication** in the incremental save gate — only when this run executed the Code Lessons step: if this run staged `$UA_DIR/intermediate/code-lessons.normalized.json`, atomically move it over `$UA_DIR/code-lessons.json`; if lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead so no stale sidecar survives beside the new graph and tour. On runs that skipped Phase 5 (e.g. `--review` reruns on the same commit), leave `$UA_DIR/code-lessons.json` untouched — an abandoned staged document from an earlier interrupted run must not be published. **Exception — incremental `--review` runs:** when the incremental save gate already published this run's lessons (the staged document was moved at the gate), this step is a no-op: do not move anything, and do not treat the now-missing staged document as a failed attempt and delete the freshly published `$UA_DIR/code-lessons.json`.
 
-2. **Generate structural fingerprints baseline.** This creates the basis for future automatic incremental updates and **must succeed before `meta.json` is written** — otherwise auto-update sees a fresh commit hash with no fingerprints to compare against, classifies every file as STRUCTURAL, and escalates to `FULL_UPDATE` on every subsequent commit (issue #152).
-
-   Write the input file:
-   ```bash
-   node - "$PROJECT_ROOT" "$UA_DIR/intermediate/fingerprint-input.json" <<'NODE'
-   const fs = require('fs');
-   const projectRoot = process.argv[2];
-   const outputPath = process.argv[3];
-   const input = {
-     projectRoot,
-     filePaths: [<all analyzed file paths from Phase 1, including non-code files, as JSON array>],
-     gitCommitHash: "<current commit hash>",
-   };
-   fs.writeFileSync(outputPath, JSON.stringify(input, null, 2));
-   NODE
-   ```
-
-   Then invoke the bundled script (located next to this SKILL.md):
-   ```bash
-   node "<SKILL_DIR>/build-fingerprints.mjs" \
-     "$UA_DIR/intermediate/fingerprint-input.json"
-   ```
-
-   The script uses `TreeSitterPlugin + PluginRegistry` exactly like `extract-structure.mjs`, so the baseline matches incremental comparison. The baseline MUST include every file in `scan-result.json`, not only source-code files; unsupported formats receive conservative content-only fingerprints.
-
-   **If the script exits non-zero or stdout does not include `Fingerprints baseline:`, abort Phase 7 and report the error. Do NOT proceed to step 3 (writing `meta.json`).**
-
-3. Write metadata to `$UA_DIR/meta.json` (only after step 2 succeeded):
-   ```json
-   {
-     "lastAnalyzedAt": "<ISO 8601 timestamp>",
-     "gitCommitHash": "<commit hash>",
-     "version": "1.0.0",
-     "analyzedFiles": <number of files analyzed>
-   }
-   ```
-
-4. Clean up intermediate files, **preserving `scan-result.json`** so future incremental runs can skip Phase 1 SCAN (see issue #293). We `mv` scratch dirs into a timestamped `.trash-*` instead of `rm -rf`ing them directly — this avoids tripping destructive-action gates on hardened hosts (e.g. freshness-window checks) that flag deleting directories created moments earlier (see issue #301). The delayed-purge step in Phase 0 reclaims the space once the trash is older than 7 days.
+2. Clean up intermediate files only after successful publication, **preserving `scan-result.json`** for future incremental runs. Move scratch directories into a timestamped `.trash-*`; the delayed-purge step in Phase 0 reclaims them after seven days.
    ```bash
    # Preserve scan-result.json — Phase 1's deterministic file inventory.
    # Future incremental runs (Phase 2 compute-batches.mjs --changed-files=…)
@@ -955,7 +927,7 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    mv "$UA_DIR/tmp" "$TRASH/" 2>/dev/null || true
    ```
 
-5. Report a summary to the user containing:
+3. Report a summary to the user containing:
    - Project name and description
    - Files analyzed / total files (with breakdown by fileCategory: code, config, docs, infra, data, script, markup)
    - Nodes created (broken down by type: file, function, class, config, document, service, table, endpoint, pipeline, schema, resource)
@@ -966,8 +938,7 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    - Any warnings from the reviewer
    - Path to the output file: `$UA_DIR/knowledge-graph.json`
 
-6. Only automatically launch the dashboard by invoking the `/understand-dashboard` skill if final graph validation passed after normalization/review fixes.
-   If final validation did not pass, report that the graph was saved with warnings and dashboard launch was skipped.
+4. After successful publication, automatically launch the dashboard by invoking the `/understand-dashboard` skill.
 
 ---
 
@@ -975,8 +946,8 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
 
 - If any subagent dispatch fails, retry **once** with the same prompt plus additional context about the failure.
 - Track all warnings and errors from each phase in a `$PHASE_WARNINGS` list. When using `--review`, pass this list to the graph-reviewer in Phase 6. On the default path, include accumulated warnings in the Phase 7 final report.
-- If it fails a second time, skip that phase and continue with partial results.
-- ALWAYS save partial results — a partial graph is better than no graph.
+- If a required phase fails a second time, stop analysis before publication. Preserve its intermediate files and report the failure.
+- Partial results remain in the intermediate directory. Publish only after deterministic validation and the finalizer succeed.
 - Report any skipped phases or errors in the final summary so the user knows what happened.
 - NEVER silently drop errors. Every failure must be visible in the final report.
 

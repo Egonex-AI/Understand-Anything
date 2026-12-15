@@ -250,6 +250,7 @@ export interface CallGraphEntry {
 
 export interface AnalyzerPlugin {
   name: string;
+  supportsFile?: (filePath: string) => boolean;
   languages: string[];
   analyzeFile(filePath: string, content: string): StructuralAnalysis;
   resolveImports?(filePath: string, content: string): ImportResolution[];
