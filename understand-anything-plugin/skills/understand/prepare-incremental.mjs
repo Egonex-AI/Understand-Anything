@@ -633,6 +633,9 @@ async function main() {
     if (pendingPhases.some(failure => failure.stage === 'architecture')) decision.rerunArchitecture = true;
     if (pendingPhases.some(failure => failure.stage === 'tour')) decision.rerunTour = true;
     if (pendingPhases.length && decision.action === 'SKIP') decision.action = 'ARCHITECTURE_UPDATE';
+    if (decision.action === 'PARTIAL_UPDATE' && (decision.rerunArchitecture || decision.rerunTour)) {
+      decision.action = 'ARCHITECTURE_UPDATE';
+    }
     decision.reason += '; retry unresolved analysis';
   }
 

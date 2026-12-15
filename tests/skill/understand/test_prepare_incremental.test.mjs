@@ -729,6 +729,25 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
 });
 
 describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
+  it.each(['architecture', 'tour'])('dispatches a pending %s phase alongside a new source edit', stage => {
+    const f = symbolFixture(2);
+    const graph = JSON.parse(f.persisted()[0]);
+    const paths = graph.nodes.filter(node => node.type === 'file').map(node => node.filePath);
+    graph.analysis = { version: 1, runId: 'phase-failure', status: 'partial', expectedFiles: paths, completedFiles: paths, failures: [{ stage, message: 'Agent timed out' }] };
+    writeFileSync(join(f.dataDir, 'knowledge-graph.json'), JSON.stringify(graph));
+    writeProjectFile(f.root, 'src/b.ts', 'export const b = 2;\n');
+    commit(f.root, 'edit another source');
+    const { plan } = prepare(f.root, f.baseCommit);
+    expect(plan.action).toBe('ARCHITECTURE_UPDATE');
+    expect(plan.rerunArchitecture).toBe(stage === 'architecture');
+    expect(plan.rerunTour).toBe(stage === 'tour');
+    f.write('batch-1.json', { nodes: [graph.nodes.find(node => node.id === 'file:src/b.ts')], edges: [] });
+    run(python, [mergeScript, f.root], f.root);
+    f.write(stage === 'architecture' ? 'layers.json' : 'tour.json', stage === 'architecture' ? graph.layers : graph.tour);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(JSON.parse(f.persisted()[0]).analysis.status).toBe('complete');
+  });
+
   it('keeps unrelated updates publishable while a source parser repeatedly fails', () => {
     const { root, baseCommit } = setupRepository({
       'config.json': '{ "name": "valid" }',
