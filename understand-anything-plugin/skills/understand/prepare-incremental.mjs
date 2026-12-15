@@ -694,6 +694,7 @@ async function main() {
     filteredByIgnore: currentScan.filteredByIgnore,
     estimatedComplexity: currentScan.estimatedComplexity,
     importMap,
+    importFailures: importFailures.map(failure => ({ path: failure.filePath, stage: 'file-analyze', message: failure.message })),
   };
   delete refreshedScan.scriptCompleted;
   delete refreshedScan.stats;
@@ -713,6 +714,8 @@ async function main() {
     headCommit,
     action: decision.action,
     filesToReanalyze,
+    filesToAnalyze: filesToReanalyze.filter(path => !importFailures.some(failure => failure.filePath === path)),
+    preparedFailures: importFailures,
     deletedFiles,
     contentFiles: analysis.contentChangedFiles,
     ignoredFiles,
@@ -730,10 +733,13 @@ async function main() {
   // Always derive this manifest from the immutable pre-update graph, including
   // on repeated prepare calls after an unsuccessful merge/finalization.
   const symbolFiles = filesToReanalyze.map(filePath => {
+    const pending = previousAnalysis?.recovery?.find(file => file.filePath === filePath);
+    if (pending) return pending;
     const nodes = baselineGraph.nodes.filter(node => normalizeRelativePath(node.filePath) === filePath);
     const ids = new Set(nodes.map(node => node.id));
     return {
       filePath,
+      sourceCommit: baseCommit,
       nodes,
       edges: baselineGraph.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),
     };
@@ -762,7 +768,7 @@ async function main() {
     files: currentFingerprints.files,
     deletedFiles,
   });
-  atomicWriteJson(join(intermediateDir, 'changed-files.json'), filesToReanalyze);
+  atomicWriteJson(join(intermediateDir, 'changed-files.json'), plan.filesToAnalyze);
 
   if (decision.action === 'PARTIAL_UPDATE' || decision.action === 'ARCHITECTURE_UPDATE') {
     const pathsToReplace = new Set([...filesToReanalyze, ...deletedFiles]);

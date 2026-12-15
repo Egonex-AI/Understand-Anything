@@ -763,10 +763,14 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
       const { plan, scan } = prepare(root, base);
       expect(plan.action).toBe('PARTIAL_UPDATE');
       expect(plan.filesToReanalyze).toEqual(['config.json', 'src/a.ts']);
+      expect(plan.filesToAnalyze).toEqual(['config.json', 'src/a.ts']);
+      expect(plan.preparedFailures).toEqual([]);
+      expect(scan.importFailures).toEqual([]);
       const intermediate = join(root, '.ua', 'intermediate');
+      expect(JSON.parse(readFileSync(join(intermediate, 'changed-files.json'), 'utf8'))).toEqual(plan.filesToAnalyze);
       const input = join(intermediate, 'extract-input.json');
       const output = join(intermediate, 'extract-output.json');
-      writeFileSync(input, JSON.stringify({ projectRoot: root, batchFiles: scan.files.filter(file => plan.filesToReanalyze.includes(file.path)), batchImportData: {} }));
+      writeFileSync(input, JSON.stringify({ projectRoot: root, batchFiles: scan.files.filter(file => plan.filesToAnalyze.includes(file.path)), batchImportData: {} }));
       run(process.execPath, [join(skillDir, 'extract-structure.mjs'), input, output], root);
       const failures = JSON.parse(readFileSync(output, 'utf8')).failures;
       expect(failures).toEqual([{ stage: 'structure', filePath: 'config.json', message: expect.stringContaining('ValueExpected') }]);
@@ -781,6 +785,12 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
       expect(JSON.parse(readFileSync(join(root, '.ua', 'fingerprints.json'), 'utf8')).files).not.toHaveProperty('config.json');
       base = head;
     }
+    writeProjectFile(root, 'config.json', '{ "name": "recovered" }');
+    commit(root, 'repair parser input');
+    const recovered = prepare(root, base);
+    expect(recovered.plan.filesToAnalyze).toContain('config.json');
+    expect(recovered.plan.preparedFailures).toEqual([]);
+    expect(recovered.scan.importFailures).toEqual([]);
   });
 
   it('publishes a failed file as pending and retries it at the same commit', () => {
@@ -801,12 +811,19 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     const retry = prepare(f.root, head);
     expect(retry.plan.action).toBe('PARTIAL_UPDATE');
     expect(retry.plan.filesToReanalyze).toEqual(['src/a.ts']);
+    expect(partial.analysis.recovery[0]).toMatchObject({ filePath: 'src/a.ts', sourceCommit: f.baseCommit });
+    expect(f.read('incremental-symbol-baseline.json').files[0].sourceCommit).toBe(f.baseCommit);
     f.write('batch-1.json', { nodes: [f.fileNode], edges: [] });
+    const omitted = spawnSync(python, [mergeScript, f.root], { encoding: 'utf8' });
+    expect(omitted.status).not.toBe(0);
+    expect(omitted.stderr).toContain('still-present');
+    f.write('batch-1.json', { nodes: [f.fileNode, f.classNode, ...f.methodNodes], edges: f.methodNodes.map(node => ({ source: f.classNode.id, target: node.id, type: 'contains', direction: 'forward', weight: 1 })) });
     run(python, [mergeScript, f.root], f.root);
     run(process.execPath, [finalizeScript, f.root], f.root);
     const complete = JSON.parse(readFileSync(graphPath, 'utf8'));
     expect(complete.analysis.status).toBe('complete');
     expect(complete.analysis.failures).toEqual([]);
+    expect(complete.analysis.recovery).toBeUndefined();
     expect(JSON.parse(readFileSync(join(f.dataDir, 'fingerprints.json'), 'utf8')).files).toHaveProperty('src/a.ts');
     expect(prepare(f.root, head).plan.action).toBe('SKIP');
   });

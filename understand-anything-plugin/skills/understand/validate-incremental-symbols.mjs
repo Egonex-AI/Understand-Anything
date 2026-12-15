@@ -304,6 +304,12 @@ export function loadSymbolContext(projectRoot, intermediateDir) {
   if (git(projectRoot, ['rev-parse', 'HEAD']).trim() !== plan.headCommit) {
     throw new Error('HEAD changed since prepare; baseline not advanced');
   }
+  for (const file of baseline.files) {
+    if (file.sourceCommit !== undefined) {
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(file.sourceCommit)) throw new Error('Invalid symbol source revision');
+      git(projectRoot, ['merge-base', '--is-ancestor', file.sourceCommit, plan.baseCommit]);
+    }
+  }
   // Check every analyzer input, even if all IDs survive and parsing is skipped.
   // Git compares normalized contents, including repository clean/EOL rules.
   if (paths.length) git(projectRoot, [
@@ -341,11 +347,11 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
       evidenceByPath.set(path, evidence);
       return evidence.head;
     };
-    const parseRevisions = async path => {
+    const parseRevisions = async (path, sourceCommit) => {
       await parseHead(path);
       const evidence = evidenceByPath.get(path);
       if (!evidence.base) {
-        const oldContent = git(projectRoot, ['show', `${plan.baseCommit}:./${path}`]);
+        const oldContent = git(projectRoot, ['show', `${sourceCommit}:./${path}`]);
         evidence.base = parser.analyzeFileStrict(path, oldContent);
       }
       return evidence;
@@ -362,7 +368,7 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
       let headEvidence;
       if (previous.nodes.some(node => symbolKind(node) && !hasPreservedIdentity(node, previous, current))) {
         try {
-          const evidence = await parseRevisions(previous.filePath);
+          const evidence = await parseRevisions(previous.filePath, previous.sourceCommit ?? plan.baseCommit);
           baseEvidence = evidence.base;
           headEvidence = evidence.head;
         } catch (error) {

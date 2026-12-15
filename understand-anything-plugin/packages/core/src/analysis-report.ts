@@ -24,6 +24,15 @@ export const AnalysisReportSchema = z.object({
   expectedFiles: z.array(relativePath).min(1),
   completedFiles: z.array(relativePath),
   failures: z.array(AnalysisFailureSchema),
+  recovery: z.array(z.object({
+    filePath: relativePath,
+    sourceCommit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    nodes: z.array(z.object({
+      id: z.string().min(1), type: z.enum(["class", "function"]), name: z.string().min(1),
+      filePath: relativePath, lineRange: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+    }).strict()),
+    edges: z.array(z.object({ source: z.string(), target: z.string(), type: z.literal("contains") }).strict()),
+  }).strict()).optional(),
 }).strict().superRefine((report, ctx) => {
   const expected = new Set(report.expectedFiles);
   const completed = new Set(report.completedFiles);
@@ -35,4 +44,11 @@ export const AnalysisReportSchema = z.object({
     || [...expected].some(path => !completed.has(path) && !failed.has(path))
     || (report.status === "complete") !== (report.failures.length === 0);
   if (invalid) ctx.addIssue({ code: "custom", message: "Analysis must account for each expected file as completed or failed, with a matching status" });
+  const recovery = report.recovery ?? [];
+  if (new Set(recovery.map(file => file.filePath)).size !== recovery.length || recovery.some(file => {
+    const ids = new Set(file.nodes.map(node => node.id));
+    return !failed.has(file.filePath) || ids.size !== file.nodes.length
+      || file.nodes.some(node => node.filePath !== file.filePath || (node.lineRange && node.lineRange[1] < node.lineRange[0]))
+      || file.edges.some(edge => !ids.has(edge.source) || !ids.has(edge.target));
+  })) ctx.addIssue({ code: "custom", message: "Recovery evidence must describe pending files and valid symbol containment" });
 });

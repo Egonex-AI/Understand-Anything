@@ -322,7 +322,7 @@ For a full analysis, run the bundled batching script:
 node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT"
 ```
 
-For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToReanalyze` from the prepared plan:
+For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToAnalyze` from the prepared plan. This dispatch list excludes this run's prepared parser failures; `filesToReanalyze` remains the full coverage and symbol-validation inventory. Read `preparedFailures` and include them in the run summary. Do not dispatch those failed files or emit their nodes; a new preparation retries their parser against the current source.
 
 - If it is empty, skip batching and file-analyzer entirely. `batch-existing.json` already contains the deletion/ignore cleanup baseline; continue to the merge step in Phase 2. This is the zero-token deletion path.
 - Otherwise run batching against the helper-produced file, which contains only changed current files:
@@ -389,7 +389,7 @@ After every batch has a completion receipt, run `node "<SKILL_DIR>/validate-full
 
 **Bounded retries and partial results:** Retry a failed file-analysis dispatch once. After that attempt, retain valid results for successful files and write a JSON array of unresolved failures to `$UA_DIR/tmp/failures-<batchIndex>.json`: `[{"stage":"file-analysis","filePath":"src/example.ts","message":"<actual failure reason>"}]`. Preserve extraction failures with their `structure` or `call-graph` stage. Include every failed assigned file. Remove failed files' nodes and edges from the batch output; never represent them with successful stub nodes. Archive unusable output parts outside `intermediate/` for diagnosis. Run `complete-batch.mjs <projectRoot> <batchIndex> <partCount> <failures.json>` to bind the failure list and successful parts to this run. Use partCount `0` only when all files in that batch failed and no output parts remain. A failure receipt is required even when the entire batch failed. Do not begin another retry loop during this invocation.
 
-Include `scan-result.json.importFailures` in each affected batch's context. An unresolved import parser failure requires a `structure` failure record with the original message; do not emit that file as completed. Incremental preparation records these errors directly in `incremental-failures.json`, so a persistent parser failure does not prevent successful updates to other files.
+Include `scan-result.json.importFailures` in each affected batch's context. An unresolved import parser failure requires a `structure` failure record with the original message; do not emit that file as completed. Incremental preparation records these errors directly in `incremental-failures.json` and excludes their paths from `changed-files.json`. Keep those records intact throughout this invocation. The next preparation retries the parser and schedules file analysis if parsing succeeds.
 
 Run the merge-and-normalize script bundled with this skill (located next to this SKILL.md file — use the skill directory path, not the project root):
 ```bash

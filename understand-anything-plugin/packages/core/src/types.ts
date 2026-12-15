@@ -149,6 +149,12 @@ export interface AnalysisReport {
   expectedFiles: string[];
   completedFiles: string[];
   failures: AnalysisFailure[];
+  recovery?: Array<{
+    filePath: string;
+    sourceCommit: string;
+    nodes: Array<Pick<GraphNode, "id" | "type" | "name" | "filePath" | "lineRange">>;
+    edges: Array<Pick<GraphEdge, "source" | "target" | "type">>;
+  }>;
 }
 
 export interface KnowledgeGraph {

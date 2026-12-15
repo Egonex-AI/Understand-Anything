@@ -5,12 +5,15 @@ import { readJson, assertFileCoverage } from './full-analysis-contract.mjs';
 
 export function readIncrementalFailures(intermediate, plan) {
   const path = join(intermediate, 'incremental-failures.json');
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) {
+    if (plan.preparedFailures?.length) throw new Error('Prepared parser failures must remain recorded for this run');
+    return [];
+  }
   const record = readJson(path);
   if (!plan.runId || record.runId !== plan.runId || !Array.isArray(record.failures)) {
     throw new Error('Incremental failures belong to a different analysis run');
   }
-  return record.failures.map(value => {
+  const failures = record.failures.map(value => {
     const failure = AnalysisFailureSchema.parse(value);
     if ('filePath' in failure && !plan.filesToReanalyze.includes(failure.filePath)) {
       throw new Error('Incremental failure must identify a file assigned for analysis');
@@ -19,6 +22,11 @@ export function readIncrementalFailures(intermediate, plan) {
     if (failure.stage === 'tour' && !plan.rerunTour) throw new Error('Tour was not scheduled');
     return failure;
   });
+  for (const prepared of plan.preparedFailures ?? []) {
+    if (!failures.some(failure => failure.stage === prepared.stage && failure.filePath === prepared.filePath
+      && failure.message === prepared.message)) throw new Error('Prepared parser failures must retain their original stage and message');
+  }
+  return failures;
 }
 
 export function incrementalAnalysisReport(intermediate, plan, scan, previous, graph) {
@@ -31,9 +39,24 @@ export function incrementalAnalysisReport(intermediate, plan, scan, previous, gr
   ) ?? [];
   const combined = [...pending, ...failures];
   const failed = new Set(combined.flatMap(failure => failure.filePath ? [failure.filePath] : []));
+  const baseline = readJson(join(intermediate, 'incremental-symbol-baseline.json'));
+  if (baseline.baseCommit !== plan.baseCommit || baseline.headCommit !== plan.headCommit) throw new Error('Recovery evidence does not match the analysis plan');
+  const recovery = [...failed].map(filePath => {
+    const file = baseline.files.find(file => file.filePath === filePath) ?? previous?.recovery?.find(file => file.filePath === filePath);
+    if (!file) throw new Error(`Missing recovery evidence for ${filePath}`);
+    const nodes = file.nodes.filter(node => ['class', 'function'].includes(node.type))
+      .map(({ id, type, name, filePath, lineRange }) => ({ id, type, name, filePath, ...(lineRange ? { lineRange } : {}) }));
+    const ids = new Set(nodes.map(node => node.id));
+    return {
+      filePath, sourceCommit: file.sourceCommit ?? plan.baseCommit, nodes,
+      edges: file.edges.filter(edge => edge.type === 'contains' && ids.has(edge.source) && ids.has(edge.target))
+        .map(({ source, target, type }) => ({ source, target, type })),
+    };
+  });
   const report = AnalysisReportSchema.parse({
     version: 1, runId: plan.runId, status: combined.length ? 'partial' : 'complete',
     expectedFiles: paths, completedFiles: paths.filter(path => !failed.has(path)), failures: combined,
+    ...(recovery.length ? { recovery } : {}),
   });
   if (graph) {
     assertFileCoverage(graph.nodes, report.completedFiles, 'incremental graph');

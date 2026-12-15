@@ -40,6 +40,14 @@ describe("durable analysis reports", () => {
     }).status).toBe("partial");
   });
 
+  it("retains pending symbol evidence and rejects unrelated recovery descriptors", () => {
+    const recovery = [{ filePath: "b.ts", sourceCommit: "a".repeat(40), nodes: [{ id: "class:b.ts:B", type: "class", name: "B", filePath: "b.ts" }], edges: [] }];
+    expect(AnalysisReportSchema.parse({ ...report, recovery }).recovery).toEqual(recovery);
+    expect(AnalysisReportSchema.safeParse({ ...report, recovery: [{ ...recovery[0], filePath: "a.ts" }] }).success).toBe(false);
+    expect(AnalysisReportSchema.safeParse({ ...report, recovery: [{ ...recovery[0], edges: [{ source: "class:b.ts:B", target: "missing", type: "contains" }] }] }).success).toBe(false);
+    expect(AnalysisReportSchema.safeParse({ ...report, recovery: [{ ...recovery[0], sourceCommit: "HEAD" }] }).success).toBe(false);
+  });
+
   it("preserves literal characters in POSIX relative filenames", () => {
     const paths = ["src/name\\part.ts", "C:\\module.ts", "中文/a.ts"];
     expect(AnalysisReportSchema.parse({ ...report, status: "complete", expectedFiles: paths, completedFiles: paths, failures: [] }).expectedFiles).toEqual(paths);
