@@ -14,7 +14,17 @@ function saveRun(inter, runId = 'analysis-run') {
 }
 const node = path => ({ id: `file:${path}`, type: 'file', name: path, filePath: path, summary: `Module ${path}`, tags: [], complexity: 'simple' });
 const run = (script, ...args) => spawnSync(process.execPath, [join(skill, script), ...args], { encoding: 'utf8' });
-const merge = root => spawnSync('python3', [join(skill, 'merge-batch-graphs.py'), root], { encoding: 'utf8' });
+const python = ['python3', 'python', 'py'].find(command => {
+  const probe = spawnSync(command, ['--version'], { encoding: 'utf8' });
+  return probe.status === 0 && /^Python 3\./.test(probe.stdout || probe.stderr);
+});
+if (!python) throw new Error('Python 3 is required for full analysis merge tests');
+const merge = root => {
+  const result = spawnSync(python, [join(skill, 'merge-batch-graphs.py'), root], { encoding: 'utf8' });
+  if (result.error) throw result.error;
+  if (result.signal) throw new Error(`Merger terminated by ${result.signal}`);
+  return result;
+};
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'ua-full-contract-'));
