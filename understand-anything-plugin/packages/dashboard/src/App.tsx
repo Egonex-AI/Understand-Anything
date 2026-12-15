@@ -15,6 +15,7 @@ import PersonaSelector from "./components/PersonaSelector";
 import ProjectOverview from "./components/ProjectOverview";
 import FileExplorer from "./components/FileExplorer";
 import WarningBanner from "./components/WarningBanner";
+import AnalysisBanner from "./components/AnalysisBanner";
 import StalenessBanner from "./components/StalenessBanner";
 import TokenGate from "./components/TokenGate";
 import CloudBar from "./components/CloudBar";
@@ -691,6 +692,7 @@ function DashboardContent({
 
       {/* Graph freshness warning banner */}
       {!loadError && <StalenessBanner freshness={graphFreshness} />}
+      {!loadError && <AnalysisBanner analysis={graph?.analysis} />}
 
       {/* Validation warning banner */}
       {allIssues.length > 0 && !loadError && (

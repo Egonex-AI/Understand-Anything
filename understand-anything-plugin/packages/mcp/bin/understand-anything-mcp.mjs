@@ -36,6 +36,7 @@ import {
   buildOnboardingGuide,
 } from "@understand-anything/skill";
 import { changedFiles } from "../lib/changed-files.mjs";
+import { analysisSummary, analysisWarning } from "../lib/analysis-status.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const VIEWER_BIN = path.resolve(__dirname, "../../viewer/bin/viewer.mjs");
@@ -130,9 +131,10 @@ async function freshnessSummary(root, graph) {
 
 async function stalenessWarning(root, graph) {
   const summary = await freshnessSummary(root, graph);
-  if (summary === "fresh") return "";
+  const completeness = analysisWarning(graph);
+  if (summary === "fresh") return completeness;
   return (
-    `> **Graph freshness: ${summary}.** ` +
+    completeness + `> **Graph freshness: ${summary}.** ` +
     "Graph-derived context may omit recent changes. " +
     "Re-run /understand to refresh.\n\n"
   );
@@ -285,6 +287,7 @@ server.registerTool(
           `- **Frameworks:** ${graph.project.frameworks.join(", ") || "—"}`,
           `- **Analyzed at:** ${graph.project.analyzedAt} (commit ${graph.project.gitCommitHash ?? "?"})`,
           `- **Freshness:** ${freshness}`,
+          analysisSummary(graph),
           `- **Size:** ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.layers.length} layers, ${graph.tour.length} tour steps`,
           `- **Node types:** ${Object.entries(counts).map(([t, c]) => `${t}: ${c}`).join(", ")}`,
           `- **Config:** autoUpdate=${config.autoUpdate}, outputLanguage=${config.outputLanguage}`,
@@ -409,7 +412,7 @@ server.registerTool(
           : staged
             ? "in the index"
             : "in the working tree, index, or untracked files";
-        return textResult(`No changed files found ${scope} for this project.`);
+        return textResult(analysisWarning(graph) + `No changed files found ${scope} for this project.`);
       }
 
       const context = buildDiffContext(graph, files);

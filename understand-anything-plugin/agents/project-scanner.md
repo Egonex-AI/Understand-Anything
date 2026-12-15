@@ -187,7 +187,7 @@ After Steps A + B + C have all completed, read:
 
 Do NOT re-walk the file tree, re-count lines, or re-derive categories — trust `scan-project.mjs` entirely. Do NOT re-implement import resolution — trust `extract-import-map.mjs` entirely.
 
-Preserve `contentDigest`, `excludePatterns`, `excludeAnalysisData`, and `failures` from the scanner in `scan-result.json`. The finalizer uses these fields to verify that the analyzed source inventory has not changed. If either scanner or import extraction reports failures, stop this phase and report them; do not emit a successful scan result.
+Preserve `contentDigest`, `excludePatterns`, `excludeAnalysisData`, and `failures` from the scanner in `scan-result.json`. The finalizer uses these fields to verify that the analyzed source inventory has not changed. Scanner failures, import initialization failures, resolver-configuration failures and file-read failures stop this phase. Import failures with `stage: file-analyze` and a path in the scanned inventory are recorded verbatim as `importFailures` in `scan-result.json`; retain those files in the inventory and pass their errors to the orchestrator. They require failed-file coverage in the batch completion receipts and remain visible in a published partial graph.
 
 **IMPORTANT:** The final output must NOT contain the `scriptCompleted` or `stats` fields from either bundled script, nor your transient `rawDescription` / `readmeHead` work-strings. Strip them when assembling the final JSON. The final `importMap` MUST equal the `importMap` field from `extract-import-map.mjs` verbatim (do not edit, re-sort, or filter it). The final `files` array MUST equal Step B's `files` array verbatim (do not re-order, drop, or augment it).
 

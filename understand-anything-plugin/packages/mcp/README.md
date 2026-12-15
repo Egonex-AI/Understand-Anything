@@ -8,6 +8,12 @@ The server is **read-only with respect to analysis**: it serves graphs that
 already exist, it does not generate them. Graph generation ("ingestion") is the
 LLM-agent pipeline described below.
 
+Graph completeness is reported separately from Git freshness. A partial graph
+includes completed/expected file counts and failures with their file paths,
+stages and reasons. Status and context tools expose these details even when the
+graph matches HEAD. Run `/understand` again to retry pending work. Graphs without
+an analysis report have unknown completeness.
+
 ```
 ┌────────────┐  stdio (JSON-RPC)  ┌──────────────────────────┐   reads   ┌──────────────────────────┐
 │ MCP client │ ◄────────────────► │ understand-anything-mcp  │ ────────► │ <repo>/.ua/              │

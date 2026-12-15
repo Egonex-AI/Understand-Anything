@@ -3,6 +3,8 @@ import { join, isAbsolute, relative, basename } from "node:path";
 import type { KnowledgeGraph, AnalysisMeta, ProjectConfig } from "../types.js";
 import type { FingerprintStore } from "../fingerprint.js";
 import { validateGraph, type GraphIssue } from "../schema.js";
+import { assertPublicationComplete } from "./publication.js";
+export * from "./publication.js";
 
 const UA_DIR = ".ua";
 const LEGACY_UA_DIR = ".understand-anything";
@@ -110,6 +112,7 @@ function loadGraphFile(
   label: string,
   options?: { validate?: boolean },
 ): KnowledgeGraph | null {
+  assertPublicationComplete(resolveUaDir(projectRoot));
   const filePath = join(resolveUaDir(projectRoot), filename);
   if (!existsSync(filePath)) return null;
 
@@ -137,6 +140,7 @@ export function saveMeta(projectRoot: string, meta: AnalysisMeta): void {
 }
 
 export function loadMeta(projectRoot: string): AnalysisMeta | null {
+  assertPublicationComplete(resolveUaDir(projectRoot));
   const filePath = join(resolveUaDir(projectRoot), META_FILE);
   if (!existsSync(filePath)) return null;
   return JSON.parse(readFileSync(filePath, "utf-8")) as AnalysisMeta;
@@ -148,6 +152,7 @@ export function saveFingerprints(projectRoot: string, store: FingerprintStore): 
 }
 
 export function loadFingerprints(projectRoot: string): FingerprintStore | null {
+  assertPublicationComplete(resolveUaDir(projectRoot));
   const filePath = join(resolveUaDir(projectRoot), FINGERPRINT_FILE);
   if (!existsSync(filePath)) return null;
   try {

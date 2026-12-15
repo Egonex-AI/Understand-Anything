@@ -1,4 +1,10 @@
 export const ko = {
+  analysis: {
+    partial: "분석이 일부 완료되었습니다",
+    coverage: "파일 {completed}/{expected}개 완료",
+    retry: "/understand를 다시 실행하여 미완료 파일과 단계를 재시도하세요. 완료된 결과는 계속 사용할 수 있습니다.",
+    stages: { "file-analysis": "파일 분석", structure: "구조 추출", "call-graph": "호출 관계", architecture: "아키텍처", tour: "가이드 투어", review: "검토" },
+  },
   common: {
     loading: "프로젝트 로딩 중...",
     computingGraphLayout: "그래프 레이아웃을 계산하는 중...",

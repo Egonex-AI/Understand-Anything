@@ -131,6 +131,45 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
     expect(graph.nodes[0].filePath).toBe("src/a.ts");
   });
 
+  it("blocks graph, metadata and freshness reads until publication recovery completes", async () => {
+    const journal = join(root, ".ua", "publication.json");
+    writeFileSync(journal, "{}");
+    try {
+      for (const endpoint of ["knowledge-graph.json", "meta.json", "staleness.json"]) {
+        const response = await fetch(`${base()}/${endpoint}?token=${viewer.token}`);
+        expect(response.status).toBe(503);
+        expect((await response.json()).error).toContain("publication is incomplete");
+      }
+    } finally {
+      rmSync(journal);
+    }
+    expect((await fetch(`${base()}/knowledge-graph.json?token=${viewer.token}`)).status).toBe(200);
+  });
+
+  it("serves durable partial status on reload and reflects completed recovery", async () => {
+    const graph = fixtureGraph(git(root, "rev-parse", "HEAD"));
+    const path = join(root, ".ua", "knowledge-graph.json");
+    graph.analysis = {
+      version: 1, runId: "viewer-run", status: "partial",
+      expectedFiles: ["src/a.ts", "secret.txt"], completedFiles: ["src/a.ts"],
+      failures: [{ stage: "file-analysis", filePath: "secret.txt", message: "Agent timed out" }],
+    };
+    writeFileSync(path, JSON.stringify(graph));
+    for (let request = 0; request < 2; request++) {
+      const response = await fetch(`${base()}/knowledge-graph.json?token=${viewer.token}`);
+      expect(response.status).toBe(200);
+      expect((await response.json()).analysis).toEqual(graph.analysis);
+    }
+    graph.analysis.completedFiles = graph.analysis.expectedFiles;
+    graph.analysis.status = "complete";
+    graph.analysis.failures = [];
+    graph.nodes.push({ ...graph.nodes[0], id: "file:secret.txt", filePath: "secret.txt", name: "secret.txt" });
+    writeFileSync(path, JSON.stringify(graph));
+    const response = await fetch(`${base()}/knowledge-graph.json?token=${viewer.token}`);
+    expect((await response.json()).analysis.status).toBe("complete");
+    writeFileSync(path, JSON.stringify(fixtureGraph(git(root, "rev-parse", "HEAD"))));
+  });
+
   it("serves a protected no-store freshness report", async () => {
     const denied = await fetch(`${base()}/staleness.json`);
     expect(denied.status).toBe(403);

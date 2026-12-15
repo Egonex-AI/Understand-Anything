@@ -1,4 +1,10 @@
 export const ja = {
+  analysis: {
+    partial: "分析は一部完了しています",
+    coverage: "{expected} ファイル中 {completed} ファイル完了",
+    retry: "/understand を再実行すると、未完了のファイルと工程を再試行できます。完了済みの結果は利用できます。",
+    stages: { "file-analysis": "ファイル分析", structure: "構造抽出", "call-graph": "呼び出し関係", architecture: "アーキテクチャ", tour: "ガイドツアー", review: "レビュー" },
+  },
   common: {
     loading: "プロジェクトを読み込み中...",
     computingGraphLayout: "グラフのレイアウトを計算しています...",
