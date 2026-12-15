@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { readIncrementalFailures } from './incremental-analysis-report.mjs';
 import { createHash } from 'node:crypto';
 
 const skillDir = dirname(fileURLToPath(import.meta.url));
@@ -319,10 +320,12 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
   const graphFromDisk = graph === undefined;
   try {
     const { plan, baseline } = loadSymbolContext(projectRoot, intermediateDir);
+    const failedPaths = new Set(readIncrementalFailures(intermediateDir, plan).flatMap(failure => failure.filePath ? [failure.filePath] : []));
     report.baseCommit = plan.baseCommit;
     report.headCommit = plan.headCommit;
     graph ??= readJson(join(intermediateDir, 'assembled-graph.json'));
     if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw new Error('Invalid assembled graph');
+    if (graph.nodes.some(node => failedPaths.has(node.filePath))) throw new Error('Failed files must not contribute graph nodes');
     report.graphHash = createHash('sha256').update(JSON.stringify(graph)).digest('hex');
     let parser;
     const evidenceByPath = new Map();
@@ -353,6 +356,7 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
       return { nodes, edges: graph.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)) };
     };
     for (const previous of baseline.files) {
+      if (failedPaths.has(previous.filePath)) continue;
       const current = fileGraph(previous.filePath);
       let baseEvidence;
       let headEvidence;
@@ -394,11 +398,15 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
           .map(({ oldId, newId }) => [oldId, newId]));
         const deleted = new Set(report.files.flatMap(file => file.missing.map(node => node.id)));
         const baselineBindings = new Map(baseline.files.flatMap(file => file.nodes.filter(symbolKind))
-          .map(node => [node.id, deleted.has(node.id) ? null : replacements.get(node.id) ?? node.id]));
+          .map(node => [node.id, failedPaths.has(node.filePath) || deleted.has(node.id) ? null : replacements.get(node.id) ?? node.id]));
         const currentBindings = new Map();
         // These descriptors belong to the initial CURRENT analysis, not the
         // old published graph. Both sides therefore map against HEAD source.
         for (const previous of hasRetry ? retry.currentFiles : []) {
+          if (failedPaths.has(previous.filePath)) {
+            for (const node of previous.nodes) currentBindings.set(node.id, null);
+            continue;
+          }
           const current = fileGraph(previous.filePath);
           const needsEvidence = previous.nodes.some(node => symbolKind(node) && !hasPreservedIdentity(node, previous, current, true));
           const evidence = needsEvidence && previous.filePath ? await parseHead(previous.filePath) : undefined;

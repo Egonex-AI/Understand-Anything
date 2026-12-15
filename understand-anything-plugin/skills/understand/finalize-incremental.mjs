@@ -24,6 +24,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { validateIncrementalSymbols, formatSymbolReport } from './validate-incremental-symbols.mjs';
+import { incrementalAnalysisReport, readIncrementalFailures } from './incremental-analysis-report.mjs';
+import { verifySourceSnapshot } from './full-analysis-contract.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
@@ -56,6 +58,8 @@ const WHOLE_FILE_TYPES = new Set([
   'pipeline',
   'schema',
   'resource',
+  'table',
+  'endpoint',
 ]);
 
 function readJson(path, fallback = null) {
@@ -112,9 +116,6 @@ function hasAnalyzedFileCoverage(nodes, filePath) {
     const path = normalizeRelativePath(node.filePath);
     if (path !== filePath || typeof node.id !== 'string') return false;
     if (WHOLE_FILE_TYPES.has(node.type)) return node.id === `${node.type}:${filePath}`;
-    if (node.type === 'table' || node.type === 'endpoint') {
-      return node.id.startsWith(`${node.type}:${filePath}:`);
-    }
     return false;
   });
 }
@@ -352,7 +353,7 @@ function isGeneratedOnly(plan) {
     && plan.ignoredFiles.length === 0;
 }
 
-function patchFingerprints(uaDir, plan, patch) {
+function patchFingerprints(uaDir, plan, patch, failedPaths) {
   const fingerprintPath = join(uaDir, 'fingerprints.json');
   const store = normalizeFingerprintStore(readJson(fingerprintPath, null), plan.baseCommit);
   const files = { ...store.files };
@@ -360,6 +361,7 @@ function patchFingerprints(uaDir, plan, patch) {
   for (const [filePath, fingerprint] of Object.entries(patch.files ?? {})) {
     files[filePath] = fingerprint;
   }
+  for (const filePath of failedPaths) delete files[filePath];
   atomicWriteJson(fingerprintPath, {
     version: '1.0.0',
     analysisPolicy: FINGERPRINT_ANALYSIS_POLICY,
@@ -407,6 +409,9 @@ async function main() {
   const patch = readJson(join(intermediateDir, 'fingerprint-patch.json'));
   const scan = readJson(join(intermediateDir, 'scan-result.json'), { totalFiles: 0 });
   if (!plan || !patch) throw new Error('Incremental plan or fingerprint patch is missing');
+  const failures = readIncrementalFailures(intermediateDir, plan);
+  const failedPaths = new Set(failures.flatMap(failure => failure.filePath ? [failure.filePath] : []));
+  const failedPhases = new Set(failures.filter(failure => !failure.filePath).map(failure => failure.stage));
   if (!Array.isArray(plan.contentFiles)) {
     throw new Error('Incremental plan is outdated; rerun prepare-incremental before finalizing');
   }
@@ -450,6 +455,8 @@ async function main() {
   // code-lessons sidecar would sit beside a tour it no longer matches.
   let previousGraph = readJson(graphPath, null);
   let graphWritten = false;
+  let publishedAnalysis;
+  if (plan.runId) verifySourceSnapshot(projectRoot, scan, plan.headCommit);
 
   if (plan.action === 'SKIP') {
     if (!previousGraph || !Array.isArray(previousGraph.nodes) || !Array.isArray(previousGraph.edges)) {
@@ -460,6 +467,10 @@ async function main() {
       scan.importMap ?? {},
       importMapRefreshPaths,
     );
+    if (plan.runId) {
+      publishedAnalysis = incrementalAnalysisReport(intermediateDir, plan, scan, previousGraph.analysis, refreshedGraph);
+      refreshedGraph.analysis = publishedAnalysis;
+    }
     atomicWriteJson(graphPath, {
       ...refreshedGraph,
       project: projectMetadata(previousGraph.project, plan, scan),
@@ -481,7 +492,7 @@ async function main() {
     const nodeIds = new Set(assembled.nodes.map(node => node.id));
     const pathIndex = buildPathIndex(assembled.nodes);
     const missingAnalyzedPaths = plan.filesToReanalyze.filter(
-      path => !hasAnalyzedFileCoverage(assembled.nodes, path),
+      path => !failedPaths.has(path) && !hasAnalyzedFileCoverage(assembled.nodes, path),
     );
     if (missingAnalyzedPaths.length > 0) {
       throw new Error(
@@ -489,16 +500,16 @@ async function main() {
         `${missingAnalyzedPaths.join(', ')}; baseline not advanced`,
       );
     }
-    if (plan.rerunArchitecture && !existsSync(join(intermediateDir, 'layers.json'))) {
+    if (plan.rerunArchitecture && !failedPhases.has('architecture') && !existsSync(join(intermediateDir, 'layers.json'))) {
       throw new Error('Architecture update requires layers.json; baseline not advanced');
     }
-    if (plan.rerunTour && !existsSync(join(intermediateDir, 'tour.json'))) {
+    if (plan.rerunTour && !failedPhases.has('tour') && !existsSync(join(intermediateDir, 'tour.json'))) {
       throw new Error('Architecture update requires tour.json; baseline not advanced');
     }
-    const rawLayers = plan.rerunArchitecture
+    const rawLayers = failedPhases.has('architecture') ? [] : plan.rerunArchitecture
       ? readJson(join(intermediateDir, 'layers.json'))
       : baseGraph.layers ?? [];
-    const rawTour = plan.rerunTour
+    const rawTour = failedPhases.has('tour') ? [] : plan.rerunTour
       ? readJson(join(intermediateDir, 'tour.json'))
       : baseGraph.tour ?? [];
     const now = new Date().toISOString();
@@ -511,9 +522,13 @@ async function main() {
       },
       nodes: assembled.nodes,
       edges: assembled.edges,
-      layers: assignLayers(rawLayers, assembled.nodes, assembled.edges),
+      layers: failedPhases.has('architecture') ? [] : assignLayers(rawLayers, assembled.nodes, assembled.edges),
       tour: normalizeTour(rawTour, nodeIds, pathIndex),
     };
+    if (plan.runId) {
+      publishedAnalysis = incrementalAnalysisReport(intermediateDir, plan, scan, baseGraph.analysis, graph);
+      graph.analysis = publishedAnalysis;
+    }
 
     // Ordering is intentional: a failed graph save must never advance the
     // structural baseline and hide the failed update from the next run.
@@ -535,8 +550,8 @@ async function main() {
   let fingerprintBackup = null;
   try {
     if (fingerprintsExisted) fingerprintBackup = readJson(fingerprintPath);
-    patchFingerprints(uaDir, plan, patch);
-    advanceMeta(uaDir, plan, scan.totalFiles);
+    patchFingerprints(uaDir, plan, patch, new Set(publishedAnalysis?.failures.flatMap(failure => failure.filePath ? [failure.filePath] : []) ?? failedPaths));
+    advanceMeta(uaDir, plan, publishedAnalysis?.completedFiles.length ?? scan.totalFiles);
   } catch (error) {
     if (graphWritten) {
       if (previousGraph && Array.isArray(previousGraph.nodes)) {
@@ -553,8 +568,9 @@ async function main() {
     }
     throw error;
   }
+  rmSync(join(intermediateDir, 'incremental-baseline.json'), { force: true });
   process.stdout.write(
-    `Incremental update finalized: ${plan.action}; analyzedFiles=${scan.totalFiles}\n`,
+    `Incremental update finalized: ${plan.action}; status=${publishedAnalysis?.status ?? 'complete'}; analyzedFiles=${publishedAnalysis?.completedFiles.length ?? scan.totalFiles}/${scan.totalFiles}\n`,
   );
 }
 

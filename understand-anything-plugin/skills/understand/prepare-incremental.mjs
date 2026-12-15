@@ -35,6 +35,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { AnalysisReportSchema } from '../../packages/core/dist/schema.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
@@ -128,9 +130,12 @@ function clearIncrementalScratch(intermediateDir) {
     'code-lessons.normalized.json',
     'incremental-symbol-report.json',
     'incremental-edge-candidates.json',
+    'incremental-failures.json',
+    'phase-failures.json',
+    'analysis-run.json',
   ]);
   for (const name of readdirSync(intermediateDir)) {
-    if (exactNames.has(name) || /^batch-\d+(?:-part-\d+)?\.json$/.test(name)) {
+    if (exactNames.has(name) || /^batch-\d+(?:-part-\d+|\.complete)?\.json$/.test(name)) {
       unlinkSync(join(intermediateDir, name));
     }
   }
@@ -506,6 +511,7 @@ async function main() {
   const scanPath = join(intermediateDir, 'scan-result.json');
   const oldScan = readJson(scanPath, {});
   const graph = readJson(join(uaDir, 'knowledge-graph.json'), {});
+  const previousAnalysis = graph.analysis === undefined ? undefined : AnalysisReportSchema.parse(graph.analysis);
   const oldFingerprints = normalizeFingerprintStore(
     readJson(join(uaDir, 'fingerprints.json'), null),
     baseCommit,
@@ -545,6 +551,9 @@ async function main() {
   }
   const currentInventory = sorted(currentScan.files.map(file => file.path));
   const currentInventorySet = new Set(currentInventory);
+  const pendingFiles = sorted(previousAnalysis?.failures.flatMap(failure =>
+    failure.filePath && currentInventorySet.has(failure.filePath) ? [failure.filePath] : [],
+  ) ?? []);
   // The durable graph may have advanced before a failed fingerprints/meta save.
   // Use only the preserved graph, even when retrying against a different HEAD.
   const oldInventory = inventoryFrom(baselineScan, baselineGraph, oldFingerprints);
@@ -579,6 +588,7 @@ async function main() {
   const currentChangedPaths = sorted([
     ...nonGeneratedDiffPaths.filter(path => currentInventorySet.has(path)),
     ...currentInventory.filter(path => !oldInventorySet.has(path)),
+    ...pendingFiles,
   ]);
 
   const currentFingerprints = await buildCurrentFingerprints(
@@ -606,6 +616,21 @@ async function main() {
     oldInventory,
     currentInventory,
   );
+  if (!requiresBaselineRebuild && previousAnalysis?.status === 'partial') {
+    const pendingPhases = previousAnalysis.failures.filter(failure => !failure.filePath);
+    const sourceChanges = currentChangedPaths.filter(path => !pendingFiles.includes(path));
+    if (sourceChanges.length === 0 && deletedFiles.length === 0) {
+      decision.action = pendingPhases.length ? 'ARCHITECTURE_UPDATE' : 'PARTIAL_UPDATE';
+      decision.filesToReanalyze = pendingFiles;
+      decision.rerunArchitecture = pendingPhases.some(failure => failure.stage === 'architecture');
+      decision.rerunTour = pendingPhases.some(failure => failure.stage === 'tour');
+    }
+    decision.filesToReanalyze = sorted([...decision.filesToReanalyze, ...pendingFiles]);
+    if (pendingPhases.some(failure => failure.stage === 'architecture')) decision.rerunArchitecture = true;
+    if (pendingPhases.some(failure => failure.stage === 'tour')) decision.rerunTour = true;
+    if (pendingPhases.length && decision.action === 'SKIP') decision.action = 'ARCHITECTURE_UPDATE';
+    decision.reason += '; retry unresolved analysis';
+  }
 
   const onlyGeneratedArtifacts =
     !requiresBaselineRebuild
@@ -671,6 +696,7 @@ async function main() {
   if (!onlyGeneratedArtifacts) atomicWriteJson(scanPath, refreshedScan);
 
   const plan = {
+    runId: randomUUID(),
     baseCommit,
     headCommit,
     action: decision.action,
@@ -682,6 +708,7 @@ async function main() {
     importMapRefreshPaths: importAnalysisPaths,
     rerunArchitecture: decision.rerunArchitecture,
     rerunTour: decision.rerunTour,
+    rerunReview: previousAnalysis?.failures.some(failure => failure.stage === 'review') ?? false,
     reason: decision.reason,
   };
 

@@ -729,6 +729,63 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
 });
 
 describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
+  it('publishes a failed file as pending and retries it at the same commit', () => {
+    const f = symbolFixture(2);
+    writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
+    const head = commit(f.root, 'extend source');
+    const { plan } = prepare(f.root, f.baseCommit);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), f.root, 'file-analysis', 'Agent failed after two attempts', 'src/a.ts'], f.root);
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const graphPath = join(f.dataDir, 'knowledge-graph.json');
+    const partial = JSON.parse(readFileSync(graphPath, 'utf8'));
+    expect(partial.analysis.status).toBe('partial');
+    expect(partial.analysis.failures).toEqual([{ stage: 'file-analysis', filePath: 'src/a.ts', message: 'Agent failed after two attempts' }]);
+    expect(partial.nodes.some(node => node.filePath === 'src/a.ts')).toBe(false);
+    expect(JSON.parse(readFileSync(join(f.dataDir, 'fingerprints.json'), 'utf8')).files).not.toHaveProperty('src/a.ts');
+    const retry = prepare(f.root, head);
+    expect(retry.plan.action).toBe('PARTIAL_UPDATE');
+    expect(retry.plan.filesToReanalyze).toEqual(['src/a.ts']);
+    f.write('batch-1.json', { nodes: [f.fileNode], edges: [] });
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    const complete = JSON.parse(readFileSync(graphPath, 'utf8'));
+    expect(complete.analysis.status).toBe('complete');
+    expect(complete.analysis.failures).toEqual([]);
+    expect(JSON.parse(readFileSync(join(f.dataDir, 'fingerprints.json'), 'utf8')).files).toHaveProperty('src/a.ts');
+    expect(prepare(f.root, head).plan.action).toBe('SKIP');
+  });
+
+  it('rejects failure reports from a previous preparation', () => {
+    const f = symbolFixture(2);
+    writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
+    commit(f.root, 'extend source');
+    prepare(f.root, f.baseCommit);
+    f.write('incremental-failures.json', { runId: 'old-run', failures: [{ stage: 'file-analysis', filePath: 'src/a.ts', message: 'Failed' }] });
+    const result = spawnSync(process.execPath, [finalizeScript, f.root], { encoding: 'utf8' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('different analysis run');
+  });
+
+  it('retries a failed tour without reanalyzing successful files', () => {
+    const { root, baseCommit } = setupRepository({ 'src/a.ts': 'export const a = 1;\n' });
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const graph = JSON.parse(readFileSync(graphPath, 'utf8'));
+    const paths = graph.nodes.map(node => node.filePath);
+    graph.analysis = { version: 1, runId: 'partial-tour', status: 'partial', expectedFiles: paths, completedFiles: paths, failures: [{ stage: 'tour', message: 'Agent timed out' }] };
+    writeFileSync(graphPath, JSON.stringify(graph));
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.action).toBe('ARCHITECTURE_UPDATE');
+    expect(plan.filesToReanalyze).toEqual([]);
+    expect(plan.rerunTour).toBe(true);
+    expect(plan.rerunArchitecture).toBe(false);
+    run(python, [mergeScript, root], root);
+    writeFileSync(join(root, '.ua', 'intermediate', 'tour.json'), JSON.stringify(graph.tour));
+    run(process.execPath, [finalizeScript, root], root);
+    expect(JSON.parse(readFileSync(graphPath, 'utf8')).analysis.status).toBe('complete');
+  });
+
   it.each([undefined, 'unknown-policy'])('requires full analysis for a baseline with policy %s even at unchanged HEAD', policy => {
     const { root, baseCommit } = setupRepository({
       'src/a.ts': 'export function authorize(isAdmin: boolean) { return isAdmin; }\n',
@@ -1435,7 +1492,7 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
   it.each([
     ['table', 'db/schema.sql', 'users'],
     ['endpoint', 'api/openapi.yaml', 'GET-users'],
-  ])('accepts a valid %s node as analyzed-file coverage', (nodeType, changedPath, name) => {
+  ])('requires whole-file coverage alongside a %s child node', (nodeType, changedPath, name) => {
     const initialContent = nodeType === 'table'
       ? 'CREATE TABLE users (id INT);\n'
       : 'openapi: 3.0.0\npaths: {}\n';
@@ -1468,6 +1525,13 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
       JSON.stringify({ nodes: [...retained.nodes, analyzedNode], edges: retained.edges }),
       'utf-8',
     );
+    const incomplete = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf8' });
+    expect(incomplete.status).not.toBe(0);
+    expect(incomplete.stderr).toContain('missing whole-file nodes');
+    writeFileSync(join(intermediate, 'assembled-graph.json'), JSON.stringify({
+      nodes: [...retained.nodes, { ...analyzedNode, id: `file:${changedPath}`, type: 'file', name: changedPath }, analyzedNode],
+      edges: retained.edges,
+    }));
     run(process.execPath, [finalizeScript, root], root);
 
     const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
