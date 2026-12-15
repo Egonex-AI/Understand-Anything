@@ -19,12 +19,21 @@ if (!validation.success || validation.issues.length > 0) {
   throw new Error(`Reviewed graph validation failed: ${validation.fatal ?? validation.issues.map(issue => issue.message).join('; ')}`);
 }
 const graph = validation.data;
+if (JSON.stringify(graph.analysis) !== JSON.stringify(previous.analysis)) {
+  throw new Error('Review must preserve the published analysis report; retry analysis to resolve failures');
+}
 const commit = previous.project.gitCommitHash;
 if (graph.project.gitCommitHash !== commit || fingerprints.gitCommitHash !== commit) {
   throw new Error('Reviewed graph does not match the published analysis baseline');
 }
-const files = verifySourceSnapshot(root, readJson(join(intermediate, 'scan-result.json')), commit);
+const inventory = verifySourceSnapshot(root, readJson(join(intermediate, 'scan-result.json')), commit);
+const files = previous.analysis?.completedFiles ?? inventory;
+if (previous.analysis && JSON.stringify([...previous.analysis.expectedFiles].sort()) !== JSON.stringify([...inventory].sort())) {
+  throw new Error('Reviewed analysis inventory does not match the current source');
+}
 assertFileCoverage(graph.nodes, files, 'reviewed graph');
+const failed = new Set(previous.analysis?.failures.flatMap(failure => failure.filePath ? [failure.filePath] : []) ?? []);
+if (graph.nodes.some(node => failed.has(node.filePath))) throw new Error('Review cannot introduce nodes for failed files');
 if (Object.keys(fingerprints.files).length !== files.length) throw new Error('Published fingerprint inventory is incomplete');
 for (const path of files) {
   if (fingerprints.files[path]?.contentHash !== contentHash(readFileSync(join(root, path), 'utf8'))) {

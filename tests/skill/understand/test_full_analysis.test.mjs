@@ -59,7 +59,77 @@ function expectUnpublished(fixture) {
   return result;
 }
 
+function failSecondBatch(f) {
+  rmSync(join(f.inter, 'batch-2.json'));
+  const failurePath = join(f.inter, 'failures.json');
+  save(failurePath, [{ stage: 'file-analysis', filePath: 'b.ts', message: 'Agent failed after two attempts' }]);
+  const receipt = run('complete-batch.mjs', f.root, '2', '0', failurePath);
+  expect(receipt.status, receipt.stderr).toBe(0);
+  f.graph.nodes = [node('a.ts')];
+  save(join(f.inter, 'assembled-graph.json'), f.graph);
+}
+
 describe('full analysis publication contract', { timeout: 30_000 }, () => {
+  it('publishes successful batches with durable failures and fingerprints only for completed files', () => {
+    const f = fixture();
+    failSecondBatch(f);
+    const merged = merge(f.root);
+    expect(merged.status, merged.stderr).toBe(0);
+    save(join(f.inter, 'assembled-graph.json'), { ...f.graph, ...read(join(f.inter, 'assembled-graph.json')) });
+    const result = run('finalize-full.mjs', f.root);
+    expect(result.status, result.stderr).toBe(0);
+    const published = read(join(f.ua, 'knowledge-graph.json'));
+    expect(published.analysis).toMatchObject({ status: 'partial', expectedFiles: ['a.ts', 'b.ts'], completedFiles: ['a.ts'] });
+    expect(published.analysis.failures[0]).toMatchObject({ filePath: 'b.ts', message: 'Agent failed after two attempts' });
+    expect(Object.keys(read(join(f.ua, 'fingerprints.json')).files)).toEqual(['a.ts']);
+    expect(read(join(f.ua, 'meta.json')).analyzedFiles).toBe(1);
+    save(join(f.inter, 'assembled-graph.json'), published);
+    expect(run('finalize-review.mjs', f.root).status).toBe(0);
+    delete published.analysis;
+    save(join(f.inter, 'assembled-graph.json'), published);
+    expect(run('finalize-review.mjs', f.root).stderr).toContain('preserve the published analysis report');
+  });
+
+  it('requires explicit failure coverage and rejects stale outputs for failed files', () => {
+    const f = fixture();
+    const path = join(f.inter, 'failures.json');
+    save(path, [{ stage: 'file-analysis', filePath: 'foreign.ts', message: 'Failed' }]);
+    expect(run('complete-batch.mjs', f.root, '2', '0', path).stderr).toContain('assigned file');
+    save(path, [{ stage: 'file-analysis', filePath: 'b.ts', message: 'Failed' }]);
+    expect(run('complete-batch.mjs', f.root, '2', '1', path).status).not.toBe(0);
+    failSecondBatch(f);
+    f.graph.nodes.push(node('b.ts'));
+    save(join(f.inter, 'assembled-graph.json'), f.graph);
+    expectUnpublished(f);
+  });
+
+  it('publishes available file results when architecture and tour fail', () => {
+    const f = fixture();
+    for (const phase of ['architecture', 'tour']) {
+      const recorded = run('record-phase-failure.mjs', f.root, phase, 'Agent timed out after two attempts');
+      expect(recorded.status, recorded.stderr).toBe(0);
+    }
+    const result = run('finalize-full.mjs', f.root);
+    expect(result.status, result.stderr).toBe(0);
+    const graph = read(join(f.ua, 'knowledge-graph.json'));
+    expect(graph.analysis.status).toBe('partial');
+    expect(graph.analysis.completedFiles).toHaveLength(2);
+    expect(graph.analysis.failures.map(item => item.stage)).toEqual(['architecture', 'tour']);
+    expect(graph.layers).toEqual([]);
+    expect(graph.tour).toEqual([]);
+  });
+
+  it('does not replace the published graph when every batch failed', () => {
+    const f = fixture();
+    failSecondBatch(f);
+    rmSync(join(f.inter, 'batch-1.json'));
+    save(join(f.inter, 'failures.json'), [{ stage: 'structure', filePath: 'a.ts', message: 'Parser failed' }]);
+    expect(run('complete-batch.mjs', f.root, '1', '0', join(f.inter, 'failures.json')).status).toBe(0);
+    f.graph.nodes = [];
+    save(join(f.inter, 'assembled-graph.json'), f.graph);
+    expect(expectUnpublished(f).stderr).toContain('No files completed analysis');
+  });
+
   it('rejects a completely missing batch at merge and publication', () => {
     const f = fixture();
     rmSync(join(f.inter, 'batch-2.json'));
@@ -177,6 +247,7 @@ describe('full analysis publication contract', { timeout: 30_000 }, () => {
     const f = fixture();
     expect(run('finalize-full.mjs', f.root).status).toBe(0);
     const published = readFileSync(join(f.ua, 'knowledge-graph.json'), 'utf8');
+    writeFileSync(join(f.inter, 'assembled-graph.json'), published);
     writeFileSync(join(f.root, 'a.ts'), 'export const a = 100;\n');
     const result = run('finalize-review.mjs', f.root);
     expect(result.status).not.toBe(0);

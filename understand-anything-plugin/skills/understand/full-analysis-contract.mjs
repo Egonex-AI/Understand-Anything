@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveUaDir } from '../../packages/core/dist/index.js';
+import { AnalysisReportSchema, AnalysisFailureSchema } from '../../packages/core/dist/schema.js';
 
 const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
 export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -66,8 +67,16 @@ export function readFullManifest(projectRoot) {
   return { intermediate, scan, manifest, files, batchIds };
 }
 
-export function readBatchOutput(intermediate, batch, partCount) {
-  if (!Number.isSafeInteger(partCount) || partCount < 1) throw new Error(`batch ${batch.batchIndex}: invalid part count`);
+export function readBatchOutput(intermediate, batch, partCount, failures = []) {
+  if (!Array.isArray(failures)) throw new Error('Batch failures must be an array');
+  const assigned = pathsFrom(batch.files, `batch ${batch.batchIndex}`);
+  const failed = new Set(failures.map(value => {
+    const failure = AnalysisFailureSchema.parse(value);
+    if (!('filePath' in failure) || !assigned.includes(failure.filePath)) throw new Error('Batch failure must identify an assigned file');
+    return failure.filePath;
+  }));
+  const completed = assigned.filter(path => !failed.has(path));
+  if (!Number.isSafeInteger(partCount) || partCount < 0 || (partCount === 0 && completed.length > 0)) throw new Error(`batch ${batch.batchIndex}: invalid part count`);
   const prefix = `batch-${batch.batchIndex}`;
   const present = readdirSync(intermediate).filter(name => name === `${prefix}.json` || name.startsWith(`${prefix}-part-`));
   if (partCount > present.length) {
@@ -88,13 +97,27 @@ export function readBatchOutput(intermediate, batch, partCount) {
     nodes.push(...output.nodes);
     return { name, sha256: fileDigest(path) };
   });
-  assertFileCoverage(nodes, pathsFrom(batch.files, prefix), prefix);
+  assertFileCoverage(nodes, completed, prefix);
+  if (nodes.some(node => failed.has(node.filePath))) throw new Error(`${prefix}: failed files must not contribute graph nodes`);
   return parts;
+}
+
+export function readPhaseFailures(intermediate, runId) {
+  const path = join(intermediate, 'phase-failures.json');
+  if (!existsSync(path)) return [];
+  const record = readJson(path);
+  if (record.runId !== runId || !Array.isArray(record.failures)) throw new Error('Phase failures belong to a different analysis run');
+  return record.failures.map(value => {
+    const failure = AnalysisFailureSchema.parse(value);
+    if ('filePath' in failure) throw new Error('Phase failures must identify a graph-wide phase');
+    return failure;
+  });
 }
 
 export function validateFullAnalysis(projectRoot, graph) {
   const input = readFullManifest(projectRoot);
   const { intermediate, manifest, batchIds, files } = input;
+  const failures = [];
   for (const name of readdirSync(intermediate).filter(name => name.startsWith('batch-') && name.endsWith('.json'))) {
     const match = /^batch-(\d+)(?:-part-\d+|\.complete)?\.json$/.exec(name);
     if (!match || !batchIds.has(Number(match[1]))) throw new Error(`Unexpected batch output: ${name}`);
@@ -102,11 +125,22 @@ export function validateFullAnalysis(projectRoot, graph) {
   for (const batch of manifest.batches) {
     const receipt = readJson(join(intermediate, `batch-${batch.batchIndex}.complete.json`));
     if (receipt.runId !== manifest.runId || receipt.batchIndex !== batch.batchIndex) throw new Error(`batch ${batch.batchIndex}: completion receipt belongs to a different run`);
-    const parts = readBatchOutput(intermediate, batch, receipt.partCount);
+    const parts = readBatchOutput(intermediate, batch, receipt.partCount, receipt.failures);
     if (JSON.stringify(parts) !== JSON.stringify(receipt.parts)) throw new Error(`batch ${batch.batchIndex}: output changed after completion`);
+    failures.push(...(receipt.failures ?? []));
   }
-  if (graph !== undefined) assertFileCoverage(graph.nodes, files, 'assembled graph');
-  return input;
+  failures.push(...readPhaseFailures(intermediate, manifest.runId));
+  const failedFiles = new Set(failures.flatMap(failure => failure.filePath ? [failure.filePath] : []));
+  const completedFiles = files.filter(path => !failedFiles.has(path));
+  const analysis = AnalysisReportSchema.parse({
+    version: 1, runId: manifest.runId, status: failures.length ? 'partial' : 'complete',
+    expectedFiles: files, completedFiles, failures,
+  });
+  if (graph !== undefined) {
+    assertFileCoverage(graph.nodes, completedFiles, 'assembled graph');
+    if (graph.nodes.some(node => failedFiles.has(node.filePath))) throw new Error('Failed files must not contribute graph nodes');
+  }
+  return { ...input, analysis };
 }
 
 export function verifySourceSnapshot(projectRoot, scan, commit) {

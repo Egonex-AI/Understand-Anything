@@ -9,7 +9,12 @@ const root = realpathSync(argument);
 const uaDir = resolveUaDir(root);
 const intermediate = join(uaDir, 'intermediate');
 const candidate = readJson(join(intermediate, 'assembled-graph.json'));
-const { scan, files } = validateFullAnalysis(root, candidate);
+const { scan, analysis } = validateFullAnalysis(root, candidate);
+const files = analysis.completedFiles;
+if (files.length === 0) throw new Error('No files completed analysis; previous graph remains published');
+candidate.analysis = analysis;
+if (analysis.failures.some(failure => failure.stage === 'architecture')) candidate.layers = [];
+if (analysis.failures.some(failure => failure.stage === 'tour')) candidate.tour = [];
 const validation = validateGraph(candidate);
 if (!validation.success || validation.issues.length > 0) {
   throw new Error(`Graph validation failed: ${validation.fatal ?? validation.issues.map(issue => issue.message).join('; ')}`);
@@ -44,4 +49,4 @@ for (const [name, data] of artifacts) {
 }
 // 图谱最后发布，读取方只会在指纹和元数据就绪后看到新图谱。
 for (const [name] of artifacts) renameSync(join(intermediate, `${name}.pending-${process.pid}`), join(uaDir, name));
-process.stdout.write(`Full analysis finalized: ${files.length} files\n`);
+process.stdout.write(`Analysis finalized (${analysis.status}): ${files.length}/${analysis.expectedFiles.length} files\n`);
