@@ -24,7 +24,7 @@ Upload this project's knowledge graph to Understand Anything Cloud so teammates 
    - The first run signs in through the browser: the script prints a link and a short code. Tell the user to open the link and confirm the code, then wait for the script to finish (it polls for up to 15 minutes). Run it with a generous timeout.
    - `--public` publishes a graph anyone with the link can view (free). Private graphs need the Pro plan (personal) or Team plan (team workspaces).
    - `--workspace <id>` uploads to a team workspace; `--project <id>` sets the project ID (defaults to the repository folder name).
-   - `--whoami` lists the signed-in account and workspaces; `--logout` signs out.
+   - `--whoami` lists the signed-in account and workspaces; `--logout` signs out and revokes the saved token.
    - Self-hosted servers: set `UA_CLOUD_URL`. In CI, set `UA_CLOUD_TOKEN` to an API token.
 
 4. Report the result to the user:

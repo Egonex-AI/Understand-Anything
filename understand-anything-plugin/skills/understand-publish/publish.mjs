@@ -146,9 +146,26 @@ Environment: UA_CLOUD_TOKEN (API token, e.g. in CI), UA_CLOUD_URL (self-hosted s
   }
   if (args.flags.has("logout")) {
     const all = readCreds();
+    const saved = all[server]?.token;
     delete all[server];
     saveCreds(all);
-    console.log("Signed out.");
+    if (!saved) {
+      console.log("Signed out.");
+      return;
+    }
+    // Revoke the token on the server too, so a copy of it stops working.
+    let revoked = false;
+    try {
+      const r = await api("/api/v1/token", { method: "DELETE", signal: AbortSignal.timeout(10000) }, saved);
+      revoked = r.ok || r.status === 401;
+    } catch {
+      // Offline or the server is unreachable: the message below says how to revoke it.
+    }
+    console.log(
+      revoked
+        ? "Signed out. The token was revoked."
+        : `Signed out on this computer. The token could not be revoked on the server; revoke it at ${server}/app/tokens.`,
+    );
     return;
   }
   let token = process.env.UA_CLOUD_TOKEN || readCreds()[server]?.token;

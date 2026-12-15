@@ -8,6 +8,7 @@ import type {
   TourStep,
 } from "@understand-anything/core/types";
 import type { ReactFlowInstance } from "@xyflow/react";
+import { containmentChain } from "./utils/containment";
 
 export type Persona = "non-technical" | "junior" | "experienced";
 export type NavigationLevel = "overview" | "layer-detail";
@@ -411,7 +412,11 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   navigateToNodeInLayer: (nodeId) => {
     const { graph, selectedNodeId, nodeHistory, nodeIdToLayerId, activeLayerId } = get();
     if (!graph) return;
-    const layerId = nodeIdToLayerId.get(nodeId) ?? null;
+    // Functions and classes belong to no layer: open the layer of the file that contains them.
+    const layerId =
+      containmentChain(graph, nodeId)
+        .map((id) => nodeIdToLayerId.get(id))
+        .find((id) => id !== undefined) ?? null;
     const newHistory =
       selectedNodeId && nodeId !== selectedNodeId
         ? [...nodeHistory, selectedNodeId].slice(-MAX_HISTORY)
