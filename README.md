@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="#-quick-start"><img src="https://img.shields.io/badge/Quick_Start-blue" alt="Quick Start" /></a>
-  <a href="https://github.com/Egonex-AI/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License: MIT" /></a>
+  <a href="https://github.com/KnowifyLab/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow" alt="License: MIT" /></a>
   <a href="https://docs.anthropic.com/en/docs/claude-code"><img src="https://img.shields.io/badge/Claude_Code-8A2BE2" alt="Claude Code" /></a>
   <a href="#codex"><img src="https://img.shields.io/badge/Codex-000000" alt="Codex" /></a>
   <a href="#vs-code--github-copilot"><img src="https://img.shields.io/badge/Copilot-24292e" alt="Copilot" /></a>
@@ -33,6 +33,9 @@
 <p align="center">
   <img src="assets/hero.png" alt="Understand Anything — Turn any codebase into an interactive knowledge graph" width="800" />
 </p>
+
+> [!TIP]
+> **New: Understand Anything Cloud.** Share a graph as a link, or keep one private map for your whole team, with `/understand-publish`. Public graphs are free. [See plans →](https://understand-anything.com/pricing)
 
 ---
 
@@ -101,9 +104,11 @@ Point `/understand-knowledge` at a [Karpathy-pattern LLM wiki](https://gist.gith
 ### 1. Install the plugin
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
+
+> **Updating:** run `/plugin` and choose **Installed → understand-anything → Update now**. To get new versions automatically, open **Marketplaces → understand-anything** and turn on auto-update. Understand Anything also checks GitHub for a new release at most once a day and tells you when one is out. It sends no project data; set `UA_NO_UPDATE_CHECK=1` to turn it off.
 
 > **Using a local model?** For privacy or enterprise setups, point your platform at a local model provider such as [Ollama](https://docs.ollama.com/integrations) — follow their integration guide to change the model provider.
 
@@ -170,6 +175,9 @@ An interactive web dashboard opens with your codebase visualized as a graph — 
 
 # Scope to a subdirectory (for huge monorepos)
 /understand src/frontend
+
+# Share the graph as a link, or with your team (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -181,7 +189,7 @@ Understand-Anything works across multiple AI coding platforms.
 ### Claude Code (Native)
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
 
@@ -191,14 +199,14 @@ Understand-Anything works across multiple AI coding platforms.
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash
 # or skip the prompt by passing the platform:
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s codex
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s codex
 ```
 
 **Windows (PowerShell):**
 ```powershell
-iwr -useb https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.ps1 | iex
+iwr -useb https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.ps1 | iex
 ```
 
 The installer clones the repo to `~/.understand-anything/repo` and creates the right symlinks for the chosen platform. Restart your CLI/IDE afterwards.
@@ -217,12 +225,12 @@ The installer clones the repo to `~/.understand-anything/repo` and creates the r
 
 Cursor auto-discovers the plugin via `.cursor-plugin/plugin.json` when this repo is cloned. No manual installation needed — just clone and open in Cursor.
 
-If auto-discovery doesn't pick it up, install it manually: open **Cursor Settings → Plugins**, paste `https://github.com/Egonex-AI/Understand-Anything` into the search field, and add it from there.
+If auto-discovery doesn't pick it up, install it manually: open **Cursor Settings → Plugins**, paste `https://github.com/KnowifyLab/Understand-Anything` into the search field, and add it from there.
 
 ### VS Code + GitHub Copilot
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything@understand-anything
 ```
 
@@ -233,13 +241,13 @@ For personal skills (available across all projects), run the `install.sh` above 
 ### Copilot CLI
 
 ```bash
-copilot plugin install Egonex-AI/Understand-Anything:understand-anything-plugin
+copilot plugin install KnowifyLab/Understand-Anything:understand-anything-plugin
 ```
 
 ### Kiro CLI / IDE
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s kiro
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s kiro
 ```
 
 After installation:
@@ -256,7 +264,7 @@ Devin support comes in two parts: a **plugin** that generates graphs, and an opt
 
 ```bash
 devin auth login   # plugin management requires sign-in
-devin plugins install Egonex-AI/Understand-Anything#understand-anything-plugin
+devin plugins install KnowifyLab/Understand-Anything#understand-anything-plugin
 ```
 
 Then, in any project:
@@ -331,12 +339,16 @@ git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
 
+### Publish to Understand Anything Cloud
+
+`/understand-publish` uploads the graph to [understand-anything.com](https://understand-anything.com) and prints a link to the full interactive dashboard — nothing to commit, nothing for teammates to install. Public graphs are free. Pro and Team keep graphs private, add a shared team workspace and multi-repo views, and serve the graph to your agents over MCP. Details in [docs/cloud.md](docs/cloud.md); plans at [understand-anything.com/pricing](https://understand-anything.com/pricing).
+
 ### View the dashboard without Claude Code
 
 Once a graph has been generated and committed, anyone on the team can open it with one command — no Claude Code, no LLM, no API key. Only Node.js (>= 18) is required:
 
 ```bash
-npx https://github.com/Egonex-AI/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
+npx https://github.com/KnowifyLab/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
 ```
 
 The terminal prints a tokenized URL (`http://127.0.0.1:5173/?token=…`) and opens the full interactive dashboard in your browser. The project directory (default: current directory) must contain the committed data directory (`.ua/`, or legacy `.understand-anything/`). Everything is served read-only from local disk — no LLM calls, no data leaves your machine.
@@ -410,11 +422,11 @@ Please open an issue first for major changes so we can discuss the approach.
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=Egonex-AI%2FUnderstand-Anything&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=KnowifyLab%2FUnderstand-Anything&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&legend=top-left" />
  </picture>
 </a>
 

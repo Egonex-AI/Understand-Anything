@@ -314,6 +314,11 @@ export const en = {
       },
     ],
   },
+  cloud: {
+    sourceNotUploaded: "Source code is not uploaded to Understand Anything Cloud. Open the file in its repository instead.",
+    viewSource: "View source in repository",
+    madeWith: "Made with Understand Anything",
+  },
 };
 
 export default en;

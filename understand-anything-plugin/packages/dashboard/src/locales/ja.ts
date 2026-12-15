@@ -314,6 +314,11 @@ export const ja = {
       },
     ],
   },
+  cloud: {
+    sourceNotUploaded: "ソースコードは Understand Anything Cloud にアップロードされません。リポジトリでファイルを開いてください。",
+    viewSource: "リポジトリでソースを表示",
+    madeWith: "Understand Anything で作成",
+  },
 };
 
 export default ja;

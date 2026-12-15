@@ -1,0 +1,302 @@
+---
+const points = [
+  { k: 'Publish', t: 'One command to share', d: 'Run /understand-publish and your team gets a link to the full interactive graph.' },
+  { k: 'Sync', t: 'Always current', d: 'A GitHub Action re-analyzes on every push, so the graph matches main without anyone thinking about it.' },
+  { k: 'Teams', t: 'One map for many repos', d: 'Shared workspaces, roles and multi-repo views that stitch services into a single graph.' },
+  { k: 'Agents', t: 'Hosted MCP', d: 'Point Claude Code, Cursor or any MCP client at your workspace and let agents query the graph directly.' },
+];
+const projects = [
+  { n: 'api', v: 'Private', nodes: '1,284', t: '2 min ago' },
+  { n: 'web', v: 'Private', nodes: '962', t: '1 hour ago' },
+  { n: 'payments', v: 'Private', nodes: '418', t: 'yesterday' },
+  { n: 'docs', v: 'Public', nodes: '211', t: '3 days ago' },
+];
+---
+
+<section class="section cloud" id="cloud">
+  <div class="container grid">
+    <div class="copy">
+      <span class="label reveal">Understand Anything Cloud</span>
+      <h2 class="reveal reveal-d1">Share the graph with <span class="accent">your whole team.</span></h2>
+      <p class="intro reveal reveal-d2">
+        The plugin is free and open source, and runs entirely on your machine. When your team needs the same map,
+        Cloud keeps it hosted, private and up to date.
+      </p>
+      <ul class="points">
+        {points.map((p, i) => (
+          <li class:list={['reveal', `reveal-d${(i % 3) + 1}`]}>
+            <span class="k">{p.k}</span>
+            <div>
+              <b>{p.t}</b>
+              <p>{p.d}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div class="ctas reveal">
+        <a class="btn btn-primary" href="/pricing">See plans</a>
+        <a class="btn btn-outline" href="/app">Sign in</a>
+      </div>
+    </div>
+
+    <div class="visual reveal reveal-d1">
+      <div class="window">
+        <div class="window-bar"><i></i><i></i><i></i><span>claude — ~/acme/api</span></div>
+        <pre class="term"><span class="d">›</span> <span class="c">/understand-publish</span> --private
+<span class="d">  Analyzing changes… 1,284 nodes · 2,931 edges</span>
+<span class="d">  Uploading graph…</span>
+<span class="ok">  ✓ Published</span> understand-anything.com/app/view/acme/api</pre>
+      </div>
+
+      <div class="panel ws">
+        <div class="ws-head">
+          <span class="serif">acme</span>
+          <span class="pill gold">Team · 8 members</span>
+        </div>
+        <ul>
+          {projects.map((p) => (
+            <li>
+              <span class="dot"></span>
+              <span class="name">acme/<b>{p.n}</b></span>
+              <span class:list={['vis', { pub: p.v === 'Public' }]}>{p.v}</span>
+              <span class="num">{p.nodes} nodes</span>
+              <span class="time">{p.t}</span>
+            </li>
+          ))}
+        </ul>
+        <div class="mcp">
+          <span class="mono">MCP</span>
+          <code>understand-anything.com/api/mcp</code>
+          <span class="live">connected</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .cloud {
+    border-top: 1px solid var(--line-neutral);
+    border-bottom: 1px solid var(--line-neutral);
+    background: linear-gradient(180deg, rgba(212, 165, 116, 0.035), transparent 60%);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1.05fr;
+    gap: 64px;
+    align-items: center;
+  }
+
+  .grid > * {
+    min-width: 0;
+  }
+
+  .intro {
+    margin-top: 18px;
+    color: var(--text-secondary);
+    font-size: 1.05rem;
+    max-width: 520px;
+  }
+
+  .points {
+    list-style: none;
+    margin-top: 30px;
+    display: grid;
+    gap: 18px;
+  }
+
+  .points li {
+    display: grid;
+    grid-template-columns: 84px 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+
+  .k {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    padding-top: 4px;
+  }
+
+  .points b {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .points p {
+    color: var(--text-secondary);
+    font-size: 0.93rem;
+    margin-top: 2px;
+  }
+
+  .ctas {
+    display: flex;
+    gap: 12px;
+    margin-top: 34px;
+    flex-wrap: wrap;
+  }
+
+  .visual {
+    display: grid;
+    gap: 16px;
+  }
+
+  .term {
+    margin: 0;
+    padding: 18px 20px;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.9;
+    color: var(--text);
+    background: #0c0c0c;
+    overflow-x: auto;
+    white-space: pre;
+  }
+
+  .term .c { color: var(--accent); }
+  .term .d { color: var(--text-muted); }
+  .term .ok { color: var(--node-function); }
+
+  .ws {
+    padding: 18px 18px 14px;
+    margin-left: 40px;
+  }
+
+  .ws-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+
+  .ws-head .serif {
+    font-size: 1.35rem;
+  }
+
+  .ws ul {
+    list-style: none;
+  }
+
+  .ws li {
+    display: grid;
+    grid-template-columns: 10px 1fr auto auto auto;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 2px;
+    border-top: 1px solid var(--line-neutral);
+    font-size: 0.85rem;
+  }
+
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--node-file);
+  }
+
+  .name {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+  }
+
+  .name b {
+    color: var(--text);
+    font-weight: 400;
+  }
+
+  .vis {
+    font-size: 0.7rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line-neutral);
+    color: var(--text-secondary);
+  }
+
+  .vis.pub {
+    color: var(--node-function);
+    border-color: rgba(90, 158, 111, 0.35);
+  }
+
+  .num,
+  .time {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .mcp {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(212, 165, 116, 0.06);
+    border: 1px solid var(--line);
+    font-size: 0.78rem;
+  }
+
+  .mcp .mono {
+    font-size: 0.66rem;
+    letter-spacing: 0.12em;
+    color: var(--accent);
+  }
+
+  .mcp code {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .live {
+    margin-left: auto;
+    color: var(--node-function);
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .live::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-right: 6px;
+    box-shadow: 0 0 8px currentColor;
+  }
+
+  @media (max-width: 980px) {
+    .grid {
+      grid-template-columns: 1fr;
+      gap: 48px;
+    }
+
+    .ws {
+      margin-left: 0;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .ws li {
+      grid-template-columns: 10px 1fr auto;
+    }
+
+    .num,
+    .time {
+      display: none;
+    }
+
+    .points li {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+  }
+</style>
