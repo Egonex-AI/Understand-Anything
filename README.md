@@ -34,6 +34,9 @@
   <img src="assets/hero.png" alt="Understand Anything — Turn any codebase into an interactive knowledge graph" width="800" />
 </p>
 
+> [!TIP]
+> **New: Understand Anything Cloud.** Share a graph as a link, or keep one private map for your whole team, with `/understand-publish`. Public graphs are free. [See plans →](https://understand-anything.com/pricing)
+
 ---
 
 **You just joined a new team. The codebase is 200,000 lines of code. Where do you even start?**
@@ -105,6 +108,8 @@ Point `/understand-knowledge` at a [Karpathy-pattern LLM wiki](https://gist.gith
 /plugin install understand-anything
 ```
 
+> **Updating:** run `/plugin` and choose **Installed → understand-anything → Update now**. To get new versions automatically, open **Marketplaces → understand-anything** and turn on auto-update. Understand Anything also checks GitHub for a new release at most once a day and tells you when one is out. It sends no project data; set `UA_NO_UPDATE_CHECK=1` to turn it off.
+
 > **Using a local model?** For privacy or enterprise setups, point your platform at a local model provider such as [Ollama](https://docs.ollama.com/integrations) — follow their integration guide to change the model provider.
 
 ### 2. Analyze your codebase
@@ -170,6 +175,9 @@ An interactive web dashboard opens with your codebase visualized as a graph — 
 
 # Scope to a subdirectory (for huge monorepos)
 /understand src/frontend
+
+# Share the graph as a link, or with your team (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -330,6 +338,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### Publish to Understand Anything Cloud
+
+`/understand-publish` uploads the graph to [understand-anything.com](https://understand-anything.com) and prints a link to the full interactive dashboard — nothing to commit, nothing for teammates to install. Public graphs are free. Pro and Team keep graphs private, add a shared team workspace and multi-repo views, and serve the graph to your agents over MCP. Details in [docs/cloud.md](docs/cloud.md); plans at [understand-anything.com/pricing](https://understand-anything.com/pricing).
 
 ### View the dashboard without Claude Code
 

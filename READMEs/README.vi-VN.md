@@ -33,6 +33,9 @@
   <img src="../assets/hero.png" alt="Understand Anything — Biến mọi codebase thành đồ thị tri thức tương tác" width="800" />
 </p>
 
+> [!TIP]
+> **Mới: Understand Anything Cloud.** Chia sẻ đồ thị bằng một đường liên kết, hoặc dùng chung một bản đồ riêng tư cho cả nhóm, với `/understand-publish`. Đồ thị công khai được miễn phí. [Xem các gói →](https://understand-anything.com/pricing)
+
 ---
 
 **Bạn vừa gia nhập một nhóm mới. Codebase có 200.000 dòng code. Bạn bắt đầu từ đâu?**
@@ -104,6 +107,8 @@ Trỏ `/understand-knowledge` vào một [wiki LLM kiểu Karpathy](https://gist
 /plugin install understand-anything
 ```
 
+> **Cập nhật:** chạy `/plugin` và chọn **Installed → understand-anything → Update now**. Để tự động nhận phiên bản mới, mở **Marketplaces → understand-anything** và bật tự động cập nhật. Understand Anything cũng kiểm tra GitHub tối đa một lần mỗi ngày và báo cho bạn khi có bản phát hành mới. Công cụ không gửi dữ liệu dự án; đặt `UA_NO_UPDATE_CHECK=1` để tắt.
+
 > **Dùng model cục bộ?** Vì lý do riêng tư hoặc cho doanh nghiệp, hãy trỏ nền tảng của bạn tới một nhà cung cấp model cục bộ như [Ollama](https://docs.ollama.com/integrations) — làm theo hướng dẫn tích hợp của họ để đổi nhà cung cấp model.
 
 ### 2. Phân tích codebase của bạn
@@ -169,6 +174,9 @@ Một dashboard web tương tác hiện ra với codebase được trực quan h
 
 # Giới hạn phạm vi vào một thư mục con (cho monorepo lớn)
 /understand src/frontend
+
+# Chia sẻ đồ thị bằng liên kết hoặc với nhóm (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -294,6 +302,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### Xuất bản lên Understand Anything Cloud
+
+`/understand-publish` tải đồ thị lên [understand-anything.com](https://understand-anything.com) và in ra một liên kết mở toàn bộ dashboard tương tác — không cần commit gì, đồng đội cũng không phải cài đặt gì. Đồ thị công khai được miễn phí. Gói Pro và Team giữ đồ thị ở chế độ riêng tư, thêm không gian làm việc chung cho nhóm và chế độ xem gộp nhiều repo, đồng thời cung cấp đồ thị cho các agent của bạn qua MCP. Chi tiết tại [docs/cloud.md](../docs/cloud.md); các gói tại [understand-anything.com/pricing](https://understand-anything.com/pricing).
 
 ### Xem dashboard mà không cần Claude Code
 

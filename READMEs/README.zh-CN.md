@@ -32,6 +32,9 @@
   <img src="../assets/hero.png" alt="Understand Anything — 将任何代码库转换为交互式知识图谱" width="800" />
 </p>
 
+> [!TIP]
+> **新功能：Understand Anything Cloud。** 用 `/understand-publish` 把知识图谱发布成一个链接分享出去，或者给整个团队一张共享的私有图谱。公开图谱免费。[查看方案 →](https://understand-anything.com/pricing)
+
 ---
 
 **当你刚加入一个新团队，面对 20 万行代码，你从哪里开始？**
@@ -103,6 +106,8 @@ Understand Anything 是一个 [Claude Code Plugin](https://code.claude.com/docs/
 /plugin install understand-anything
 ```
 
+> **更新插件：** 运行 `/plugin`，选择 **Installed → understand-anything → Update now**。想自动收到新版本，打开 **Marketplaces → understand-anything** 并开启自动更新。Understand Anything 每天最多去 GitHub 检查一次是否有新版本，有就提示你；不会发送任何项目数据，设置 `UA_NO_UPDATE_CHECK=1` 可以关闭。
+
 > **使用本地模型？** 出于隐私或企业需求，可以将你的平台指向本地模型提供方，例如 [Ollama](https://docs.ollama.com/integrations) —— 按照其集成指南更改模型提供方。
 
 ### 2. 分析你的代码库
@@ -166,6 +171,9 @@ Understand Anything 是一个 [Claude Code Plugin](https://code.claude.com/docs/
 
 # 大型 monorepo？把分析范围限定到某个子目录
 /understand src/frontend
+
+# 把知识图谱发布成链接，或分享给团队（Understand Anything Cloud）
+/understand-publish
 ```
 
 ---
@@ -284,6 +292,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### 发布到 Understand Anything Cloud
+
+`/understand-publish` 会把知识图谱上传到 [understand-anything.com](https://understand-anything.com)，并给出一个能打开完整交互式数据看板的链接——不用提交文件，队友也不用安装任何东西。公开图谱免费。Pro 和 Team 方案可以把图谱设为私有，提供共享的团队空间和多仓库合并视图，并通过 MCP 把图谱提供给你的 AI 助手。详见 [docs/cloud.md](../docs/cloud.md)，方案见 [understand-anything.com/pricing](https://understand-anything.com/pricing)。
 
 ### 无需 Claude Code 也能查看仪表盘
 

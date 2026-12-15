@@ -32,6 +32,9 @@
   <img src="../assets/hero.png" alt="Understand Anything — 모든 코드베이스를 인터랙티브 지식 그래프로 변환" width="800" />
 </p>
 
+> [!TIP]
+> **새 기능: Understand Anything Cloud.** `/understand-publish`로 그래프를 링크로 공유하거나, 팀 전체가 함께 쓰는 비공개 지도를 만들 수 있습니다. 공개 그래프는 무료입니다. [요금제 보기 →](https://understand-anything.com/pricing)
+
 ---
 
 **새 팀에 합류했습니다. 코드베이스가 20만 줄입니다. 어디서부터 시작하시겠습니까?**
@@ -103,6 +106,8 @@ Understand Anything은 [Claude Code Plugin](https://code.claude.com/docs/en/plug
 /plugin install understand-anything
 ```
 
+> **업데이트:** `/plugin`을 실행하고 **Installed → understand-anything → Update now**를 선택하세요. 새 버전을 자동으로 받으려면 **Marketplaces → understand-anything**에서 자동 업데이트를 켜세요. Understand Anything은 하루에 최대 한 번 GitHub에서 새 릴리스를 확인하고, 새 버전이 나오면 알려 줍니다. 프로젝트 데이터는 전송하지 않으며, `UA_NO_UPDATE_CHECK=1`로 끌 수 있습니다.
+
 > **로컬 모델을 사용하시나요?** 개인정보 보호나 엔터프라이즈 환경에서는 [Ollama](https://docs.ollama.com/integrations) 같은 로컬 모델 제공자를 사용하도록 플랫폼을 설정하세요 — 통합 가이드를 따라 모델 제공자를 변경할 수 있습니다.
 
 ### 2. 코드베이스 분석
@@ -166,6 +171,9 @@ Understand Anything은 [Claude Code Plugin](https://code.claude.com/docs/en/plug
 
 # 거대한 모노레포라면 하위 디렉터리로 범위 제한
 /understand src/frontend
+
+# 그래프를 링크로 또는 팀과 공유 (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -284,6 +292,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### Understand Anything Cloud에 게시하기
+
+`/understand-publish`는 그래프를 [understand-anything.com](https://understand-anything.com)에 업로드하고, 전체 인터랙티브 대시보드를 여는 링크를 출력합니다. 커밋할 것도, 팀원이 설치할 것도 없습니다. 공개 그래프는 무료입니다. Pro와 Team에서는 그래프를 비공개로 유지하고, 공유 팀 워크스페이스와 여러 저장소를 합친 뷰를 쓰며, MCP로 에이전트에게 그래프를 제공할 수 있습니다. 자세한 내용은 [docs/cloud.md](../docs/cloud.md), 요금제는 [understand-anything.com/pricing](https://understand-anything.com/pricing)에서 확인하세요.
 
 ### Claude Code 없이 대시보드 보기
 

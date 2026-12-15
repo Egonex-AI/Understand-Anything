@@ -33,6 +33,9 @@
   <img src="../assets/hero.png" alt="Understand Anything — Превратите любую кодовую базу в интерактивный граф знаний" width="800" />
 </p>
 
+> [!TIP]
+> **Новое: Understand Anything Cloud.** Делитесь графом по ссылке или держите одну закрытую карту для всей команды — с помощью `/understand-publish`. Публичные графы бесплатны. [Тарифы →](https://understand-anything.com/pricing)
+
 ---
 
 **Вы только что присоединились к новой команде. Кодовая база — 200 000 строк. С чего вообще начинать?**
@@ -104,6 +107,8 @@ Understand Anything — это [плагин для Claude Code](https://code.cl
 /plugin install understand-anything
 ```
 
+> **Обновление:** выполните `/plugin` и выберите **Installed → understand-anything → Update now**. Чтобы получать новые версии автоматически, откройте **Marketplaces → understand-anything** и включите автообновление. Кроме того, Understand Anything не чаще раза в день проверяет на GitHub, вышла ли новая версия, и сообщает об этом. Данные проекта не передаются; задайте `UA_NO_UPDATE_CHECK=1`, чтобы отключить проверку.
+
 > **Используете локальную модель?** Для приватных или корпоративных сценариев направьте свою платформу на локального провайдера моделей, например [Ollama](https://docs.ollama.com/integrations) — следуйте его руководству по интеграции, чтобы сменить провайдера модели.
 
 ### 2. Проанализируйте кодовую базу
@@ -167,6 +172,9 @@ Understand Anything — это [плагин для Claude Code](https://code.cl
 
 # Огромный монорепозиторий? Ограничьте анализ подкаталогом
 /understand src/frontend
+
+# Поделиться графом по ссылке или с командой (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -285,6 +293,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### Публикация в Understand Anything Cloud
+
+`/understand-publish` загружает граф на [understand-anything.com](https://understand-anything.com) и выдаёт ссылку на полноценную интерактивную панель — ничего не нужно коммитить, а коллегам — устанавливать. Публичные графы бесплатны. В тарифах Pro и Team графы можно сделать закрытыми, работать в общем командном пространстве, объединять несколько репозиториев в одном представлении и отдавать граф агентам через MCP. Подробности — в [docs/cloud.md](../docs/cloud.md), тарифы — на [understand-anything.com/pricing](https://understand-anything.com/pricing).
 
 ### Просмотр панели без Claude Code
 

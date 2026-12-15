@@ -33,6 +33,9 @@
   <img src="../assets/hero.png" alt="Understand Anything — あらゆるコードベースをインタラクティブなナレッジグラフに変換" width="800" />
 </p>
 
+> [!TIP]
+> **新機能：Understand Anything Cloud。** `/understand-publish` でグラフをリンクとして共有したり、チーム全員で使う非公開のマップを持ったりできます。公開グラフは無料です。[プランを見る →](https://understand-anything.com/pricing)
+
 ---
 
 **新しいチームに参加したばかり。コードベースは20万行。どこから手をつければいいのか？**
@@ -104,6 +107,8 @@ Understand Anything は [Claude Code Plugin](https://code.claude.com/docs/en/plu
 /plugin install understand-anything
 ```
 
+> **アップデート：** `/plugin` を実行し、**Installed → understand-anything → Update now** を選びます。新しいバージョンを自動で受け取るには、**Marketplaces → understand-anything** を開いて自動更新をオンにしてください。Understand Anything は 1 日に最大 1 回 GitHub で新しいリリースを確認し、公開されていればお知らせします。プロジェクトのデータは送信しません。`UA_NO_UPDATE_CHECK=1` で無効にできます。
+
 > **ローカルモデルを使う場合:** プライバシーやエンタープライズ用途では、[Ollama](https://docs.ollama.com/integrations) などのローカルモデルプロバイダーにプラットフォームを向けてください。統合ガイドに従ってモデルプロバイダーを変更できます。
 
 ### 2. コードベースを分析
@@ -169,6 +174,9 @@ Understand Anything は [Claude Code Plugin](https://code.claude.com/docs/en/plu
 
 # 巨大なモノレポでも安心 —— サブディレクトリにスコープを絞る
 /understand src/frontend
+
+# グラフをリンクで共有、またはチームと共有（Understand Anything Cloud）
+/understand-publish
 ```
 
 ---
@@ -287,6 +295,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### Understand Anything Cloud に公開する
+
+`/understand-publish` はグラフを [understand-anything.com](https://understand-anything.com) にアップロードし、インタラクティブなダッシュボード全体を開けるリンクを表示します。コミットも、チームメンバー側のインストールも不要です。公開グラフは無料です。Pro と Team ではグラフを非公開にでき、共有のチームワークスペースと複数リポジトリの統合ビューが使え、MCP でエージェントにグラフを提供できます。詳しくは [docs/cloud.md](../docs/cloud.md)、プランは [understand-anything.com/pricing](https://understand-anything.com/pricing) をご覧ください。
 
 ### Claude Code なしでダッシュボードを表示する
 

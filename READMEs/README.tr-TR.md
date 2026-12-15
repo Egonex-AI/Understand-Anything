@@ -33,6 +33,9 @@
   <img src="../assets/hero.png" alt="Understand Anything — Herhangi bir kod tabanını interaktif bir bilgi grafiğine dönüştür" width="800" />
 </p>
 
+> [!TIP]
+> **Yeni: Understand Anything Cloud.** `/understand-publish` ile grafı bir bağlantıyla paylaşın veya tüm ekibiniz için tek bir özel harita tutun. Herkese açık graflar ücretsizdir. [Planları gör →](https://understand-anything.com/pricing)
+
 ---
 
 **Yeni bir ekibe katıldın. Kod tabanı 200.000 satır kod. Nereden başlayacaksın bile bilemiyorsun?**
@@ -104,6 +107,8 @@ Alan görünümüne geçin ve kodunuzun gerçek iş süreçleriyle nasıl eşle�
 /plugin install understand-anything
 ```
 
+> **Güncelleme:** `/plugin` komutunu çalıştırın ve **Installed → understand-anything → Update now** seçeneğini seçin. Yeni sürümleri otomatik almak için **Marketplaces → understand-anything** bölümünü açıp otomatik güncellemeyi etkinleştirin. Understand Anything ayrıca günde en fazla bir kez GitHub'da yeni sürüm olup olmadığını kontrol eder ve varsa size bildirir. Proje verisi gönderilmez; kapatmak için `UA_NO_UPDATE_CHECK=1` ayarlayın.
+
 > **Yerel model mi kullanıyorsunuz?** Gizlilik veya kurumsal kurulumlar için platformunuzu [Ollama](https://docs.ollama.com/integrations) gibi yerel bir model sağlayıcısına yönlendirin — model sağlayıcısını değiştirmek için entegrasyon kılavuzunu izleyin.
 
 ### 2. Kod tabanını analiz et
@@ -167,6 +172,9 @@ Kod tabanın bir grafik olarak görselleştirilmiş, mimari katmana göre renkle
 
 # Devasa monorepo'larda analizi bir alt dizinle sınırla
 /understand src/frontend
+
+# Grafı bir bağlantıyla veya ekibinizle paylaşın (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -285,6 +293,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### Understand Anything Cloud'da yayınlayın
+
+`/understand-publish`, grafı [understand-anything.com](https://understand-anything.com) adresine yükler ve etkileşimli kontrol panelinin tamamını açan bir bağlantı verir; commit edilecek bir şey ya da ekip arkadaşlarınızın kuracağı bir şey yoktur. Herkese açık graflar ücretsizdir. Pro ve Team planları grafları gizli tutar, ortak bir ekip çalışma alanı ve birden çok depoyu birleştiren görünümler ekler, grafı MCP üzerinden ajanlarınıza sunar. Ayrıntılar [docs/cloud.md](../docs/cloud.md) dosyasında; planlar [understand-anything.com/pricing](https://understand-anything.com/pricing) adresinde.
 
 ### Dashboard'u Claude Code olmadan görüntüleyin
 

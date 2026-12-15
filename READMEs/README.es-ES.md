@@ -32,6 +32,9 @@
   <img src="../assets/hero.png" alt="Understand Anything — Convierte cualquier código fuente en un grafo de conocimiento interactivo" width="800" />
 </p>
 
+> [!TIP]
+> **Novedad: Understand Anything Cloud.** Comparte un grafo con un enlace, o ten un único mapa privado para todo tu equipo, con `/understand-publish`. Los grafos públicos son gratuitos. [Ver planes →](https://understand-anything.com/pricing)
+
 ---
 
 **Acabas de unirte a un nuevo equipo. El código tiene 200,000 líneas. ¿Por dónde empiezas?**
@@ -103,6 +106,8 @@ Apunta `/understand-knowledge` a un [wiki LLM con patrón Karpathy](https://gist
 /plugin install understand-anything
 ```
 
+> **Actualizar:** ejecuta `/plugin` y elige **Installed → understand-anything → Update now**. Para recibir las nuevas versiones automáticamente, abre **Marketplaces → understand-anything** y activa la actualización automática. Understand Anything también consulta GitHub como máximo una vez al día y te avisa cuando hay una nueva versión. No envía datos del proyecto; define `UA_NO_UPDATE_CHECK=1` para desactivarlo.
+
 > **¿Usas un modelo local?** Para configuraciones de privacidad o empresariales, apunta tu plataforma a un proveedor de modelos local como [Ollama](https://docs.ollama.com/integrations) — sigue su guía de integración para cambiar el proveedor de modelo.
 
 ### 2. Analiza tu código
@@ -166,6 +171,9 @@ Se abre un panel web interactivo con tu código visualizado como un grafo, codif
 
 # Acota el análisis a un subdirectorio (útil para monorepos enormes)
 /understand src/frontend
+
+# Comparte el grafo con un enlace o con tu equipo (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -284,6 +292,10 @@ git lfs install
 git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
+
+### Publica en Understand Anything Cloud
+
+`/understand-publish` sube el grafo a [understand-anything.com](https://understand-anything.com) y muestra un enlace al panel interactivo completo: no hay que hacer commit de nada ni instalar nada. Los grafos públicos son gratuitos. Pro y Team mantienen los grafos privados, añaden un espacio de trabajo compartido y vistas de varios repositorios, y ofrecen el grafo a tus agentes por MCP. Detalles en [docs/cloud.md](../docs/cloud.md); planes en [understand-anything.com/pricing](https://understand-anything.com/pricing).
 
 ### Ver el dashboard sin Claude Code
 
