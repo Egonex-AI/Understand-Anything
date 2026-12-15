@@ -184,12 +184,14 @@ Determine whether to run a full analysis or incremental update.
 
 5. Check if `$UA_DIR/knowledge-graph.json` exists. If it does, read it.
 6. Check if `$UA_DIR/meta.json` exists. If it does, read its `gitCommitHash` and store it as `$LAST_COMMIT_HASH`.
+   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `content-v1` requires a full rebuild, including when HEAD is unchanged.
 7. **Decision logic:**
 
    | Condition | Action |
    |---|---|
    | `--full` flag in `$ARGUMENTS` | Full analysis (all phases) |
    | No existing graph or meta | Full analysis (all phases) |
+   | Fingerprint `analysisPolicy` is missing or differs from `content-v1` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
    | Existing graph + explicit `--exclude` | Run deterministic incremental preparation even when the commit hash is unchanged, so the new inventory rules take effect immediately |
    | `--review` flag + existing graph + unchanged commit hash | Skip to Phase 6 (review-only — reuse existing assembled graph) |
    | Existing graph + unchanged commit hash | Ask the user: "The graph is up to date at this commit. Would you like to: **(a)** run a full rebuild (`--full`), **(b)** run the LLM graph reviewer (`--review`), or **(c)** do nothing?" Then follow their choice. If they pick (c), STOP. |
@@ -905,7 +907,7 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    node "<SKILL_DIR>/finalize-full.mjs" "$PROJECT_ROOT"
    ```
 
-   This command independently verifies batch completion, file coverage, graph validation, source snapshot, and commit identity. It builds the complete fingerprint baseline before publishing fingerprints, metadata, and finally the graph. A non-zero exit stops Phase 7; do not write these durable artifacts manually. Incremental updates use their existing `finalize-incremental.mjs` gate. For incremental `--review`, which already published its baseline, use `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT"` to publish the reviewed candidate after checking it against that baseline.
+   This command independently verifies batch completion, file coverage, graph validation, source snapshot, and commit identity. It builds the complete fingerprint baseline before publishing fingerprints, metadata, and finally the graph. A non-zero exit stops Phase 7; do not write these durable artifacts manually. Incremental updates use their existing `finalize-incremental.mjs` gate. For review-only runs and incremental `--review`, use `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT"` to publish the reviewed candidate after checking it against the already published baseline.
 
    Then publish lessons under the same rules as **Lesson publication** in the incremental save gate — only when this run executed the Code Lessons step: if this run staged `$UA_DIR/intermediate/code-lessons.normalized.json`, atomically move it over `$UA_DIR/code-lessons.json`; if lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead so no stale sidecar survives beside the new graph and tour. On runs that skipped Phase 5 (e.g. `--review` reruns on the same commit), leave `$UA_DIR/code-lessons.json` untouched — an abandoned staged document from an earlier interrupted run must not be published. **Exception — incremental `--review` runs:** when the incremental save gate already published this run's lessons (the staged document was moved at the gate), this step is a no-op: do not move anything, and do not treat the now-missing staged document as a failed attempt and delete the freshly published `$UA_DIR/code-lessons.json`.
 

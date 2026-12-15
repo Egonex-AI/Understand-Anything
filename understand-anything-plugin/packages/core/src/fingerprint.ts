@@ -39,8 +39,11 @@ export interface FileFingerprint {
   hasStructuralAnalysis: boolean;
 }
 
+export const FINGERPRINT_ANALYSIS_POLICY = "content-v1";
+
 export interface FingerprintStore {
   version: "1.0.0";
+  analysisPolicy?: typeof FINGERPRINT_ANALYSIS_POLICY;
   gitCommitHash: string;
   generatedAt: string;
   files: Record<string, FileFingerprint>;
@@ -348,6 +351,7 @@ export function buildFingerprintStore(
 
   return {
     version: "1.0.0",
+    analysisPolicy: FINGERPRINT_ANALYSIS_POLICY,
     gitCommitHash,
     generatedAt: new Date().toISOString(),
     files,

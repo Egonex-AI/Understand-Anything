@@ -36,7 +36,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { resolveUaDir } = core;
+const { FINGERPRINT_ANALYSIS_POLICY, resolveUaDir } = core;
 const LAYER_NODE_TYPES = new Set([
   'file',
   'config',
@@ -362,6 +362,7 @@ function patchFingerprints(uaDir, plan, patch) {
   }
   atomicWriteJson(fingerprintPath, {
     version: '1.0.0',
+    analysisPolicy: FINGERPRINT_ANALYSIS_POLICY,
     gitCommitHash: plan.headCommit,
     generatedAt: new Date().toISOString(),
     files,
@@ -419,6 +420,9 @@ async function main() {
   const baselineFingerprints = normalizeFingerprintStore(
     readJson(join(uaDir, 'fingerprints.json'), null), plan.baseCommit,
   );
+  if (baselineFingerprints.analysisPolicy !== FINGERPRINT_ANALYSIS_POLICY) {
+    throw new Error('Fingerprint analysis policy requires a full rebuild before publication');
+  }
   const unanalyzedChanges = Object.entries(patch.files ?? {}).filter(([path, fingerprint]) =>
     baselineFingerprints.files[path]?.contentHash !== fingerprint.contentHash
     && !plan.filesToReanalyze.includes(path),

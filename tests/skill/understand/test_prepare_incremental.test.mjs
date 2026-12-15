@@ -729,6 +729,32 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
 });
 
 describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
+  it.each([undefined, 'unknown-policy'])('requires full analysis for a baseline with policy %s even at unchanged HEAD', policy => {
+    const { root, baseCommit } = setupRepository({
+      'src/a.ts': 'export function authorize(isAdmin: boolean) { return isAdmin; }\n',
+      'src/b.ts': 'export const b = 2;\n',
+    });
+    const fingerprintPath = join(root, '.ua', 'fingerprints.json');
+    const fingerprints = JSON.parse(readFileSync(fingerprintPath, 'utf8'));
+    fingerprints.analysisPolicy = policy;
+    writeFileSync(fingerprintPath, JSON.stringify(fingerprints));
+    const paths = ['knowledge-graph.json', 'fingerprints.json', 'meta.json'].map(name => join(root, '.ua', name));
+    const previous = paths.map(path => readFileSync(path, 'utf8'));
+    const { plan, scan } = prepare(root, baseCommit);
+    expect(plan.action).toBe('FULL_UPDATE');
+    expect(plan.filesToReanalyze).toEqual(scan.files.map(file => file.path).sort());
+    expect(plan.reason).toContain('analysis policy');
+    expect(paths.map(path => readFileSync(path, 'utf8'))).toEqual(previous);
+
+    plan.action = 'SKIP';
+    plan.filesToReanalyze = [];
+    writeFileSync(join(root, '.ua', 'intermediate', 'incremental-plan.json'), JSON.stringify(plan));
+    const finalized = spawnSync(process.execPath, [finalizeScript, root], { cwd: root, encoding: 'utf8' });
+    expect(finalized.status).not.toBe(0);
+    expect(finalized.stderr).toContain('analysis policy');
+    expect(paths.map(path => readFileSync(path, 'utf8'))).toEqual(previous);
+  });
+
   it('refreshes imports in the same run and only schedules the structural source', () => {
     const { root, baseCommit } = setupRepository({
       'src/a.ts': 'export const a = 1;\n',
@@ -1581,21 +1607,19 @@ describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () =
     expect(JSON.parse(readFileSync(f.fingerprintPath, 'utf-8'))).toEqual(fingerprintsBefore);
   });
 
-  it('deletes a fingerprint store the failed patch created when none existed before', () => {
+  it('requires a full rebuild when the fingerprint baseline disappears after preparation', () => {
     const f = setupSkipRun();
-    const graphBefore = JSON.parse(readFileSync(f.graphPath, 'utf-8'));
+    const graphBefore = readFileSync(f.graphPath, 'utf-8');
+    const metaBefore = readFileSync(f.metaPath, 'utf-8');
     rmSync(f.fingerprintPath);
-    f.breakMeta();
     const result = spawnSync(process.execPath, [finalizeScript, f.root], {
       cwd: f.root,
       encoding: 'utf-8',
     });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Rolled back knowledge-graph.json and fingerprints.json');
-    expect(JSON.parse(readFileSync(f.graphPath, 'utf-8'))).toEqual(graphBefore);
-    // patchFingerprints created the store before advanceMeta failed; the
-    // rollback must remove it — fresh fingerprints beside a restored old
-    // graph would make the next run misclassify every change.
+    expect(result.stderr).toContain('analysis policy requires a full rebuild');
+    expect(readFileSync(f.graphPath, 'utf-8')).toBe(graphBefore);
+    expect(readFileSync(f.metaPath, 'utf-8')).toBe(metaBefore);
     expect(existsSync(f.fingerprintPath)).toBe(false);
   });
 

@@ -84,6 +84,7 @@ export {
   type PluginEntry,
 } from "./plugins/discovery.js";
 export {
+  FINGERPRINT_ANALYSIS_POLICY,
   extractFileFingerprint,
   compareFingerprints,
   analyzeChanges,

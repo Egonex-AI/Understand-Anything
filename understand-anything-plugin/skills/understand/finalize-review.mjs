@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { contentHash, resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
+import { contentHash, FINGERPRINT_ANALYSIS_POLICY, resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
 import { assertFileCoverage, readJson, verifySourceSnapshot } from './full-analysis-contract.mjs';
 
 const [argument] = process.argv.slice(2);
@@ -10,6 +10,9 @@ const uaDir = resolveUaDir(root);
 const intermediate = join(uaDir, 'intermediate');
 const previous = readJson(join(uaDir, 'knowledge-graph.json'));
 const fingerprints = readJson(join(uaDir, 'fingerprints.json'));
+if (fingerprints.analysisPolicy !== FINGERPRINT_ANALYSIS_POLICY) {
+  throw new Error('Fingerprint analysis policy requires a full rebuild before review publication');
+}
 const candidate = readJson(join(intermediate, 'assembled-graph.json'));
 const validation = validateGraph(candidate);
 if (!validation.success || validation.issues.length > 0) {

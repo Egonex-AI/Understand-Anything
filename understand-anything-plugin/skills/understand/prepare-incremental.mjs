@@ -53,6 +53,7 @@ const {
   builtinLanguageConfigs,
   registerAllParsers,
   buildFingerprintStore,
+  FINGERPRINT_ANALYSIS_POLICY,
   compareFingerprints,
   classifyUpdate,
   createIgnoreFilter,
@@ -592,7 +593,14 @@ async function main() {
     oldInventory,
     deletedFiles,
   });
-  const decision = classifyUpdate(
+  const requiresBaselineRebuild = oldFingerprints.analysisPolicy !== FINGERPRINT_ANALYSIS_POLICY;
+  const decision = requiresBaselineRebuild ? {
+    action: 'FULL_UPDATE',
+    filesToReanalyze: currentInventory,
+    rerunArchitecture: true,
+    rerunTour: true,
+    reason: 'Fingerprint analysis policy requires a full rebuild before incremental updates',
+  } : classifyUpdate(
     analysis,
     oldInventory.length,
     oldInventory,
@@ -600,7 +608,8 @@ async function main() {
   );
 
   const onlyGeneratedArtifacts =
-    generatedArtifactFiles.length > 0
+    !requiresBaselineRebuild
+    && generatedArtifactFiles.length > 0
     && nonGeneratedDiffPaths.length === 0
     && deletedFiles.length === 0
     && currentChangedPaths.length === 0;
