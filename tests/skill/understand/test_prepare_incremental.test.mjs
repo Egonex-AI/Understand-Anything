@@ -1516,6 +1516,25 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
 });
 
 describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
+  it('rejects invalid analyzer nodes before advancing any published artifact', () => {
+    const { root, baseCommit } = setupRepository({
+      'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n',
+      'c.ts': 'export const c = 3;\n', 'd.ts': 'export const d = 4;\n',
+    });
+    const ua = join(root, '.ua');
+    const before = Object.fromEntries(['knowledge-graph.json', 'fingerprints.json', 'meta.json'].map(name => [name, readFileSync(join(ua, name), 'utf8')]));
+    writeProjectFile(root, 'a.ts', 'export const a = 9;\n');
+    commit(root, 'change implementation');
+    prepare(root, baseCommit);
+    const candidate = JSON.parse(before['knowledge-graph.json']);
+    delete candidate.nodes.find(node => node.filePath === 'a.ts').summary;
+    writeFileSync(join(ua, 'intermediate', 'assembled-graph.json'), JSON.stringify(candidate));
+    const result = spawnSync(process.execPath, [finalizeScript, root], { encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Graph validation failed');
+    for (const [name, content] of Object.entries(before)) expect(readFileSync(join(ua, name), 'utf8')).toBe(content);
+  });
+
   it('preserves local layer/tour text, removes dangling refs, and places new nodes by path', () => {
     const { root, baseCommit } = setupRepository({
       'src/api/a.ts': 'export const a = 1;\n',

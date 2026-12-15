@@ -38,7 +38,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { FINGERPRINT_ANALYSIS_POLICY, resolveUaDir } = core;
+const { FINGERPRINT_ANALYSIS_POLICY, resolveUaDir, validateGraph } = core;
 const LAYER_NODE_TYPES = new Set([
   'file',
   'config',
@@ -73,6 +73,14 @@ function atomicWriteJson(path, value) {
   renameSync(tempPath, path);
   // Verify the durable target, not the temporary file.
   JSON.parse(readFileSync(path, 'utf-8'));
+}
+
+function validatedGraph(graph) {
+  const validation = validateGraph(graph);
+  if (!validation.success || validation.issues.length) {
+    throw new Error(`Graph validation failed: ${validation.fatal ?? validation.issues.map(issue => issue.message).join('; ')}`);
+  }
+  return validation.data;
 }
 
 function normalizeRelativePath(value) {
@@ -471,10 +479,10 @@ async function main() {
       publishedAnalysis = incrementalAnalysisReport(intermediateDir, plan, scan, previousGraph.analysis, refreshedGraph);
       refreshedGraph.analysis = publishedAnalysis;
     }
-    atomicWriteJson(graphPath, {
+    atomicWriteJson(graphPath, validatedGraph({
       ...refreshedGraph,
       project: projectMetadata(previousGraph.project, plan, scan),
-    });
+    }));
     graphWritten = true;
   }
 
@@ -536,7 +544,7 @@ async function main() {
     const symbolReport = await validateIncrementalSymbols(projectRoot, { graph, intermediateDir });
     process.stderr.write(`${formatSymbolReport(symbolReport)}\n`);
     if (!symbolReport.ok) throw new Error('Unresolved incremental symbol loss; baseline not advanced');
-    atomicWriteJson(graphPath, graph);
+    atomicWriteJson(graphPath, validatedGraph(graph));
     graphWritten = true;
   }
 
