@@ -84,11 +84,6 @@ export {
   type PluginEntry,
 } from "./plugins/discovery.js";
 export {
-  SemanticSearchEngine,
-  cosineSimilarity,
-  type SemanticSearchOptions,
-} from "./embedding-search.js";
-export {
   extractFileFingerprint,
   compareFingerprints,
   analyzeChanges,

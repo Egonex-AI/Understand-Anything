@@ -225,8 +225,6 @@ export const ja = {
   },
   search: {
     placeholder: "ノード名、概要、タグで検索...",
-    fuzzy: "ファジー",
-    semantic: "セマンティック",
     result: "結果",
   },
   export: {
