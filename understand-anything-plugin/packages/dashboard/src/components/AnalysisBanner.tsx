@@ -8,10 +8,10 @@ export default function AnalysisBanner({ analysis }: { analysis?: AnalysisReport
     .replace("{completed}", String(analysis.completedFiles.length))
     .replace("{expected}", String(analysis.expectedFiles.length));
   return (
-    <section role="status" aria-label={t.analysis.partial} className="px-5 py-3 border-b border-amber-700 bg-amber-900/20 text-amber-200 text-sm">
+    <section role="status" aria-label={t.analysis.partial} className="shrink-0 px-5 py-3 border-b border-amber-700 bg-amber-900/20 text-amber-200 text-sm">
       <details>
         <summary className="cursor-pointer font-medium">{t.analysis.partial} · {coverage}</summary>
-        <ul className="mt-2 space-y-1 break-words">
+        <ul tabIndex={0} className="mt-2 max-h-[30vh] overflow-y-auto overscroll-contain space-y-1 break-words">
           {analysis.failures.map((failure, index) => (
             <li key={`${failure.stage}:${failure.filePath ?? "phase"}:${index}`}>
               <span className="font-medium">{t.analysis.stages[failure.stage]}</span>
