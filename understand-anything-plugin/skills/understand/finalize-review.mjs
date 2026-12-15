@@ -46,7 +46,7 @@ if (failureMessage && !graph.analysis) {
 }
 if (graph.analysis) {
   graph.analysis.failures = graph.analysis.failures.filter(failure => failure.stage !== 'review');
-  if (failureMessage) graph.analysis.failures.push({ stage: 'review', message: failureMessage });
+  if (failureMessage) graph.analysis.failures.push({ stage: 'review', message: failureMessage.trim() });
   graph.analysis.status = graph.analysis.failures.length ? 'partial' : 'complete';
 }
 // 复核只更新图谱，已发布的分析基线保持不变。

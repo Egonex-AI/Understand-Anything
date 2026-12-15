@@ -106,11 +106,12 @@ describe('full analysis publication contract', { timeout: 30_000 }, () => {
     const before = read(join(f.ua, 'knowledge-graph.json'));
     const baseline = readFileSync(join(f.ua, 'fingerprints.json'), 'utf8');
     save(join(f.inter, 'assembled-graph.json'), { nodes: 'invalid review output' });
-    const failed = run('finalize-review.mjs', f.root, '--failure', 'Reviewer timed out');
+    const failed = run('finalize-review.mjs', f.root, '--failure', '  Reviewer timed out\n');
     expect(failed.status, failed.stderr).toBe(0);
     const reviewed = read(join(f.ua, 'knowledge-graph.json'));
     expect(reviewed.nodes).toEqual(before.nodes);
     expect(reviewed.analysis.failures.map(item => item.stage)).toEqual(['file-analysis', 'review']);
+    expect(reviewed.analysis.failures.at(-1).message).toBe('Reviewer timed out');
     save(join(f.inter, 'assembled-graph.json'), reviewed);
     expect(run('finalize-review.mjs', f.root).status).toBe(0);
     expect(read(join(f.ua, 'knowledge-graph.json')).analysis).toEqual(before.analysis);
