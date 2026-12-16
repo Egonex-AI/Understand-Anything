@@ -5,7 +5,7 @@
  *
  * Tools:
  *   understand_status     — graph presence, metadata, counts, freshness
- *   understand_search     — fuzzy search + 1-hop graph context (markdown)
+ *   understand_search     — BM25+ search + ranked graph context (markdown)
  *   understand_explain    — deep-dive on a file or file:function (markdown)
  *   understand_diff       — impact analysis of current git changes (markdown)
  *   understand_onboard    — full onboarding guide (markdown)
@@ -29,6 +29,7 @@ import {
 import {
   buildChatContext,
   formatContextForPrompt,
+  getChatFreshness,
   buildDiffContext,
   formatDiffAnalysis,
   buildExplainContext,
@@ -37,6 +38,9 @@ import {
 } from "@understand-anything/skill";
 import { changedFiles } from "../lib/changed-files.mjs";
 import { analysisSummary, analysisWarning } from "../lib/analysis-status.mjs";
+import { GraphCache } from "../lib/graph-cache.mjs";
+
+const graphCache = new GraphCache();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const VIEWER_BIN = path.resolve(__dirname, "../../viewer/bin/viewer.mjs");
@@ -305,8 +309,8 @@ server.registerTool(
     title: "Understand Anything: search",
     description:
       "Search the project's knowledge graph for components relevant to a query " +
-      "(names, summaries, tags), expanded to 1-hop neighbours with layers and " +
-      "relationships. Returns markdown context for answering codebase questions.",
+      "using BM25+ over names, paths and semantic metadata, with ranked 1-hop " +
+      "supporting nodes and fresh source snippets. Returns token-bounded markdown context.",
     inputSchema: {
       projectPath: projectPathParam,
       query: z
@@ -320,18 +324,22 @@ server.registerTool(
         .max(50)
         .optional()
         .describe("Max seed nodes to match before 1-hop expansion (default 15)."),
+      maxTokens: z.number().int().min(500).max(20000).optional()
+        .describe("Estimated token budget for graph context (default 3500)."),
     },
     annotations: { readOnlyHint: true },
   },
-  async ({ projectPath, query, limit }) => {
+  async ({ projectPath, query, limit, maxTokens }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root);
-      if (error) return error;
-
-      const context = buildChatContext(graph, query, limit);
-      const warning = await stalenessWarning(root, graph);
-      return textResult(warning + formatContextForPrompt(context));
+      const cached = graphCache.get(root);
+      if (!cached) return errorResult(`No knowledge graph found at ${path.join(resolveUaDir(root), "knowledge-graph.json")}. Run /understand first.`);
+      const { graph, searchEngine } = cached;
+      const { warning, excludeFiles } = await getChatFreshness(root, graph);
+      const context = buildChatContext(graph, query, {
+        maxSeedNodes: limit, maxTokens, projectRoot: root, excludeFiles, searchEngine,
+      });
+      return textResult(analysisWarning(graph) + warning + formatContextForPrompt(context));
     } catch (err) {
       return errorResult(err.message);
     }

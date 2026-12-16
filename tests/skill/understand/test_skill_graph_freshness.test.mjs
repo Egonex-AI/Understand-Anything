@@ -7,7 +7,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "../../..");
 
 const graphConsumerSkills = [
-  "understand-chat",
   "understand-explain",
   "understand-diff",
   "understand-onboard",
@@ -32,6 +31,13 @@ const requiredFreshnessInstructions = [
 ];
 
 describe("graph-consuming skills", () => {
+  it("understand-chat delegates freshness and source exclusion to the shared query helper", () => {
+    const content = readFileSync(resolve(repoRoot, "understand-anything-plugin/skills/understand-chat/SKILL.md"), "utf-8");
+    for (const instruction of ["query-graph.mjs", "getGraphFreshnessBatch", "-- .", "hash mismatch", "project diff is empty", "Changed files", "freshness warning"]) {
+      expect(content).toContain(instruction);
+    }
+    expect(content).not.toContain("grep -i");
+  });
   it.each(graphConsumerSkills)(
     "%s checks committed and working-tree freshness before using a graph",
     (skillName) => {
