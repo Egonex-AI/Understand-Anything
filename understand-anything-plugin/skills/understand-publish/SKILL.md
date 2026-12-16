@@ -25,6 +25,8 @@ deployed version determines its search behavior.
    - `${CLAUDE_PLUGIN_ROOT}/skills/understand-publish/`
    - `${DEVIN_PLUGIN_ROOT}/skills/understand-publish/`
    - `~/.understand-anything-plugin/skills/understand-publish/`
+   - `~/.gemini/config/skills/understand-publish/`
+   - `~/.gemini/config/plugins/understand-anything/skills/understand-publish/`
 
 3. Run the publish script with the user's arguments, from the project directory:
    ```bash

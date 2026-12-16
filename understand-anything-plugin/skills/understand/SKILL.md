@@ -91,6 +91,8 @@ Determine whether to run a full analysis or incremental update.
    SELF_RELATIVE=$([ -n "$SKILL_REAL" ] && cd "$SKILL_REAL/../.." 2>/dev/null && pwd || echo "")
    COPILOT_SKILL_REAL=$(realpath ~/.copilot/skills/understand 2>/dev/null || readlink -f ~/.copilot/skills/understand 2>/dev/null || echo "")
    COPILOT_SELF_RELATIVE=$([ -n "$COPILOT_SKILL_REAL" ] && cd "$COPILOT_SKILL_REAL/../.." 2>/dev/null && pwd || echo "")
+   AGY_SKILL_REAL=$(realpath ~/.gemini/config/skills/understand 2>/dev/null || readlink -f ~/.gemini/config/skills/understand 2>/dev/null || echo "")
+   AGY_SELF_RELATIVE=$([ -n "$AGY_SKILL_REAL" ] && cd "$AGY_SKILL_REAL/../.." 2>/dev/null && pwd || echo "")
 
    PLUGIN_ROOT=""
    for candidate in \
@@ -103,7 +105,9 @@ Determine whether to run a full analysis or incremental update.
      "$HOME/.codex/understand-anything/understand-anything-plugin" \
      "$HOME/.opencode/understand-anything/understand-anything-plugin" \
      "$HOME/.pi/understand-anything/understand-anything-plugin" \
-     "$HOME/understand-anything/understand-anything-plugin"; do
+     "$HOME/understand-anything/understand-anything-plugin" \
+     "$AGY_SELF_RELATIVE" \
+     "$HOME/.gemini/config/plugins/understand-anything"; do
      if [ -n "$candidate" ] && [ -f "$candidate/package.json" ] && [ -f "$candidate/pnpm-workspace.yaml" ]; then
        PLUGIN_ROOT="$candidate"
        break
@@ -123,6 +127,8 @@ Determine whether to run a full analysis or incremental update.
      echo "  - $HOME/.opencode/understand-anything/understand-anything-plugin"
      echo "  - $HOME/.pi/understand-anything/understand-anything-plugin"
      echo "  - $HOME/understand-anything/understand-anything-plugin"
+     echo "  - ${AGY_SELF_RELATIVE:-<unresolved path derived from ~/.gemini/config/skills/understand>}"
+     echo "  - $HOME/.gemini/config/plugins/understand-anything"
      echo "Make sure the plugin is installed correctly."
      exit 1
    fi

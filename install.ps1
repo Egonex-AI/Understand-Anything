@@ -33,7 +33,7 @@ $Platforms = [ordered]@{
     opencode    = @{ Target = (Join-Path $HOME '.agents\skills');             Style = 'per-skill' }
     pi          = @{ Target = (Join-Path $HOME '.agents\skills');             Style = 'per-skill' }
     openclaw    = @{ Target = (Join-Path $HOME '.openclaw\skills');           Style = 'folder' }
-    antigravity = @{ Target = (Join-Path $HOME '.gemini\antigravity\skills'); Style = 'folder' }
+    antigravity = @{ Target = (Join-Path $HOME '.gemini\config\skills');     Style = 'per-skill' }
     vibe        = @{ Target = (Join-Path $HOME '.vibe\skills');               Style = 'per-skill' }
     vscode      = @{ Target = (Join-Path $HOME '.copilot\skills');            Style = 'per-skill' }
     hermes      = @{ Target = (Join-Path $HOME '.hermes\skills');             Style = 'folder' }
@@ -195,6 +195,34 @@ function Link-Plugin-Root {
     }
 }
 
+function Get-LegacyAntigravityLinkItem {
+    $legacyLink = Join-Path $HOME '.gemini\antigravity\skills\understand-anything'
+    $item = Get-Item -LiteralPath $legacyLink -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return $null }
+    if ($item.LinkType -notin @('Junction', 'SymbolicLink')) { return $null }
+
+    $targets = @()
+    if ($null -ne $item.Target) { $targets += @($item.Target) }
+    if ($item.PSObject.Properties['LinkTarget'] -and $null -ne $item.LinkTarget) {
+        $targets += @($item.LinkTarget)
+    }
+    foreach ($t in ($targets | Where-Object { $_ })) {
+        if ($t -match '(?:^|[\\/])understand-anything-plugin[\\/]+skills[\\/]*$') {
+            return $item
+        }
+    }
+    return $null
+}
+
+function Remove-LegacyAntigravityLink {
+    $item = Get-LegacyAntigravityLinkItem
+    if ($item) {
+        $path = $item.FullName
+        $item.Delete()
+        Write-Host "  OK removed legacy $path"
+    }
+}
+
 function ConvertTo-FileUri([string]$Path) {
     # Produce a forward-slashed file URI (Windows: file:///C:/path/...).
     return 'file:///' + ($Path -replace '\\', '/')
@@ -205,6 +233,9 @@ function Cmd-Install([string]$Id) {
     Clone-Or-Update
     Write-Host "-> Linking skills for $Id ($($cfg.Style) -> $($cfg.Target))"
     Link-Skills $cfg.Target $cfg.Style
+    if ($Id -eq 'antigravity') {
+        Remove-LegacyAntigravityLink
+    }
     Write-Host '-> Linking universal plugin root'
     Link-Plugin-Root
 
@@ -251,12 +282,21 @@ function Cmd-Install([string]$Id) {
         Write-Host '       install as a Devin plugin instead:'
         Write-Host '       devin plugins install KnowifyLab/Understand-Anything#understand-anything-plugin'
     }
+    if ($Id -eq 'antigravity') {
+        $pluginRoot = Join-Path $RepoDir 'understand-anything-plugin'
+        Write-Host "`n  Tip: for the full native Antigravity plugin (skills + subagents), you can"
+        Write-Host '       also install directly with:'
+        Write-Host "       agy plugin install `"$pluginRoot`""
+    }
 }
 
 function Cmd-Uninstall([string]$Id) {
     $cfg = Resolve-Platform $Id
     Write-Host "-> Removing skill links for $Id"
     Unlink-Skills $cfg.Target $cfg.Style
+    if ($Id -eq 'antigravity') {
+        Remove-LegacyAntigravityLink
+    }
     if ($Id -eq 'kiro') {
         $agentJson = Join-Path $HOME '.kiro\agents\understand.json'
         if (Test-Path $agentJson) {
@@ -278,6 +318,15 @@ function Cmd-Update {
         Write-Error "No installation found at $RepoDir. Run install first."
     }
     git -C $RepoDir pull --ff-only
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "git pull failed with exit code $LASTEXITCODE."
+    }
+    if (Get-LegacyAntigravityLinkItem) {
+        $agyTarget = Join-Path $HOME '.gemini\config\skills'
+        Write-Host "-> Migrating legacy Antigravity skill links to $agyTarget"
+        Link-Skills $agyTarget 'per-skill'
+        Remove-LegacyAntigravityLink
+    }
     Write-Host 'OK Updated.'
 }
 

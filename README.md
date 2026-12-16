@@ -294,6 +294,16 @@ Then, in any project:
 
 The full tool reference and examples for other clients are in [`understand-anything-plugin/packages/mcp/README.md`](understand-anything-plugin/packages/mcp/README.md).
 
+### Antigravity
+
+Install as a native plugin (includes skills and subagents):
+
+```bash
+agy plugin install https://github.com/KnowifyLab/Understand-Anything/tree/main/understand-anything-plugin
+```
+
+Or install skills only via `install.sh antigravity` (links into `~/.gemini/config/skills/`; if upgrading from an older installer, re-run `install.sh antigravity` once to migrate).
+
 ### Platform Compatibility
 
 | Platform | Status | Install Method |
@@ -305,7 +315,7 @@ The full tool reference and examples for other clients are in [`understand-anyth
 | Codex | ✅ Supported | `install.sh codex` |
 | OpenCode | ✅ Supported | `install.sh opencode` |
 | OpenClaw | ✅ Supported | `install.sh openclaw` |
-| Antigravity | ✅ Supported | `install.sh antigravity` |
+| Antigravity | ✅ Supported | `agy plugin install` or `install.sh antigravity` |
 | Gemini CLI | ✅ Supported | `install.sh gemini` |
 | Pi Agent | ✅ Supported | `install.sh pi` |
 | Vibe CLI | ✅ Supported | `install.sh vibe` |

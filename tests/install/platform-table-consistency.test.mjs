@@ -106,6 +106,17 @@ describe('installer platform table consistency', () => {
     }
   });
 
+  it('installs antigravity skills one level deep under .gemini/config/skills', () => {
+    const shRow = shRows.find((r) => r.id === 'antigravity');
+    const ps1Row = ps1Rows.find((r) => r.id === 'antigravity');
+    expect(shRow).toBeDefined();
+    expect(ps1Row).toBeDefined();
+    expect(normalizeTarget(shRow.target)).toBe('.gemini/config/skills');
+    expect(normalizeTarget(ps1Row.target)).toBe('.gemini/config/skills');
+    expect(shRow.style).toBe('per-skill');
+    expect(ps1Row.style).toBe('per-skill');
+  });
+
   it('README "Supported <platform> values" line matches the installer table', () => {
     const readmeIds = parseReadmeSupportedValues(readme);
     expect(readmeIds.length).toBeGreaterThanOrEqual(10);

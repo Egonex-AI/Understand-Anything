@@ -33,7 +33,7 @@ codex|$HOME/.agents/skills|per-skill
 opencode|$HOME/.agents/skills|per-skill
 pi|$HOME/.agents/skills|per-skill
 openclaw|$HOME/.openclaw/skills|folder
-antigravity|$HOME/.gemini/antigravity/skills|folder
+antigravity|$HOME/.gemini/config/skills|per-skill
 vibe|$HOME/.vibe/skills|per-skill
 vscode|$HOME/.copilot/skills|per-skill
 hermes|$HOME/.hermes/skills|folder
@@ -179,6 +179,44 @@ link_plugin_root() {
   fi
 }
 
+is_legacy_antigravity_link() {
+  local legacy_link="$HOME/.gemini/antigravity/skills/understand-anything"
+  [[ -L "$legacy_link" ]] || return 1
+  local resolved
+  resolved="$(readlink "$legacy_link" 2>/dev/null || true)"
+  case "$resolved" in
+    */understand-anything-plugin/skills|*/understand-anything-plugin/skills/|understand-anything-plugin/skills|understand-anything-plugin/skills/)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+cleanup_legacy_antigravity_link() {
+  local legacy_link="$HOME/.gemini/antigravity/skills/understand-anything"
+  if is_legacy_antigravity_link; then
+    rm -f "$legacy_link"
+    printf '  ✓ removed legacy %s\n' "$legacy_link"
+  fi
+}
+
+unlink_antigravity_skills() {
+  local target="$1"
+  [[ -d "$target" ]] || return 0
+  if [[ -d "$(skills_root)" ]]; then
+    local skill
+    while IFS= read -r skill; do
+      if [[ -L "$target/$skill" ]]; then
+        rm -f "$target/$skill"
+      fi
+    done < <(list_skills)
+  else
+    unlink_skills "$target" "per-skill"
+  fi
+}
+
 cmd_install() {
   local id="$1"
   local row target style
@@ -189,6 +227,9 @@ cmd_install() {
   clone_or_update
   printf -- '→ Linking skills for %s (%s → %s)\n' "$id" "$style" "$target"
   link_skills "$target" "$style"
+  if [[ "$id" == "antigravity" ]]; then
+    cleanup_legacy_antigravity_link
+  fi
   printf -- '→ Linking universal plugin root\n'
   link_plugin_root
 
@@ -238,6 +279,11 @@ KIROEOF
     printf '       install as a Devin plugin instead:\n'
     printf '       devin plugins install KnowifyLab/Understand-Anything#understand-anything-plugin\n'
   fi
+  if [[ "$id" == "antigravity" ]]; then
+    printf '\n  Tip: for the full native Antigravity plugin (skills + subagents), you can\n'
+    printf '       also install directly with:\n'
+    printf '       agy plugin install "%s/understand-anything-plugin"\n' "$REPO_DIR"
+  fi
 }
 
 cmd_uninstall() {
@@ -248,7 +294,12 @@ cmd_uninstall() {
   style="$(printf '%s\n' "$row" | cut -d'|' -f3)"
 
   printf -- '→ Removing skill links for %s\n' "$id"
-  unlink_skills "$target" "$style"
+  if [[ "$id" == "antigravity" ]]; then
+    unlink_antigravity_skills "$target"
+    cleanup_legacy_antigravity_link
+  else
+    unlink_skills "$target" "$style"
+  fi
   if [[ "$id" == "kiro" && -f "$HOME/.kiro/agents/understand.json" ]]; then
     rm -f "$HOME/.kiro/agents/understand.json"
     printf '  ✓ removed %s\n' "$HOME/.kiro/agents/understand.json"
@@ -269,6 +320,11 @@ cmd_update() {
     exit 1
   fi
   git -C "$REPO_DIR" pull --ff-only
+  if is_legacy_antigravity_link; then
+    printf -- '→ Migrating legacy Antigravity skill links to %s\n' "$HOME/.gemini/config/skills"
+    link_skills "$HOME/.gemini/config/skills" "per-skill"
+    cleanup_legacy_antigravity_link
+  fi
   printf '✓ Updated.\n'
 }
 
