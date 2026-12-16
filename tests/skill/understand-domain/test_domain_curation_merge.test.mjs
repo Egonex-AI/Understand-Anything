@@ -123,6 +123,37 @@ describe('domain curation ownership and three-way merging', () => {
     expect(validateState(state)).toBe(state);
   });
 
+  it('retains an independently curated step through its remaining parent after a domain deletion', () => {
+    const baseline = generated();
+    baseline.nodes.push({ ...node(baseline, 'domain:checkout'), id: 'domain:other' });
+    baseline.nodes.push({ ...node(baseline, 'flow:pay'), id: 'flow:other' });
+    baseline.edges.push({ source: 'domain:other', target: 'flow:other', type: 'contains_flow', direction: 'forward', weight: 1 });
+    baseline.edges.push({ source: 'flow:other', target: 'step:pay:open', type: 'flow_step', direction: 'forward', weight: 1 });
+    let state = initialState(baseline);
+    const edited = structuredClone(baseline);
+    node(edited, 'step:pay:open').summary = 'Independently verified shared operation';
+    state = captureGraph(state, edited);
+    removeNode(edited, 'domain:checkout');
+    removeNode(edited, 'flow:pay');
+    removeNode(edited, 'step:pay:verify');
+    state = captureGraph(state, edited);
+    state = mergeGenerated(state, baseline);
+    expect(node(state.published, 'step:pay:open').summary).toBe('Independently verified shared operation');
+    expect(node(state.published, 'domain:checkout')).toBeUndefined();
+    expect(state.published.edges.find(edge => edge.source === 'flow:other').target).toBe('step:pay:open');
+    expect(validateState(state)).toBe(state);
+  });
+
+  it('rejects edits that leave a curated step without a parent', () => {
+    const baseline = generated();
+    node(baseline, 'step:pay:open').summary = 'Human evidence';
+    const state = captureGraph(initialState(generated()), baseline);
+    const invalid = structuredClone(state.published);
+    removeNode(invalid, 'flow:pay');
+    expect(() => captureGraph(state, invalid)).toThrow(/step has no flow/);
+    expect(node(state.published, 'step:pay:open').summary).toBe('Human evidence');
+  });
+
   it('keeps owned flow steps and discards only newly generated unreferenced steps', () => {
     let state = initialState(generated());
     const edited = generated();
