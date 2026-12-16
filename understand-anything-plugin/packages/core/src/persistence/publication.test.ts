@@ -19,8 +19,7 @@ function fixture(existing = true) {
   return { root, directory, next };
 }
 
-// 发布和恢复执行真实 fsync，集成测试预算包含 CI 存储延迟。
-describe("analysis publication with a real filesystem", { timeout: 30_000 }, () => {
+describe("analysis publication with a real filesystem", () => {
   it("publishes all artifacts and removes the recovery journal", () => {
     const { directory, next } = fixture();
     commitAnalysisPublication(directory);
@@ -76,7 +75,7 @@ describe("analysis publication with a real filesystem", { timeout: 30_000 }, () 
   });
 });
 
-describe("subdomain publication recovery with a real filesystem", { timeout: 30_000 }, () => {
+describe("subdomain publication recovery with a real filesystem", () => {
   function subdomainFixture() {
     const root = mkdtempSync(join(tmpdir(), "ua-subdomain-publication-"));
     roots.push(root);

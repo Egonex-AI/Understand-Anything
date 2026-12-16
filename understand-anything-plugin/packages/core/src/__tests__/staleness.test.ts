@@ -94,7 +94,7 @@ function makeGraph(overrides?: Partial<KnowledgeGraph>): KnowledgeGraph {
   };
 }
 
-describe("getChangedFiles", { timeout: 30_000 }, () => {
+describe("getChangedFiles", () => {
   it("returns changed file list from git diff", () => {
     const { projectDir, baseline } = createRepository();
     expect(getChangedFiles(projectDir, baseline)).toEqual(["first.txt", "second.txt"]);
@@ -132,7 +132,7 @@ describe("getChangedFiles", { timeout: 30_000 }, () => {
   });
 });
 
-describe("isStale", { timeout: 30_000 }, () => {
+describe("isStale", () => {
   it("returns stale when files have changed", () => {
     const { projectDir, baseline } = createRepository();
     expect(isStale(projectDir, baseline)).toEqual({

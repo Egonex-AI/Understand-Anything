@@ -153,7 +153,6 @@ afterEach(async () => {
 
 describe(
   "dashboard graph freshness endpoint",
-  { timeout: 15_000 },
   () => {
     it("blocks graph, metadata and freshness while publication is incomplete", async () => {
       writeGraph("knowledge-graph.json", baselineCommit);

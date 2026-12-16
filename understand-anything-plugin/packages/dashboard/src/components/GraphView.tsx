@@ -43,6 +43,7 @@ import {
   mergeElkPositions,
 } from "../utils/layout";
 import { applyElkLayout } from "../utils/elk-layout";
+import { indexContainerEdges } from "../utils/edgeAggregation";
 import { containmentChain } from "../utils/containment";
 import type { ElkChild, ElkEdge, ElkInput } from "../utils/elk-layout";
 import {
@@ -1312,6 +1313,11 @@ function useLayerDetailGraph() {
   // nodes), and the edges would silently disappear. Multiple file→file
   // edges that collapse to the same (collapsed-atom → expanded-file)
   // pair are deduped.
+  const containerEdgeIndex = useMemo(
+    () => indexContainerEdges(topo.filteredEdges, topo.nodeToContainer),
+    [topo.filteredEdges, topo.nodeToContainer],
+  );
+
   const expandedEdges = useMemo<Edge[]>(() => {
     if (expandedContainers.size === 0) return topo.edges;
 
@@ -1326,11 +1332,7 @@ function useLayerDetailGraph() {
         out.push(e);
         continue;
       }
-      const matching = topo.filteredEdges.filter((fe) => {
-        const fsc = topo.nodeToContainer.get(fe.source);
-        const ftc = topo.nodeToContainer.get(fe.target);
-        return fsc === srcAtom && ftc === tgtAtom;
-      });
+      const matching = containerEdgeIndex.get(srcAtom)?.get(tgtAtom) ?? [];
       for (const m of matching) {
         const realSrc = srcExpanded ? m.source : srcAtom;
         const realTgt = tgtExpanded ? m.target : tgtAtom;
@@ -1367,7 +1369,7 @@ function useLayerDetailGraph() {
     return out;
   }, [
     topo.edges,
-    topo.filteredEdges,
+    containerEdgeIndex,
     topo.intraContainer,
     topo.nodeToContainer,
     expandedContainers,

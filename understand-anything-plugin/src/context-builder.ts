@@ -1,4 +1,5 @@
-import { SearchEngine, type SearchResult } from "@understand-anything/core/search";
+import type { SearchEngine, SearchResult } from "@understand-anything/core/search";
+import { GraphIndex } from "@understand-anything/core/graph-index";
 import type { KnowledgeGraph, GraphNode, GraphEdge, Layer, EdgeType } from "@understand-anything/core/types";
 import { collectSourceSnippets, type SourceSnippet } from "./source-snippets.js";
 
@@ -12,6 +13,7 @@ export interface ChatContextOptions {
   projectRoot?: string;
   excludeFiles?: ReadonlySet<string>;
   searchEngine?: SearchEngine;
+  graphIndex?: GraphIndex;
 }
 
 /** Providers return existing UA node IDs in descending relevance order. */
@@ -67,9 +69,11 @@ function resolveOptions(input: number | ChatContextOptions = {}): ChatContextOpt
 
 export function buildChatContext(graph: KnowledgeGraph, query: string, maxNodesOrOptions?: number | ChatContextOptions): ChatContext {
   const options = resolveOptions(maxNodesOrOptions);
+  const index = options.graphIndex ?? new GraphIndex(graph);
+  index.assertGraph(graph);
   const seeds = query.trim() && options.maxSeedNodes > 0
-    ? (options.searchEngine ?? new SearchEngine(graph.nodes)).search(query, { limit: options.maxSeedNodes }) : [];
-  return expandChatContext(graph, query, seeds, options);
+    ? (options.searchEngine ?? index.searchEngine).search(query, { limit: options.maxSeedNodes }) : [];
+  return expandChatContext(graph, query, seeds, options, index);
 }
 
 export async function buildChatContextWithProvider(
@@ -78,25 +82,23 @@ export async function buildChatContextWithProvider(
   const options = resolveOptions(maxNodesOrOptions);
   const ids = query.trim() && options.maxSeedNodes > 0
     ? await provider.retrieve({ query: query.trim(), limit: options.maxSeedNodes, project: graph.project }) : [];
-  const known = new Set(graph.nodes.map((node) => node.id));
-  const seeds = [...new Set(ids.filter((id) => known.has(id)))].slice(0, options.maxSeedNodes)
+  const index = options.graphIndex ?? new GraphIndex(graph);
+  index.assertGraph(graph);
+  const seeds = [...new Set(ids.filter((id) => index.nodes.has(id)))].slice(0, options.maxSeedNodes)
     .map((nodeId, rank) => ({ nodeId, score: 1 - 1 / (rank + 1) }));
-  return expandChatContext(graph, query, seeds, options);
+  return expandChatContext(graph, query, seeds, options, index);
 }
 
 function expandChatContext(
   graph: KnowledgeGraph, query: string, results: SearchResult[], options: ReturnType<typeof resolveOptions>,
+  index: GraphIndex,
 ): ChatContext {
-  const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]));
+  const nodeMap = index.nodes;
   const seeds = results.filter((result) => nodeMap.has(result.nodeId));
   const seedRelevance = new Map(seeds.map((result) => [result.nodeId, 1 - result.score]));
-  const degree = new Map<string, number>();
-  for (const edge of graph.edges) {
-    degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1);
-    degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
-  }
+  const degree = index.degree;
   const candidates = new Map<string, { score: number; reasons: Set<string> }>();
-  for (const edge of graph.edges) {
+  for (const edge of index.incidentEdges(seedRelevance.keys())) {
     for (const [seed, neighbor] of [
       [edge.source, edge.target], [edge.target, edge.source],
     ] as const) {
@@ -130,8 +132,8 @@ function expandChatContext(
     projectName: graph.project.name, projectDescription: graph.project.description,
     languages: graph.project.languages, frameworks: graph.project.frameworks,
     relevantNodes: [...ids].map((id) => nodeMap.get(id)!),
-    relevantEdges: graph.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)),
-    relevantLayers: graph.layers.filter((layer) => layer.nodeIds.some((id) => ids.has(id))),
+    relevantEdges: index.incidentEdges(ids).filter((edge) => ids.has(edge.source) && ids.has(edge.target)),
+    relevantLayers: index.layersFor(ids),
     query, seedNodeIds, nodeReasons, snippets: source?.snippets, snippetNotes: source?.notes,
     maxTokens: options.maxTokens, omittedNeighbors: candidates.size - neighbors.length,
   };

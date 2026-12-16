@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -94,6 +94,30 @@ describe("MCP graph cache", () => {
     expect(cache.get(root).graphPath).toContain(".understand-anything");
   });
 
+  it("reloads an equal-size replacement with preserved mtime and evicts the least recently used project", () => {
+    const first = fixture();
+    const second = fixture();
+    const third = fixture();
+    const cache = new GraphCache(2);
+    const original = cache.get(first.root);
+    const secondIndex = cache.get(second.root);
+    expect(cache.get(first.root)).toBe(original);
+    cache.get(third.root);
+    expect(cache.get(first.root)).toBe(original);
+    expect(cache.get(second.root)).not.toBe(secondIndex);
+    const before = cache.get(first.root);
+    const previousStat = statSync(first.graphPath);
+    first.graph.nodes[0].name = "startUser";
+    const replacement = `${first.graphPath}.pending`;
+    writeFileSync(replacement, JSON.stringify(first.graph));
+    expect(statSync(replacement).size).toBe(previousStat.size);
+    utimesSync(replacement, previousStat.atime, previousStat.mtime);
+    renameSync(replacement, first.graphPath);
+    const changed = cache.get(first.root);
+    expect(changed).not.toBe(before);
+    expect(changed.nodes.get("login").name).toBe("startUser");
+  });
+
   it("preserves schema validation and publication barriers on cache hits", () => {
     const { root, directory, graphPath } = fixture();
     const cache = new GraphCache();
@@ -138,7 +162,7 @@ describe("understand_search over stdio", () => {
     const missing = await client.callTool({ name: "understand_search", arguments: { projectPath: root, query: "login" } });
     expect(missing.isError).toBe(true);
     expect(missing.content[0].text).toContain("knowledge-graph.json");
-  }, 30000);
+  });
 
   it("serves fresh snippets, excludes changed files, reloads graph metadata, and bounds context", async () => {
     const { root, graphPath, git } = fixture();
@@ -175,5 +199,5 @@ describe("understand_search over stdio", () => {
     const missing = await client.callTool({ name: "understand_search", arguments: { projectPath: root, query: "loginUser" } });
     expect(missing.isError).toBe(true);
     expect(missing.content[0].text).toContain("Run /understand first");
-  }, 30000);
+  });
 });

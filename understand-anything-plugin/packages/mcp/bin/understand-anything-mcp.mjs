@@ -81,9 +81,9 @@ function errorResult(message) {
  */
 function requireGraph(root, selection = "structural") {
   const source = graphSource(selection);
-  let graph;
+  let index;
   try {
-    graph = source.load(root);
+    index = graphCache.get(root, selection);
   } catch (err) {
     return {
       error: errorResult(
@@ -91,7 +91,7 @@ function requireGraph(root, selection = "structural") {
       ),
     };
   }
-  if (!graph) {
+  if (!index) {
     return {
       error: errorResult(
         `No knowledge graph found at ${path.join(resolveUaDir(root), source.filename)}.\n` +
@@ -100,7 +100,7 @@ function requireGraph(root, selection = "structural") {
       ),
     };
   }
-  return { graph };
+  return { graph: index.graph, graphIndex: index };
 }
 
 async function freshnessSummary(root, graph) {
@@ -346,7 +346,7 @@ server.registerTool(
       const { graph, searchEngine } = cached;
       const { warning, excludeFiles } = await getChatFreshness(root, graph, source.command);
       const context = buildChatContext(graph, query, {
-        maxSeedNodes: limit, maxTokens, projectRoot: root, excludeFiles, searchEngine,
+        maxSeedNodes: limit, maxTokens, projectRoot: root, excludeFiles, searchEngine, graphIndex: cached,
       });
       return textResult(analysisWarning(graph) + warning + formatContextForPrompt(context));
     } catch (err) {
@@ -376,10 +376,10 @@ server.registerTool(
   async ({ projectPath, graph: selection, path: target }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root, selection);
+      const { graph, graphIndex, error } = requireGraph(root, selection);
       if (error) return error;
 
-      const context = buildExplainContext(graph, target);
+      const context = buildExplainContext(graph, target, graphIndex);
       const warning = await stalenessWarning(root, graph, selection);
       return textResult(warning + formatExplainPrompt(context));
     } catch (err) {
@@ -414,7 +414,7 @@ server.registerTool(
   async ({ projectPath, graph: selection, staged, base }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root, selection);
+      const { graph, graphIndex, error } = requireGraph(root, selection);
       if (error) return error;
 
       let files;
@@ -434,7 +434,7 @@ server.registerTool(
         return textResult(analysisWarning(graph) + `No changed files found ${scope} for this project.`);
       }
 
-      const context = buildDiffContext(graph, files);
+      const context = buildDiffContext(graph, files, graphIndex);
       const warning = await stalenessWarning(root, graph, selection);
       return textResult(warning + formatDiffAnalysis(context));
     } catch (err) {

@@ -72,6 +72,19 @@ describe("repairElkInput", () => {
 });
 
 describe("applyElkLayout", () => {
+  it("reuses equivalent topology while isolating caller mutations and changed dimensions", async () => {
+    const input: ElkInput = { id: "cache-layout", children: [{ id: "cache-a", width: 120, height: 60 }, { id: "cache-b", width: 120, height: 60 }],
+      edges: [{ id: "cache-edge", sources: ["cache-a"], targets: ["cache-b"] }] };
+    const first = await applyElkLayout(input);
+    const expected = structuredClone(first);
+    first.positioned.children[0].x = -10000;
+    const reused = await applyElkLayout(structuredClone(input));
+    expect(reused).toEqual(expected);
+    input.children[0].width = 500;
+    const changed = await applyElkLayout(input);
+    expect(changed.positioned.children[0].width).toBe(500);
+    expect(changed.positioned.children[0].x).not.toBe(-10000);
+  });
   it("lays out a small graph and returns positions", async () => {
     const result = await applyElkLayout({
       id: "root",

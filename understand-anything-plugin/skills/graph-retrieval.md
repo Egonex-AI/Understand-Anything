@@ -58,6 +58,16 @@ node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --mode onb
 
 ## Freshness and evidence
 
+For several related queries, keep one CLI process running with `--session`.
+Send one JSON object per stdin line, for example
+`{"id":"auth","mode":"explain","query":"src/auth.ts"}`. Each response is
+`{"id":"auth","text":"..."}`. Supported request fields are `id`, `mode`,
+`graph`, `query`, `limit`, `maxTokens`, `files`, `staged`, `base`, and
+`writeOverlay`. A JSONL file can also be passed through stdin redirection.
+The session reuses graph/search/adjacency indexes and reloads changed published
+graphs. Every request checks publication completeness and current source
+freshness. Close stdin to end the process; an invalid request stops the session.
+
 The helper uses `getGraphFreshnessBatch` with `project.gitCommitHash`. It checks
 committed, staged, unstaged, and untracked changes under the project-scoped
 `-- .` pathspec and excludes `.ua/` and `.understand-anything/`. A hash mismatch
