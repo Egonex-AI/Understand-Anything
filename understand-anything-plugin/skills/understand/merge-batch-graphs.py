@@ -152,7 +152,7 @@ def parse_batch_filename(name: str) -> tuple[int, int | None] | None:
     if name == "batch-existing.json":
         return (-1, None)
 
-    match = re.match(r"batch-(\d+)(?:-part-(\d+))?\.json", name)
+    match = re.fullmatch(r"batch-([1-9]\d*)(?:-part-([1-9]\d*))?\.json", name)
     if match is None:
         return None
     return (int(match.group(1)), int(match.group(2)) if match.group(2) else None)
@@ -168,28 +168,13 @@ def batch_sort_key(path: Path) -> tuple[int, int, str]:
 
 
 def batch_file_has_content(path: Path) -> bool:
-    """Return True when a batch file would lose nodes/edges if dropped.
-
-    Used to hard-fail on unrecognized non-empty filenames (#641) while still
-    tolerating empty stub files that carry no graph payload.
-    """
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    if not raw.strip():
-        return False
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        # Unparseable but non-empty — treat as content so we refuse to
-        # silently discard whatever the agent intended to merge.
-        return True
+    # 读取、编码、JSON 或结构错误必须立即失败，只有明确的空图可以忽略。
+    data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        return True
-    nodes = data.get("nodes") or []
-    edges = data.get("edges") or []
-    return len(nodes) > 0 or len(edges) > 0
+        raise ValueError(f"{path.name}: batch output must be an object")
+    if not isinstance(data.get("nodes"), list) or not isinstance(data.get("edges"), list):
+        raise ValueError(f"{path.name}: nodes and edges must be arrays")
+    return data != {"nodes": [], "edges": []}
 
 
 # ── Batch loading ─────────────────────────────────────────────────────────
@@ -1207,7 +1192,9 @@ def main() -> None:
     # `batch-existing.json` is the documented incremental baseline and must
     # sort before fresh batches so fresh duplicate nodes/edges win later.
     batch_files = sorted(
-        (path for path in intermediate_dir.glob("batch-*.json") if not path.name.endswith(".complete.json")),
+        (path for path in intermediate_dir.glob("*.json")
+         if path.name.startswith(("batch-", "batches-"))
+         and re.fullmatch(r"batch-[1-9]\d*\.complete\.json", path.name) is None),
         key=batch_sort_key,
     )
     if not batch_files:
@@ -1240,7 +1227,7 @@ def main() -> None:
             if len(unrecognized_batch_files) > 5
             else ""
         )
-        contentful = [
+        contentful = unrecognized_batch_files if not incremental else [
             name
             for name in unrecognized_batch_files
             if batch_file_has_content(unrecognized_by_name[name])
@@ -1255,7 +1242,7 @@ def main() -> None:
             print(
                 f"Error: merge-batch-graphs: refusing to merge — "
                 f"{len(contentful)} batch file(s) with unrecognized "
-                f"filenames carry nodes/edges that would be lost — "
+                f"filenames carry graph data or unrecognized fields that would be lost — "
                 f"files: {content_preview}{content_suffix} — fix the "
                 f"file-analyzer agent to use only batch-<N>.json, "
                 f"batch-<N>-part-<K>.json, or batch-existing.json",
