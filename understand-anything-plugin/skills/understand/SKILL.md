@@ -10,6 +10,14 @@ Analyze the current codebase and produce a `knowledge-graph.json` file in the pr
 
 ## Options
 
+For focused questions about an existing published graph, read
+`$PLUGIN_ROOT/skills/graph-retrieval.md` after resolving `PLUGIN_ROOT` in Phase 0.
+Run `node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --
+"<question>"` to retrieve ranked context from the published baseline, and repeat
+after successful publication for questions about the new graph. Carry its
+freshness and completeness warnings into answers. The analysis pipeline below
+continues to use its complete scan, batches, validation, and publication inputs.
+
 - `$ARGUMENTS` may contain:
   - `--full` — Force a full rebuild, ignoring any existing graph
   - `--auto-update` — Enable automatic graph updates on commit (writes `autoUpdate: true` to `$UA_DIR/config.json`)

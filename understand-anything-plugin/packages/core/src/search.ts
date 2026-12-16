@@ -16,7 +16,7 @@ export interface SearchOptions {
 
 const BOOST = {
   name: 4, filePath: 3, id: 3, tags: 2.5,
-  domainMeta: 2, knowledgeMeta: 2, summary: 1.5, languageNotes: 1,
+  domainMeta: 2, knowledgeMeta: 2, figmaMeta: 2, summary: 1.5, languageNotes: 1,
 };
 
 function extractField(node: GraphNode, field: string): string {
@@ -30,6 +30,11 @@ function extractField(node: GraphNode, field: string): string {
     return [meta?.wikilinks?.join(" "), meta?.backlinks?.join(" "), meta?.category, meta?.content].filter(Boolean).join(" ");
   }
   if (field === "tags") return node.tags.join(" ");
+  if (field === "figmaMeta") {
+    const meta = node.figmaMeta;
+    return [meta?.nodeId, meta?.figmaType, meta?.tokenKind, meta?.tokenValue,
+      meta?.componentKey, meta?.prototypeTargets?.join(" ")].filter(Boolean).join(" ");
+  }
   return String(node[field as keyof GraphNode] ?? "");
 }
 
@@ -56,7 +61,7 @@ export class SearchEngine {
     }).map((result) => {
       const node = this.nodes.get(result.id)!;
       const path = normalizeIdentifier(node.filePath ?? "");
-      const identifiers = [normalizeIdentifier(node.name), path, path.split("/").at(-1) ?? ""];
+      const identifiers = [normalizeIdentifier(node.id), normalizeIdentifier(node.name), path, path.split("/").at(-1) ?? ""];
       const exact = identifiers.includes(exactQuery);
       const prefix = identifiers.some((id) => id.startsWith(exactQuery));
       return { result, tier: exact ? 2 : prefix ? 1 : 0 };

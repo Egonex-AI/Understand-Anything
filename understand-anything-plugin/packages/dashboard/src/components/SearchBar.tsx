@@ -24,9 +24,9 @@ const typeBadgeColors: Record<string, string> = {
 export default function SearchBar() {
   const searchQuery = useDashboardStore((s) => s.searchQuery);
   const searchResults = useDashboardStore((s) => s.searchResults);
-  const graph = useDashboardStore((s) => s.graph);
+  const graph = useDashboardStore((s) => s.viewMode === "domain" ? s.domainGraph : s.graph);
   const setSearchQuery = useDashboardStore((s) => s.setSearchQuery);
-  const navigateToNodeInLayer = useDashboardStore((s) => s.navigateToNodeInLayer);
+  const navigateToSearchResult = useDashboardStore((s) => s.navigateToSearchResult);
   const { t } = useI18n();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -51,10 +51,10 @@ export default function SearchBar() {
 
   const handleResultClick = useCallback(
     (nodeId: string) => {
-      navigateToNodeInLayer(nodeId);
+      navigateToSearchResult(nodeId);
       setDropdownOpen(false);
     },
-    [navigateToNodeInLayer],
+    [navigateToSearchResult],
   );
 
   // Close dropdown on Escape
