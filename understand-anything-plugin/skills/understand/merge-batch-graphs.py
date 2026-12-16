@@ -899,46 +899,44 @@ def merge_and_normalize(
             duplicate_count += 1
         nodes_by_id[nid] = node
 
-    # ── Step 5b: Deterministic tested_by linker ──────────────────────
-    # See module-level "Deterministic tested_by linker" section above.
+    node_ids = set(nodes_by_id.keys())
+    # 仅凭完整 filePath 和整文件类型修复前缀，不推断符号或领域实体身份。
+    ids_by_path: dict[str, list[str]] = {}
+    for nid, node in nodes_by_id.items():
+        node_type = node.get("type")
+        file_path = node.get("filePath")
+        if (
+            node_type in WHOLE_FILE_NODE_TYPES
+            and isinstance(file_path, str)
+            and file_path
+            and nid == f"{node_type}:{file_path}"
+        ):
+            ids_by_path.setdefault(file_path, []).append(nid)
+
+    def resolve_prefix(nid: str) -> str | None:
+        if nid in node_ids:
+            return nid
+        prefix, separator, file_path = nid.partition(":")
+        if not separator or prefix not in WHOLE_FILE_NODE_TYPES:
+            return None
+        candidates = ids_by_path.get(file_path, [])
+        return candidates[0] if len(candidates) == 1 else None
+
+    prefix_resolved = 0
+    for edge in all_edges:
+        for endpoint in ("source", "target"):
+            original = edge.get(endpoint, "")
+            resolved = resolve_prefix(original)
+            if resolved is not None and resolved != original:
+                edge[endpoint] = resolved
+                prefix_resolved += 1
+
+    # 先解析跨批次身份，再验证测试关系，避免有效测试边提前被删除。
     tested_by_added, tested_by_dropped, tested_by_tagged, tested_by_swapped = link_tests(
         nodes_by_id, all_edges
     )
 
     # ── Step 6: Deduplicate edges, drop dangling ─────────────────────
-    node_ids = set(nodes_by_id.keys())
-
-    # Cross-batch endpoints may carry the wrong node-type prefix. Each
-    # file-analyzer picks the prefix for a target it does not own
-    # (file:/config:/document:/pipeline:/table:/schema:/endpoint:) on its own,
-    # and neighborMap only resolves code imports -- so doc->pipeline and
-    # config->code references are guesses. Left alone, those edges are dropped
-    # below with no signal other than a stderr line.
-    #
-    # Safe by construction: consulted only for IDs already headed for the drop,
-    # and only remaps when exactly one node shares the ID body. Ambiguous cases
-    # (e.g. both `file:x.ts` and `config:x.ts` exist) keep the current
-    # drop-and-report behaviour.
-    _ids_by_body: dict[str, list[str]] = {}
-    for _nid in node_ids:
-        _head, _sep, _body = _nid.partition(":")
-        _k = _body if (_sep and _head in VALID_NODE_PREFIXES) else _nid
-        _ids_by_body.setdefault(_k, []).append(_nid)
-
-    def resolve_prefix(nid: str) -> str | None:
-        """Return the real node ID for `nid`, ignoring its node-type prefix.
-
-        Returns None when unresolvable or ambiguous, so the caller drops the
-        edge exactly as it does today.
-        """
-        if nid in node_ids:
-            return nid
-        _head, _sep, _body = nid.partition(":")
-        _k = _body if (_sep and _head in VALID_NODE_PREFIXES) else nid
-        candidates = _ids_by_body.get(_k, [])
-        return candidates[0] if len(candidates) == 1 else None
-
-    prefix_resolved = 0
     # Direction is part of the dedup key so a `forward` edge does not silently
     # overwrite a `bidirectional` one (or vice versa); they're different
     # semantic relationships that the dashboard renders distinctly.
@@ -950,17 +948,6 @@ def merge_and_normalize(
         etype = edge.get("type", "")
         direction = normalize_direction(edge.get("direction"))
         edge["direction"] = direction
-        if src not in node_ids or tgt not in node_ids:
-            resolved_src = resolve_prefix(src)
-            resolved_tgt = resolve_prefix(tgt)
-            if resolved_src is not None and resolved_tgt is not None:
-                if resolved_src != src:
-                    edge["source"] = src = resolved_src
-                    prefix_resolved += 1
-                if resolved_tgt != tgt:
-                    edge["target"] = tgt = resolved_tgt
-                    prefix_resolved += 1
-
         key = (src, tgt, etype, direction)
         if src not in node_ids or tgt not in node_ids:
             # Preserve normalized CURRENT analyzer evidence before unresolved

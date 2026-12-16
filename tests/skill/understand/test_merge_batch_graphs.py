@@ -4,7 +4,9 @@ import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -1731,6 +1733,99 @@ class PrefixResolutionTests(unittest.TestCase):
         assembled, _ = self._merge([self._edge("pipeline:wf/a.md")])
         self.assertEqual(len(assembled["edges"]), 1)
         self.assertEqual(assembled["edges"][0]["target"], "pipeline:wf/a.md")
+
+    def test_symbol_and_semantic_prefixes_are_not_interchangeable(self) -> None:
+        for target in (
+            "function:src/x.ts", "class:src/x.ts", "table:src/x.ts",
+            "endpoint:src/x.ts", "concept:src/x.ts", "src/x.ts",
+        ):
+            with self.subTest(target=target):
+                assembled, _ = self._merge([self._edge(target, "related")])
+                self.assertEqual(assembled["edges"], [])
+
+    def test_candidates_require_whole_file_identity_and_matching_path(self) -> None:
+        for candidate in (
+            self._node("function:src/x.ts", "function", "src/x.ts"),
+            self._node("pipeline:src/x.ts", "pipeline", "different.ts"),
+            self._node("pipeline:src/x.ts", "pipeline", ""),
+            self._node("pipeline:src/x.ts", "concept", "src/x.ts"),
+        ):
+            with self.subTest(candidate=candidate):
+                source = self._node("document:docs/d.md", "document", "docs/d.md")
+                assembled, _ = mbg.merge_and_normalize([{
+                    "nodes": [source, candidate],
+                    "edges": [self._edge("config:src/x.ts")],
+                }])
+                self.assertEqual(assembled["edges"], [])
+
+    def test_resolved_edges_deduplicate_by_weight_and_keep_directions(self) -> None:
+        edges = [
+            self._edge("pipeline:wf/a.md"),
+            {**self._edge("document:wf/a.md"), "weight": 0.9, "description": "stronger"},
+            {**self._edge("config:wf/a.md"), "direction": "both", "weight": 0.3},
+        ]
+        assembled, _ = self._merge(edges)
+        self.assertEqual(len(assembled["edges"]), 2)
+        by_direction = {edge["direction"]: edge for edge in assembled["edges"]}
+        self.assertEqual(by_direction["forward"]["weight"], 0.9)
+        self.assertEqual(by_direction["forward"]["description"], "stronger")
+        self.assertEqual(by_direction["bidirectional"]["weight"], 0.3)
+        self.assertTrue(all(edge["target"] == "pipeline:wf/a.md" for edge in assembled["edges"]))
+
+    def test_resolves_both_endpoints_before_test_linking(self) -> None:
+        assembled, _ = mbg.merge_and_normalize([{
+            "nodes": [_file_node("src/a.ts"), _file_node("tests/unrelated.test.ts")],
+            "edges": [{
+                "source": "config:tests/unrelated.test.ts", "target": "document:src/a.ts",
+                "type": "tested_by", "weight": 0.8,
+            }],
+        }])
+        self.assertEqual(len(assembled["edges"]), 1)
+        edge = assembled["edges"][0]
+        self.assertEqual((edge["source"], edge["target"]), ("file:src/a.ts", "file:tests/unrelated.test.ts"))
+        self.assertEqual(edge["weight"], 0.8)
+
+    def test_preserves_partly_resolved_current_evidence_only(self) -> None:
+        baseline = self._edge("function:src/x.ts:old", "calls")
+        current = {**self._edge("function:src/x.ts:missing", "calls"), "source": "config:docs/d.md"}
+        candidates = []
+        assembled, _ = mbg.merge_and_normalize([
+            {"nodes": [_whole_file_node("document", "docs/d.md")], "edges": [baseline]},
+            {"nodes": [], "edges": [current]},
+        ], current_edge_ids={id(current)}, dangling_candidates=candidates)
+        self.assertEqual(assembled["edges"], [])
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["source"], "document:docs/d.md")
+        self.assertEqual(candidates[0]["target"], "function:src/x.ts:missing")
+
+    def test_cli_preserves_resolved_relations_in_full_and_incremental_modes(self) -> None:
+        for incremental in (False, True):
+            with self.subTest(incremental=incremental), tempfile.TemporaryDirectory(prefix="ua-prefix-cli-") as directory:
+                root = Path(directory)
+                intermediate = root / ".ua" / "intermediate"
+                intermediate.mkdir(parents=True)
+                owner_name = "batch-existing.json" if incremental else "batch-1.json"
+                owner = {"nodes": [_whole_file_node("pipeline", "wf/a.md")], "edges": []}
+                current = {"nodes": [_whole_file_node("document", "docs/d.md")], "edges": [self._edge("file:wf/a.md")]}
+                for name, batch in ((owner_name, owner), ("batch-2.json", current)):
+                    (intermediate / name).write_text(json.dumps(batch), encoding="utf-8")
+                    record_expected_batch(intermediate, name, batch["nodes"])
+                if incremental:
+                    source = root / "docs" / "d.md"
+                    source.parent.mkdir()
+                    source.write_text("# Documentation\n", encoding="utf-8")
+                    subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+                    subprocess.run(["git", "-C", str(root), "add", "docs/d.md"], check=True, capture_output=True)
+                    subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture"], check=True, capture_output=True)
+                    commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+                    plan = {"action": "PARTIAL_UPDATE", "baseCommit": commit, "headCommit": commit, "filesToReanalyze": ["docs/d.md"]}
+                    (intermediate / "incremental-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+                    baseline = {"version": 1, "baseCommit": commit, "headCommit": commit, "files": [{"filePath": "docs/d.md", "nodes": current["nodes"], "edges": []}]}
+                    (intermediate / "incremental-symbol-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+                result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                assembled = json.loads((intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+                self.assertEqual(assembled["edges"], [{**self._edge("pipeline:wf/a.md")}])
 
 
 class TestIncrementalEdgeCandidates(unittest.TestCase):
