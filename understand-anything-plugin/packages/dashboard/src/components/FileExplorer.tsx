@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { GraphNode } from "@understand-anything/core/types";
 import { useDashboardStore } from "../store";
 import { useI18n } from "../contexts/I18nContext";
+import { CLOUD } from "../cloud";
 
 interface FileEntry {
   name: string;
@@ -149,9 +150,10 @@ export default function FileExplorer() {
 
   // Navigate the graph first (drills into layer + selects node, which clears the
   // code viewer), then re-open the viewer so the source panel stays visible.
+  // In the cloud there is no source to show: selecting the file shows its details and the repository link.
   const handleOpenFile = (nodeId: string) => {
     navigateToNode(nodeId);
-    openCodeViewer(nodeId);
+    if (!CLOUD) openCodeViewer(nodeId);
   };
 
   const toggleFolder = (folderPath: string) => {

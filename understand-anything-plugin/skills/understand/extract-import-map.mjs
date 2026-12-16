@@ -87,7 +87,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers } = core;
+const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers, parseJsoncObject } = core;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -197,91 +197,11 @@ function dirOf(p) {
 // ---------------------------------------------------------------------------
 
 /**
- * Parse a single tsconfig.json file content and return
- * `{ baseUrl: string, paths: Map<string, string[]> }` or `null` if both the
- * comment-stripped and raw parses fail. Centralizes the "JSONC-then-raw"
- * fallback so callers can iterate many tsconfigs without duplicating the
- * try/catch ladder.
- *
- * Returning `null` (rather than throwing) lets the caller emit a Warning:
- * with the exact tsconfig path that failed; bubbling the error would
- * conceal which file was at fault when many tsconfigs are loaded.
+ * Parse tsconfig through the shared JSONC parser. Invalid input stops
+ * extraction with the configuration filename and parse-error offset.
  */
-function normalizeJsonc(raw) {
-  let withoutComments = '';
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    const next = raw[i + 1];
-    if (inString) {
-      withoutComments += ch;
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      withoutComments += ch;
-      continue;
-    }
-    if (ch === '/' && next === '/') {
-      while (i < raw.length && raw[i] !== '\n') i++;
-      if (i < raw.length) withoutComments += '\n';
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) {
-        if (raw[i] === '\n') withoutComments += '\n';
-        i++;
-      }
-      i++;
-      continue;
-    }
-    withoutComments += ch;
-  }
-
-  let normalized = '';
-  inString = false;
-  escaped = false;
-  for (let i = 0; i < withoutComments.length; i++) {
-    const ch = withoutComments[i];
-    if (inString) {
-      normalized += ch;
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      normalized += ch;
-      continue;
-    }
-    if (ch === ',') {
-      let nextIndex = i + 1;
-      while (/\s/.test(withoutComments[nextIndex] ?? '')) nextIndex++;
-      if (withoutComments[nextIndex] === '}' || withoutComments[nextIndex] === ']') continue;
-    }
-    normalized += ch;
-  }
-  return normalized.replace(/^\uFEFF/, '');
-}
-
-function parseTsConfigText(raw) {
-  const normalized = normalizeJsonc(raw);
-  let parsed;
-  try {
-    parsed = JSON.parse(normalized);
-  } catch {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
+function parseTsConfigText(raw, filename) {
+  const parsed = parseJsoncObject(raw, filename);
   const compilerOptions = parsed?.compilerOptions ?? {};
   const baseUrl = compilerOptions.baseUrl ?? '.';
   const paths = new Map();
@@ -312,15 +232,8 @@ function parseTsConfigText(raw) {
  * redefine them. Per-importer walk-up is the only correct behavior.
  *
  * Returns an empty map if no tsconfigs are found — many JS-only projects
- * have none, and relative imports still resolve without one. On parse
- * failure for a specific tsconfig, emits a Warning: pointing at the bad
- * file and skips it (the rest of the project keeps working).
- *
- * Parse strategy (per-file, in parseTsConfigText):
- *   1. Try the comment-stripped text (handles JSONC-style tsconfigs).
- *   2. If that fails, retry the ORIGINAL raw text — recovers the case
- *      where the stripper damaged a string literal containing `//`.
- *   3. If both fail, warn and skip — that tsconfig contributes no aliases.
+ * have none, and relative imports still resolve without one. Malformed
+ * tsconfigs stop extraction before an incomplete import map is written.
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
@@ -349,20 +262,7 @@ async function loadTsConfigs(projectRoot, files) {
       );
       continue;
     }
-    const parsed = parseTsConfigText(raw);
-    if (!parsed) {
-      failures.push({
-        path: p,
-        stage: 'resolver-config-parse',
-        message: 'invalid tsconfig.json',
-      });
-      warnings.push(
-        `Warning: extract-import-map: tsconfig.json at ${join(projectRoot, p)} failed ` +
-        `to parse — path aliases from this config will not be applied ` +
-        `— relative imports unaffected\n`,
-      );
-      continue;
-    }
+    const parsed = parseTsConfigText(raw, p);
     out.set(dirOf(p), parsed);
   }
   return { configs: out, warnings, failures };
