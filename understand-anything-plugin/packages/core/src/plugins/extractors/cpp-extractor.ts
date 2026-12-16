@@ -59,19 +59,24 @@ function extractFuncDeclName(
   return { name: declNode.text, qualifier: null };
 }
 
+function isClassLikeSpecifier(node: TreeSitterNode): boolean {
+  return node.type === "class_specifier" || node.type === "struct_specifier" ||
+    node.type === "union_specifier";
+}
+
 /**
  * Check whether a function_definition is an inline friend definition.
  *
  * `struct Store { friend void refresh(Store) { ... } };` declares a namespace
  * function, not a member of Store, even though its body sits inside the class.
- * The nearest class/struct ancestor decides: a friend_declaration hit first
- * means the definition is a friend (non-member), a class/struct hit first
- * means it is a member whose body is nested in the class body.
+ * The nearest class, struct, or union ancestor decides: a friend_declaration hit first
+ * means the definition is a friend (non-member); a class-like ancestor hit first
+ * means it is a member.
  */
 function isInlineFriendFunction(node: TreeSitterNode): boolean {
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (parent.type === "friend_declaration") return true;
-    if (parent.type === "class_specifier" || parent.type === "struct_specifier") return false;
+    if (isClassLikeSpecifier(parent)) return false;
   }
   return false;
 }
@@ -170,30 +175,29 @@ export class CppExtractor implements LanguageExtractor {
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
     const entries: CallGraphEntry[] = [];
     const functionStack: string[] = [];
-    const classStack: string[] = [];
+    const ownerStack: string[] = [];
 
     const walkForCalls = (node: TreeSitterNode) => {
       let pushedName = false;
-      let pushedClass = false;
+      let pushedOwner = false;
 
-      // Track the enclosing class/struct so method callers carry their owner.
-      if (node.type === "class_specifier" || node.type === "struct_specifier") {
-        const className = node.childForFieldName("name");
-        classStack.push(className?.text ?? "");
-        pushedClass = true;
+      // An unnamed class-like type still stops inheritance from an outer owner.
+      if (isClassLikeSpecifier(node)) {
+        ownerStack.push(node.childForFieldName("name")?.text ?? "");
+        pushedOwner = true;
       }
 
       // Track entering function_definition. C++ method identity is
       // `Class::method`: an out-of-class definition carries the qualifier in
-      // its declarator, an in-class definition inherits the enclosing class.
+      // its declarator; an inline member inherits the enclosing type.
       // Inline friend definitions are namespace functions, not members, so
-      // they must not inherit the enclosing class (Codex P2 on #749).
+      // they must not inherit the enclosing type.
       if (node.type === "function_definition") {
         const info = this.extractFunctionInfo(node);
         if (info) {
-          const enclosingClass =
-            isInlineFriendFunction(node) ? "" : classStack.at(-1) ?? "";
-          const owner = info.qualifier ?? enclosingClass;
+          const enclosingType =
+            isInlineFriendFunction(node) ? "" : ownerStack.at(-1) ?? "";
+          const owner = info.qualifier ?? enclosingType;
           functionStack.push(owner ? `${owner}::${info.name}` : info.name);
           pushedName = true;
         }
@@ -221,8 +225,8 @@ export class CppExtractor implements LanguageExtractor {
       if (pushedName) {
         functionStack.pop();
       }
-      if (pushedClass) {
-        classStack.pop();
+      if (pushedOwner) {
+        ownerStack.pop();
       }
     };
 

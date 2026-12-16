@@ -608,6 +608,28 @@ struct Outer {
       parser.delete();
     });
 
+    it("tracks named and unnamed nested unions without inheriting the outer owner", () => {
+      const { tree, parser, root } = parse(`void helper();
+struct Outer {
+    union Inner {
+        void refresh() { helper(); }
+    };
+    union {
+        void prune() { helper(); }
+    } nested;
+    void keep() { helper(); }
+};
+`);
+      expect(extractor.extractCallGraph(root)).toEqual([
+        { caller: "Inner::refresh", callee: "helper", lineNumber: 4 },
+        { caller: "prune", callee: "helper", lineNumber: 7 },
+        { caller: "Outer::keep", callee: "helper", lineNumber: 9 },
+      ]);
+
+      tree.delete();
+      parser.delete();
+    });
+
     it("does not qualify inline friend functions with the enclosing class", () => {
       const { tree, parser, root } = parse(`
 struct Store {
