@@ -13,7 +13,7 @@ const extraction = JSON.parse(readFileSync(extractionPath, 'utf8'));
 if (extraction.runId !== undefined) {
   const intermediate = join(resolveUaDir(projectRoot), 'intermediate');
   const run = JSON.parse(readFileSync(join(intermediate, 'analysis-run.json'), 'utf8'));
-  const manifestDigest = createHash('sha256').update(readFileSync(join(intermediate, 'batches.json'))).digest('hex');
+  const manifestDigest = createHash('sha256').update(readFileSync(join(intermediate, run.manifestFile ?? 'batches.json'))).digest('hex');
   if (extraction.runId !== run.runId || extraction.manifestDigest !== manifestDigest || run.manifestDigest !== manifestDigest) {
     throw new Error('Prepared structure belongs to a different analysis run');
   }

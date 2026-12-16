@@ -31,7 +31,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -655,6 +655,7 @@ async function main() {
   writeFileSync(outPath, JSON.stringify(output, null, 2), 'utf-8');
   writeFileSync(join(dirname(outPath), 'analysis-run.json'), JSON.stringify({
     runId,
+    manifestFile: basename(outPath),
     manifestDigest: createHash('sha256').update(readFileSync(outPath)).digest('hex'),
   }, null, 2));
   const batchSizes = finalBatches.map(b => b.files.length);

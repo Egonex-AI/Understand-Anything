@@ -11,10 +11,10 @@ const concurrency = Number(concurrencyValue ?? Math.min(4, availableParallelism(
 if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32) throw new Error('concurrency must be an integer from 1 to 32');
 const projectRoot = resolve(root);
 const intermediate = join(resolveUaDir(projectRoot), 'intermediate');
-const manifestBytes = readFileSync(join(intermediate, 'batches.json'));
+const run = JSON.parse(readFileSync(join(intermediate, 'analysis-run.json'), 'utf8'));
+const manifestBytes = readFileSync(join(intermediate, run.manifestFile ?? 'batches.json'));
 const manifestDigest = createHash('sha256').update(manifestBytes).digest('hex');
 const manifest = JSON.parse(manifestBytes.toString('utf8'));
-const run = JSON.parse(readFileSync(join(intermediate, 'analysis-run.json'), 'utf8'));
 if (run.manifestDigest !== manifestDigest || typeof run.runId !== 'string') throw new Error('Batch manifest changed; rerun compute-batches');
 const jobs = [...manifest.batches].sort((a, b) =>
   b.files.reduce((sum, file) => sum + file.sizeLines, 0) - a.files.reduce((sum, file) => sum + file.sizeLines, 0) || a.batchIndex - b.batchIndex);
