@@ -1773,9 +1773,31 @@ class FileCategoryPrefixTests(unittest.TestCase):
                 self.assertEqual(self._normalize(once, path="src/a.sh"), once)
 
     def test_non_file_semantic_ids_are_not_category_repaired(self) -> None:
-        for node_type in ("table", "endpoint", "concept", "domain"):
+        for node_type in ("flow", "step", "concept", "domain"):
             nid = f"{node_type}:data:record"
             self.assertEqual(self._normalize(nid, node_type, "record"), nid)
+
+    def test_sql_and_api_categories_normalize_whole_file_ids(self) -> None:
+        for node_type, path, category in (
+            ("table", "db/schema.sql", "data"),
+            ("endpoint", "api/openapi.yaml", "config"),
+        ):
+            for nid in (f"{category}:{path}", f"file:{category}:{path}"):
+                with self.subTest(node_type=node_type, nid=nid):
+                    expected = f"{node_type}:{path}"
+                    self.assertEqual(self._normalize(nid, node_type, path), expected)
+                    self.assertEqual(self._normalize(expected, node_type, path), expected)
+
+    def test_sql_and_api_child_names_remain_distinct_from_paths(self) -> None:
+        for node_type, path, name in (
+            ("table", "data", "users"), ("table", "db/schema.sql", "data"),
+            ("endpoint", "config", "listUsers"), ("endpoint", "api/openapi.yaml", "config"),
+            ("table", "table", "users"), ("endpoint", "endpoint", "listUsers"),
+            ("table", "table:record", "users"), ("endpoint", "config:api", "listUsers"),
+        ):
+            nid = f"{node_type}:{path}:{name}"
+            with self.subTest(nid=nid):
+                self.assertEqual(self._normalize(nid, node_type, path), nid)
 
     def test_full_analysis_requires_canonical_ids_before_merge(self) -> None:
         for node_id, succeeds in (("script:src/a.sh", False), ("file:src/a.sh", True)):

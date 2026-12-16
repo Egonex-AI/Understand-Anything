@@ -80,6 +80,12 @@ COMPLEXITY_MAP: dict[str, str] = {
 
 VALID_COMPLEXITY = {"simple", "moderate", "complex"}
 
+# 与 full-analysis-contract.mjs 的整文件身份契约一致。
+CANONICAL_WHOLE_FILE_NODE_TYPES = frozenset({
+    "file", "config", "document", "service", "pipeline", "schema", "resource",
+    "table", "endpoint",
+})
+
 
 # ── tested_by linker configuration ────────────────────────────────────────
 
@@ -229,7 +235,9 @@ def normalize_node_id(node_id: str, node: dict[str, Any]) -> str:
         head, separator, body = nid.partition(":")
         if isinstance(file_path, str) and file_path:
             # 完整路径优先，保护真实文件名中的冒号和 category 目录名称。
-            if node_type in WHOLE_FILE_NODE_TYPES:
+            if node_type in CANONICAL_WHOLE_FILE_NODE_TYPES:
+                if node_type in ("table", "endpoint") and head == node_type and body.startswith(f"{file_path}:"):
+                    return nid
                 if nid == file_path or (head in VALID_NODE_PREFIXES and body == file_path):
                     return f"{correct_prefix}:{file_path}"
                 if head in FILE_CATEGORIES and body == file_path:
