@@ -152,7 +152,7 @@ def parse_batch_filename(name: str) -> tuple[int, int | None] | None:
     if name == "batch-existing.json":
         return (-1, None)
 
-    match = re.fullmatch(r"batch-([1-9]\d*)(?:-part-([1-9]\d*))?\.json", name)
+    match = re.fullmatch(r"batch-(\d+)(?:-part-(\d+))?\.json", name)
     if match is None:
         return None
     return (int(match.group(1)), int(match.group(2)) if match.group(2) else None)
@@ -1194,7 +1194,7 @@ def main() -> None:
     batch_files = sorted(
         (path for path in intermediate_dir.glob("*.json")
          if path.name.startswith(("batch-", "batches-"))
-         and re.fullmatch(r"batch-[1-9]\d*\.complete\.json", path.name) is None),
+         and re.fullmatch(r"batch-\d+\.complete\.json", path.name) is None),
         key=batch_sort_key,
     )
     if not batch_files:

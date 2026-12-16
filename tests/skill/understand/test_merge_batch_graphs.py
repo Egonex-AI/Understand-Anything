@@ -1622,12 +1622,26 @@ class TestIncrementalUnrecognizedBatch(unittest.TestCase):
     def test_rejects_all_noncanonical_output_shapes(self) -> None:
         raw = json.dumps({"nodes": [_file_node("lost.ts")], "edges": []}).encode()
         for name in (
-            "batch-8-13.json", "batch-1.json.extra.json", "batch-0.json",
-            "batch-01.json", "batch-2-part-0.json", "batch-fused.complete.json",
+            "batch-8-13.json", "batch-1.json.extra.json", "batch--1.json",
+            "batch-one.json", "batch-fused.complete.json",
             "batches-2.json",
         ):
             with self.subTest(name=name):
                 self._assert_rejected(raw, name)
+
+    def test_existing_incremental_numeric_indices_still_merge(self) -> None:
+        original = self.intermediate / "batch-1.json"
+        raw = original.read_bytes()
+        original.unlink()
+        for name in ("batch-0.json", "batch-01.json", "batch-1-part-0.json"):
+            with self.subTest(name=name):
+                path = self.intermediate / name
+                path.write_bytes(raw)
+                result = self._run()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                assembled = json.loads((self.intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+                self.assertEqual([node["id"] for node in assembled["nodes"]], ["file:a.ts"])
+                path.unlink()
 
     def test_unreadable_output_stops_merge(self) -> None:
         path = self.intermediate / "batch-fused.json"
