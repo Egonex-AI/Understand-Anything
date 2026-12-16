@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import { captureGraph, cleanGraph, edgeKey, graphsEqual, initialState, mergeGenerated, validateDomainGraph, validateState } from '../../../understand-anything-plugin/skills/understand-domain/domain-curation-merge.mjs';
+import { generated, node, removeNode } from './curation-fixtures.mjs';
+
+describe('domain curation ownership and three-way merging', () => {
+  it('keeps manual nested fields and deletions while accepting fresh unedited fields', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    node(edited, 'domain:checkout').summary = 'Manual summary';
+    node(edited, 'domain:checkout').domainMeta.details.owner = 'reviewers';
+    delete node(edited, 'domain:checkout').domainMeta.entities;
+    state = captureGraph(state, edited);
+    const fresh = generated();
+    node(fresh, 'domain:checkout').name = 'Fresh name';
+    node(fresh, 'domain:checkout').domainMeta.details.limit = 2;
+    node(fresh, 'domain:checkout').domainMeta.details.newField = true;
+    state = mergeGenerated(state, fresh);
+    expect(node(state.published, 'domain:checkout')).toMatchObject({ name: 'Fresh name', summary: 'Manual summary', domainMeta: { details: { owner: 'reviewers', limit: 2, newField: true } } });
+    expect(node(state.published, 'domain:checkout').domainMeta).not.toHaveProperty('entities');
+    expect(validateState(state)).toBe(state);
+  });
+
+  it('preserves list removals across absence and return without freezing generated additions', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    node(edited, 'domain:checkout').domainMeta.businessRules = ['Generic rule', 'Manual rule'];
+    state = captureGraph(state, edited);
+    const fresh = generated();
+    node(fresh, 'domain:checkout').domainMeta.businessRules = ['Generic rule', 'New finding'];
+    state = mergeGenerated(state, fresh);
+    state = captureGraph(state, state.published);
+    const next = generated();
+    node(next, 'domain:checkout').domainMeta.businessRules = ['Generic rule', 'Wrong rule', 'Replacement finding'];
+    state = mergeGenerated(state, next);
+    expect(node(state.published, 'domain:checkout').domainMeta.businessRules).toEqual(['Generic rule', 'Manual rule', 'Replacement finding']);
+    expect(validateState(state)).toBe(state);
+  });
+
+  it('allows reverting scalar edits and restoring tombstoned nodes', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    node(edited, 'flow:pay').summary = 'Manual';
+    removeNode(edited, 'step:pay:verify');
+    state = captureGraph(state, edited);
+    state = captureGraph(state, generated());
+    const fresh = generated();
+    node(fresh, 'flow:pay').summary = 'Fresh';
+    state = mergeGenerated(state, fresh);
+    expect(node(state.published, 'flow:pay').summary).toBe('Fresh');
+    expect(node(state.published, 'step:pay:verify')).toBeDefined();
+    expect(state.patch).toBeNull();
+    expect(state.ownedFlows).toEqual([]);
+  });
+
+  it('retains manually removed nodes when the generator omits and later restores them', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    removeNode(edited, 'step:pay:verify');
+    state = captureGraph(state, edited);
+    state = mergeGenerated(state, edited);
+    state = captureGraph(state, state.published);
+    state = mergeGenerated(state, generated());
+    expect(node(state.published, 'step:pay:verify')).toBeUndefined();
+    expect(validateState(state)).toBe(state);
+  });
+
+  it('keeps a modified step and its complete ancestor chain when generation renames everything', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    node(edited, 'step:pay:open').summary = 'Human verified implementation';
+    state = captureGraph(state, edited);
+    const fresh = generated();
+    fresh.nodes = [{ ...fresh.nodes[0], id: 'domain:new' }];
+    fresh.edges = [];
+    state = mergeGenerated(state, fresh);
+    expect(node(state.published, 'step:pay:open').summary).toBe('Human verified implementation');
+    expect(node(state.published, 'flow:pay')).toBeDefined();
+    expect(node(state.published, 'domain:checkout')).toBeDefined();
+    expect(state.published.edges.map(edgeKey)).toContain(edgeKey(edited.edges[1]));
+    expect(validateDomainGraph(state.published)).toBe(state.published);
+  });
+
+  it('preserves edge-only edits and both endpoints across generator removal', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    edited.edges[0].description = 'Human classification';
+    state = captureGraph(state, edited);
+    const fresh = generated();
+    fresh.nodes = [];
+    fresh.edges = [];
+    state = mergeGenerated(state, fresh);
+    expect(state.published.edges.find(edge => edge.type === 'contains_flow').description).toBe('Human classification');
+    expect(validateState(state)).toBe(state);
+  });
+
+  it('keeps owned flow steps and discards only newly generated unreferenced steps', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    node(edited, 'flow:pay').summary = 'Curated sequence';
+    state = captureGraph(state, edited);
+    const fresh = generated();
+    removeNode(fresh, 'step:pay:open');
+    node(fresh, 'step:pay:verify').summary = 'Generator changed curated sequence';
+    fresh.edges.find(edge => edge.type === 'flow_step').weight = 0.1;
+    fresh.nodes.push({ ...node(fresh, 'step:pay:verify'), id: 'step:new' });
+    fresh.edges.push({ source: 'flow:pay', target: 'step:new', type: 'flow_step', direction: 'forward', weight: 0.7 });
+    state = mergeGenerated(state, fresh);
+    expect(node(state.published, 'step:pay:open')).toBeDefined();
+    expect(node(state.published, 'step:new')).toBeUndefined();
+    expect(node(state.published, 'step:pay:verify').summary).toBe('Wrong step');
+    expect(state.published.edges.filter(edge => edge.type === 'flow_step')).toEqual(edited.edges.filter(edge => edge.type === 'flow_step'));
+  });
+
+  it('preserves metadata, edge extension fields and collision-free directed identities', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    edited.review = { owner: 'Human', notes: ['Verified'] };
+    edited.edges[0].review = { checked: true };
+    edited.nodes.push({ ...edited.nodes[0], id: 'domain:other' });
+    edited.edges.push({ source: 'domain:checkout', target: 'domain:other', type: 'cross_domain', direction: 'forward', weight: 1 });
+    edited.edges.push({ source: 'domain:checkout', target: 'domain:other', type: 'cross_domain', direction: 'backward', weight: 1 });
+    state = captureGraph(state, edited);
+    state = mergeGenerated(state, generated());
+    expect(state.published.review).toEqual(edited.review);
+    expect(state.published.edges[0].review).toEqual({ checked: true });
+    expect(state.published.edges.filter(edge => edge.type === 'cross_domain')).toHaveLength(2);
+  });
+
+  it('adopts graphs without a generated baseline without losing existing content', () => {
+    const old = generated();
+    node(old, 'domain:checkout').summary = 'Existing human notes';
+    let state = initialState(old, true);
+    const fresh = generated();
+    fresh.nodes = [];
+    fresh.edges = [];
+    state = mergeGenerated(state, fresh);
+    expect(cleanGraph(state.published)).toEqual(old);
+  });
+
+  it('ignores JSON key order and system tags when detecting edits', () => {
+    const graph = generated();
+    const reordered = { ...graph, nodes: graph.nodes.map(item => ({ tags: [...item.tags, 'curated'], ...item })) };
+    expect(graphsEqual(graph, reordered)).toBe(true);
+  });
+
+  it.each(['nodes', 'edges'])('rejects duplicate %s and rejects dangling hierarchy before publication', collection => {
+    const graph = generated();
+    graph[collection].push(graph[collection][0]);
+    expect(() => validateDomainGraph(graph)).toThrow(/duplicate/);
+    const dangling = generated();
+    dangling.edges = [];
+    expect(() => validateDomainGraph(dangling)).toThrow(/has no/);
+  });
+});
