@@ -1,8 +1,11 @@
 import json
+import os
 import sys
 from collections import Counter
+from math import isfinite
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 
 def resolve_ua_dir(root: Path) -> Path:
@@ -16,6 +19,8 @@ def resolve_ua_dir(root: Path) -> Path:
 # subdomain graph files are cleaned up after assembly, so a drop would
 # otherwise be permanent even once the missing endpoint's subdomain arrives.
 STRUCTURAL_EDGE_TYPES = {"contains_flow", "flow_step", "cross_domain"}
+PUBLICATION_NAMES = ("merge-report.json", "knowledge-graph.json")
+PUBLICATION_JOURNAL = "publication.json"
 
 
 # 与 core schema 的 DIRECTION_ALIASES 保持一致。
@@ -58,9 +63,29 @@ def _num(v: Any) -> float:
         return 0.0
 
 
+def parse_finite_number(value: str) -> float:
+    number = float(value)
+    if not isfinite(number):
+        raise ValueError(f"JSON number is not finite: {value}")
+    return number
+
+
+def reject_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def parse_finite_integer(value: str) -> int:
+    parse_finite_number(value)
+    return int(value)
+
+
+def load_json(content: str) -> Any:
+    return json.loads(content, parse_float=parse_finite_number, parse_int=parse_finite_integer, parse_constant=reject_json_constant)
+
+
 def load_graph(path: Path) -> dict[str, Any]:
     """完整读取输入，非法图谱必须在发布前停止处理。"""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = load_json(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"Invalid graph {path}: expected graph object")
     for name in ("nodes", "edges", "layers", "tour"):
@@ -286,7 +311,7 @@ def load_pending_structural_edges(report_path: Path) -> list[dict[str, Any]]:
     """
     if not report_path.exists():
         return []
-    data = json.loads(report_path.read_text(encoding="utf-8"))
+    data = load_json(report_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("droppedEdges"), list):
         raise ValueError(f"Invalid recovery report {report_path}: expected droppedEdges array")
     pending = []
@@ -300,14 +325,12 @@ def load_pending_structural_edges(report_path: Path) -> list[dict[str, Any]]:
     return pending
 
 
-def write_merge_report(
-    report_path: Path,
+def build_merge_report(
     merged: dict[str, Any],
     dropped_edges: list[dict[str, Any]],
     recovered_count: int,
-) -> None:
-    """Persist the dropped-edge report so investigations don't require re-instrumenting the script."""
-    report = {
+) -> dict[str, Any]:
+    return {
         "generatedBy": "merge-subdomain-graphs.py",
         "output": {
             "nodes": len(merged.get("nodes", [])),
@@ -318,12 +341,161 @@ def write_merge_report(
         "recoveredStructuralEdges": recovered_count,
         "droppedEdges": dropped_edges,
     }
-    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def read_artifact(path: Path) -> str | None:
+    if not os.path.lexists(path):
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Publication target is not a regular file: {path}")
+    return path.read_bytes().decode("utf-8")
+
+
+def check_writable(path: Path) -> None:
+    if read_artifact(path) is not None:
+        # 同时遵守 POSIX 写权限和 Windows 只读属性，不通过替换绕过只读文件。
+        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND)
+        os.close(descriptor)
+
+
+def sync_directory(directory: Path) -> None:
+    if sys.platform != "win32":
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def write_durable(path: Path, content: str) -> None:
+    with path.open("xb") as stream:
+        stream.write(content.encode("utf-8"))
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def atomic_write(path: Path, content: str) -> None:
+    check_writable(path)
+    pending = path.with_name(f".{path.name}.pending-{uuid4()}")
+    try:
+        write_durable(pending, content)
+        os.replace(pending, path)
+        sync_directory(path.parent)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def write_merge_report(report_path: Path, merged: dict[str, Any], dropped_edges: list[dict[str, Any]], recovered_count: int) -> None:
+    atomic_write(report_path, json.dumps(build_merge_report(merged, dropped_edges, recovered_count), indent=2, ensure_ascii=False, allow_nan=False))
+
+
+def validate_publication(journal: Any) -> dict[str, Any]:
+    expected = set(PUBLICATION_NAMES)
+    if (not isinstance(journal, dict) or journal.get("version") != 2
+            or journal.get("kind") != "subdomain-merge"
+            or not isinstance(journal.get("previous"), dict) or set(journal["previous"]) != expected
+            or not isinstance(journal.get("next"), dict) or set(journal["next"]) != expected):
+        raise ValueError("Invalid subdomain publication journal; use the matching recovery entry point")
+    for name in PUBLICATION_NAMES:
+        for phase in ("previous", "next"):
+            content = journal[phase][name]
+            if phase == "previous" and content is None:
+                continue
+            if not isinstance(content, str):
+                raise ValueError("Invalid subdomain publication artifact")
+            value = load_json(content)
+            fields = ("nodes", "edges") if name == "knowledge-graph.json" else ("droppedEdges",)
+            if not isinstance(value, dict) or any(not isinstance(value.get(field), list)
+                    or any(not isinstance(item, dict) for item in value[field]) for field in fields):
+                raise ValueError(f"Invalid subdomain publication artifact: {name}")
+    return journal
+
+
+def assert_publication_complete(directory: Path) -> None:
+    path = directory / PUBLICATION_JOURNAL
+    if os.path.lexists(path):
+        raise ValueError("Analysis publication is incomplete; after its process stops, run recover-publication.mjs before merging")
+
+
+def stage_publication(directory: Path, previous: dict[str, str | None], artifacts: dict[str, Any]) -> dict[str, Any]:
+    assert_publication_complete(directory)
+    journal = validate_publication({
+        "version": 2, "kind": "subdomain-merge", "previous": dict(previous),
+        "next": {name: json.dumps(artifacts[name], indent=2, ensure_ascii=False, allow_nan=False) for name in PUBLICATION_NAMES},
+    })
+    for name in PUBLICATION_NAMES:
+        if read_artifact(directory / name) != previous[name]:
+            raise ValueError(f"Concurrent edit detected before publication: {name}")
+        check_writable(directory / name)
+    pending = directory / f".{PUBLICATION_JOURNAL}.pending-{uuid4()}"
+    try:
+        write_durable(pending, json.dumps(journal, ensure_ascii=False, allow_nan=False))
+        # 完整日志原子占用共享发布标记，不能覆盖其他发布事务。
+        os.link(pending, directory / PUBLICATION_JOURNAL)
+        sync_directory(directory)
+    finally:
+        pending.unlink(missing_ok=True)
+    return journal
+
+
+def read_publication(directory: Path) -> dict[str, Any]:
+    content = read_artifact(directory / PUBLICATION_JOURNAL)
+    if content is None:
+        raise ValueError("No subdomain publication journal")
+    return validate_publication(load_json(content))
+
+
+def check_publication_state(directory: Path, journal: dict[str, Any]) -> None:
+    for name in PUBLICATION_NAMES:
+        current = read_artifact(directory / name)
+        if current not in (journal["previous"][name], journal["next"][name]):
+            raise ValueError(f"Concurrent edit detected: {name}; publication journal retained")
+
+
+def commit_publication(directory: Path) -> None:
+    journal = read_publication(directory)
+    check_publication_state(directory, journal)
+    for name in PUBLICATION_NAMES:
+        check_writable(directory / name)
+    # 恢复报告先发布，主图最后发布；日志存在期间，读取方拒绝这批数据。
+    for name in PUBLICATION_NAMES:
+        check_publication_state(directory, journal)
+        if read_artifact(directory / name) != journal["next"][name]:
+            atomic_write(directory / name, journal["next"][name])
+    if any(read_artifact(directory / name) != journal["next"][name] for name in PUBLICATION_NAMES):
+        raise ValueError("Concurrent edit detected while completing publication; journal retained")
+    (directory / PUBLICATION_JOURNAL).unlink()
+    sync_directory(directory)
+
+
+def recover_publication(directory: Path) -> bool:
+    path = directory / PUBLICATION_JOURNAL
+    if not os.path.lexists(path):
+        return False
+    journal = read_publication(directory)
+    check_publication_state(directory, journal)
+    for name in PUBLICATION_NAMES:
+        if read_artifact(directory / name) != journal["previous"][name]:
+            check_writable(directory / name)
+    for name in reversed(PUBLICATION_NAMES):
+        check_publication_state(directory, journal)
+        previous = journal["previous"][name]
+        if read_artifact(directory / name) == previous:
+            continue
+        if previous is None:
+            (directory / name).unlink(missing_ok=True)
+        else:
+            atomic_write(directory / name, previous)
+    if any(read_artifact(directory / name) != journal["previous"][name] for name in PUBLICATION_NAMES):
+        raise ValueError("Concurrent edit detected while completing recovery; journal retained")
+    path.unlink()
+    sync_directory(directory)
+    return True
 
 
 def main() -> None:
     if len(sys.argv) < 2:
-        print("Usage: python merge-subdomain-graphs.py <project-root> [file1.json file2.json ...]", file=sys.stderr)
+        print("Usage: python merge-subdomain-graphs.py <project-root> [--recover | file1.json file2.json ...]", file=sys.stderr)
         sys.exit(1)
 
     project_root = Path(sys.argv[1]).resolve()
@@ -332,6 +504,13 @@ def main() -> None:
     if not ua_dir.is_dir():
         print(f"Error: {ua_dir} does not exist", file=sys.stderr)
         sys.exit(1)
+
+    if sys.argv[2:] == ["--recover"]:
+        if recover_publication(ua_dir):
+            print("Recovered the previous subdomain graph and merge report", file=sys.stderr)
+        return
+    assert_publication_complete(ua_dir)
+    previous = {name: read_artifact(ua_dir / name) for name in PUBLICATION_NAMES}
 
     output_path = ua_dir / "knowledge-graph.json"
 
@@ -394,9 +573,11 @@ def main() -> None:
     if recovered:
         print(f"Recovered {recovered} structural edges dropped by a previous run", file=sys.stderr)
 
-    # Write output
-    output_path.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
-    write_merge_report(report_path, merged, dropped_edges, recovered)
+    stage_publication(ua_dir, previous, {
+        "knowledge-graph.json": merged,
+        "merge-report.json": build_merge_report(merged, dropped_edges, recovered),
+    })
+    commit_publication(ua_dir)
     print(f"Merge report written to {report_path}", file=sys.stderr)
 
     size_kb = output_path.stat().st_size / 1024

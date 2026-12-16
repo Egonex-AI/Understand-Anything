@@ -3,6 +3,8 @@ from __future__ import annotations
 from copy import deepcopy
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -267,6 +269,187 @@ class TestCrossRunRecovery(unittest.TestCase):
             missing.write_text("{not json", encoding="utf-8")
             with self.assertRaises(json.JSONDecodeError):
                 msg.load_pending_structural_edges(missing)
+
+
+class TestSubdomainPublication(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.directory = self.root / ".ua"
+        self.directory.mkdir()
+        self.previous_values = {
+            "knowledge-graph.json": _graph([_node("domain:auth")], []),
+            "merge-report.json": {"droppedEdges": [_edge("domain:auth", "domain:billing", "cross_domain")]},
+        }
+        self.next_values = {
+            "knowledge-graph.json": _graph([_node("domain:auth"), _node("domain:billing")],
+                                           [_edge("domain:auth", "domain:billing", "cross_domain")]),
+            "merge-report.json": {"droppedEdges": [], "recoveredStructuralEdges": 1},
+        }
+        self.previous = {name: json.dumps(value) + "\r\n" for name, value in self.previous_values.items()}
+        for name, text in self.previous.items():
+            (self.directory / name).write_bytes(text.encode("utf-8"))
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def stage(self) -> dict[str, Any]:
+        return msg.stage_publication(self.directory, self.previous, self.next_values)
+
+    def assert_previous(self) -> None:
+        for name, text in self.previous.items():
+            self.assertEqual((self.directory / name).read_bytes(), text.encode("utf-8"))
+
+    def test_commits_both_artifacts_and_removes_the_shared_journal(self) -> None:
+        journal = self.stage()
+        msg.commit_publication(self.directory)
+        for name in msg.PUBLICATION_NAMES:
+            self.assertEqual(msg.read_artifact(self.directory / name), journal["next"][name])
+        self.assertFalse((self.directory / "publication.json").exists())
+        self.assertFalse(msg.recover_publication(self.directory))
+
+    def test_non_finite_artifact_numbers_fail_before_staging(self) -> None:
+        for value in (float("inf"), float("-inf"), float("nan"), 10 ** 400):
+            with self.subTest(value=value):
+                self.next_values["knowledge-graph.json"]["value"] = value
+                with self.assertRaises(ValueError):
+                    self.stage()
+                self.assert_previous()
+                self.assertFalse((self.directory / "publication.json").exists())
+
+    def test_cli_recovers_each_interrupted_phase_and_preserves_original_bytes(self) -> None:
+        for count in range(3):
+            with self.subTest(replaced=count):
+                journal = self.stage()
+                for name in msg.PUBLICATION_NAMES[:count]:
+                    msg.atomic_write(self.directory / name, journal["next"][name])
+                result = subprocess.run([sys.executable, str(_MODULE_PATH), str(self.root), "--recover"],
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_previous()
+                self.assertFalse((self.directory / "publication.json").exists())
+
+    def test_recovery_removes_artifacts_absent_before_the_transaction(self) -> None:
+        for name in msg.PUBLICATION_NAMES:
+            (self.directory / name).unlink()
+        journal = msg.stage_publication(self.directory, dict.fromkeys(msg.PUBLICATION_NAMES), self.next_values)
+        for name in msg.PUBLICATION_NAMES:
+            msg.atomic_write(self.directory / name, journal["next"][name])
+        self.assertTrue(msg.recover_publication(self.directory))
+        self.assertTrue(all(not (self.directory / name).exists() for name in msg.PUBLICATION_NAMES))
+
+    def test_existing_publication_prevents_a_second_merge(self) -> None:
+        self.stage()
+        original = (self.directory / "publication.json").read_bytes()
+        with self.assertRaisesRegex(ValueError, "publication is incomplete"):
+            self.stage()
+        result = subprocess.run([sys.executable, str(_MODULE_PATH), str(self.root)],
+                                capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("publication is incomplete", result.stderr)
+        self.assertEqual((self.directory / "publication.json").read_bytes(), original)
+        self.assert_previous()
+
+    def test_concurrent_edit_before_staging_leaves_no_journal(self) -> None:
+        path = self.directory / "knowledge-graph.json"
+        path.write_text(json.dumps(_graph([_node("domain:edited")], [])), encoding="utf-8")
+        edited = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Concurrent edit"):
+            self.stage()
+        self.assertEqual(path.read_bytes(), edited)
+        self.assertFalse((self.directory / "publication.json").exists())
+
+    def test_recovery_preserves_later_edits_and_the_transaction_evidence(self) -> None:
+        journal = self.stage()
+        msg.atomic_write(self.directory / "merge-report.json", journal["next"]["merge-report.json"])
+        graph = self.directory / "knowledge-graph.json"
+        graph.write_text(json.dumps(_graph([_node("domain:edited")], [])), encoding="utf-8")
+        edited = graph.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Concurrent edit"):
+            msg.recover_publication(self.directory)
+        self.assertEqual(graph.read_bytes(), edited)
+        self.assertEqual(msg.read_artifact(self.directory / "merge-report.json"), journal["next"]["merge-report.json"])
+        self.assertTrue((self.directory / "publication.json").exists())
+
+    def test_readonly_report_fails_before_publishing_or_staging(self) -> None:
+        if os.name == "posix" and os.geteuid() == 0:
+            self.skipTest("Requires filesystem permission enforcement for a non-root user")
+        report = self.directory / "merge-report.json"
+        report.chmod(0o444)
+        try:
+            with self.assertRaises(PermissionError):
+                self.stage()
+            self.assert_previous()
+            self.assertFalse((self.directory / "publication.json").exists())
+        finally:
+            report.chmod(0o644)
+
+    def test_obstructed_target_retains_recovery_evidence(self) -> None:
+        self.stage()
+        path = self.directory / "merge-report.json"
+        before = path.read_bytes()
+        path.unlink()
+        path.mkdir()
+        with self.assertRaisesRegex(ValueError, "not a regular file"):
+            msg.commit_publication(self.directory)
+        self.assertEqual(msg.read_artifact(self.directory / "knowledge-graph.json"), self.previous["knowledge-graph.json"])
+        self.assertTrue((self.directory / "publication.json").exists())
+        path.rmdir()
+        path.write_bytes(before)
+        self.assertTrue(msg.recover_publication(self.directory))
+        self.assert_previous()
+
+    def test_recovery_checks_all_file_permissions_before_restoring_either_artifact(self) -> None:
+        if os.name == "posix" and os.geteuid() == 0:
+            self.skipTest("Requires filesystem permission enforcement for a non-root user")
+        journal = self.stage()
+        for name in msg.PUBLICATION_NAMES:
+            msg.atomic_write(self.directory / name, journal["next"][name])
+        report = self.directory / "merge-report.json"
+        report.chmod(0o444)
+        try:
+            with self.assertRaises(PermissionError):
+                msg.recover_publication(self.directory)
+            for name in msg.PUBLICATION_NAMES:
+                self.assertEqual(msg.read_artifact(self.directory / name), journal["next"][name])
+            self.assertTrue((self.directory / "publication.json").exists())
+        finally:
+            report.chmod(0o644)
+        self.assertTrue(msg.recover_publication(self.directory))
+        self.assert_previous()
+
+    @unittest.skipUnless(os.name == "posix", "Requires POSIX file size limits")
+    def test_real_write_limit_interrupts_second_artifact_without_truncating_main_graph(self) -> None:
+        import resource
+
+        journal = self.stage()
+        limit = len(journal["next"]["merge-report.json"].encode("utf-8")) + 32
+        self.assertGreater(len(journal["next"]["knowledge-graph.json"].encode("utf-8")), limit)
+
+        def restrict_file_size() -> None:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+        command = "import runpy,sys; from pathlib import Path; runpy.run_path(sys.argv[1])['commit_publication'](Path(sys.argv[2]))"
+        result = subprocess.run([sys.executable, "-c", command, str(_MODULE_PATH), str(self.directory)],
+                                capture_output=True, text=True, check=False, preexec_fn=restrict_file_size)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(msg.read_artifact(self.directory / "knowledge-graph.json"), self.previous["knowledge-graph.json"])
+        self.assertEqual(msg.read_artifact(self.directory / "merge-report.json"), journal["next"]["merge-report.json"])
+        self.assertTrue((self.directory / "publication.json").exists())
+        self.assertTrue(msg.recover_publication(self.directory))
+        self.assert_previous()
+
+    def test_invalid_journal_inventory_never_writes_outside_its_two_artifacts(self) -> None:
+        journal = self.stage()
+        journal["previous"]["../unowned.json"] = None
+        journal["next"]["../unowned.json"] = "{}"
+        path = self.directory / "publication.json"
+        path.write_text(json.dumps(journal), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Invalid subdomain publication journal"):
+            msg.recover_publication(self.directory)
+        self.assert_previous()
+        self.assertTrue(path.exists())
+        self.assertFalse((self.root / "unowned.json").exists())
 
 
 if __name__ == "__main__":
