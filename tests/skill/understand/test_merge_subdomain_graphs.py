@@ -247,12 +247,13 @@ class TestCrossRunRecovery(unittest.TestCase):
             self.assertEqual(len(data["droppedEdges"]), 1)
             self.assertEqual(msg.load_pending_structural_edges(report_path), [])
 
-    def test_missing_or_corrupt_report_yields_no_pending(self) -> None:
+    def test_missing_report_has_no_pending_and_corrupt_report_stops_recovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             missing = Path(tmp) / "merge-report.json"
             self.assertEqual(msg.load_pending_structural_edges(missing), [])
             missing.write_text("{not json", encoding="utf-8")
-            self.assertEqual(msg.load_pending_structural_edges(missing), [])
+            with self.assertRaises(json.JSONDecodeError):
+                msg.load_pending_structural_edges(missing)
 
 
 if __name__ == "__main__":

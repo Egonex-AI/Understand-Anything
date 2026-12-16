@@ -40,6 +40,16 @@ def normalize_direction(value: Any) -> str:
     return direction
 
 
+def edge_key(edge: dict[str, Any]) -> tuple[str, str, str, str]:
+    """合并和恢复统计使用同一关系身份。"""
+    return (
+        edge.get("source", ""),
+        edge.get("target", ""),
+        edge.get("type", ""),
+        normalize_direction(edge.get("direction")),
+    )
+
+
 def _num(v: Any) -> float:
     """Coerce a value to float for safe comparison (handles string weights)."""
     try:
@@ -99,8 +109,8 @@ def merge_graphs(graphs: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str
     edges_by_key: dict[tuple[str, str, str, str], dict] = {}
     for g in graphs:
         for edge in g.get("edges", []):
-            normalized = {**edge, "direction": normalize_direction(edge.get("direction"))}
-            key = (normalized.get("source", ""), normalized.get("target", ""), normalized.get("type", ""), normalized["direction"])
+            key = edge_key(edge)
+            normalized = {**edge, "direction": key[3]}
             existing = edges_by_key.get(key)
             if existing is None:
                 edges_by_key[key] = normalized
@@ -278,14 +288,16 @@ def load_pending_structural_edges(report_path: Path) -> list[dict[str, Any]]:
     """
     if not report_path.exists():
         return []
-    try:
-        data = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        print(f"Warning: could not read {report_path.name}: {e}", file=sys.stderr)
-        return []
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("droppedEdges"), list):
+        raise ValueError(f"Invalid recovery report {report_path}: expected droppedEdges array")
     pending = []
-    for entry in data.get("droppedEdges", []):
-        if isinstance(entry, dict) and entry.get("type") in STRUCTURAL_EDGE_TYPES:
+    for entry in data["droppedEdges"]:
+        if not isinstance(entry, dict):
+            raise ValueError(f"Invalid recovery report {report_path}: expected edge object")
+        if entry.get("type") in STRUCTURAL_EDGE_TYPES:
+            if any(not isinstance(entry.get(field), str) or not entry[field] for field in ("source", "target")):
+                raise ValueError(f"Invalid recovery report {report_path}: missing edge endpoint")
             pending.append({k: v for k, v in entry.items() if k != "missing"})
     return pending
 
@@ -384,12 +396,9 @@ def main() -> None:
     for line in report:
         print(line, file=sys.stderr)
 
-    # Count how many previously-dropped structural edges made it in this time
-    merged_edge_keys = {(e.get("source", ""), e.get("target", ""), e.get("type", "")) for e in merged["edges"]}
-    recovered = sum(
-        1 for e in pending_edges
-        if (e.get("source", ""), e.get("target", ""), e.get("type", "")) in merged_edge_keys
-    )
+    # 每条恢复关系只计数一次，并保留方向差异。
+    merged_edge_keys = {edge_key(edge) for edge in merged["edges"]}
+    recovered = len({edge_key(edge) for edge in pending_edges} & merged_edge_keys)
     if recovered:
         print(f"Recovered {recovered} structural edges dropped by a previous run", file=sys.stderr)
 
