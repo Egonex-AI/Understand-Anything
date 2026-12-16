@@ -1953,5 +1953,199 @@ class TestIncrementalEdgeCandidates(unittest.TestCase):
         }])
 
 
+# ── fileCategory-prefixed IDs ─────────────────────────────────────────────
+
+class FileCategoryPrefixTests(unittest.TestCase):
+    """`fileCategory` values are not node ID prefixes and must not be treated
+    as project-name prefixes.
+
+    Regression: a file-analyzer emitting `script:<path>` for a shell script
+    used to hit the project-prefix stripper, which rewrote the ID to
+    `script:<path>`, and the missing-prefix step then produced the permanently
+    broken `file:script:<path>`. Normalization must also be idempotent — a
+    second pass over an already-corrected ID must be a no-op, otherwise graphs
+    re-merged (or layers/architectures built from them) inherit stale IDs.
+    """
+
+    def _normalize(self, nid: str, node_type: str = "file", path: str = "scripts/x.sh") -> str:
+        return mbg.normalize_node_id(
+            nid, {"type": node_type, "filePath": path, "name": path.rsplit("/", 1)[-1]}
+        )
+
+    def test_bare_category_prefix_becomes_file_prefix(self) -> None:
+        self.assertEqual(self._normalize("script:auto-heal-playbook.sh", path="auto-heal-playbook.sh"),
+                         "file:auto-heal-playbook.sh")
+
+    def test_already_corrupted_double_prefix_is_repaired(self) -> None:
+        self.assertEqual(self._normalize("file:script:scripts/foo.sh", path="scripts/foo.sh"), "file:scripts/foo.sh")
+
+    def test_correction_is_idempotent(self) -> None:
+        cases = ["script:scripts/foo.sh", "file:script:scripts/foo.sh", "data:x/y.py"]
+        for nid in cases:
+            with self.subTest(nid=nid):
+                once = self._normalize(nid)
+                twice = self._normalize(once)
+                self.assertEqual(once, twice, f"{nid!r} not idempotent: {once!r} -> {twice!r}")
+
+    def test_prefix_is_rederived_from_node_type(self) -> None:
+        # "file:config:x.json" is a config node: the leading prefix is wrong and
+        # keeping it would mislabel the node type.
+        self.assertEqual(
+            self._normalize("file:config:cfg.json", node_type="config", path="cfg.json"),
+            "config:cfg.json",
+        )
+
+    def test_real_project_prefix_still_stripped(self) -> None:
+        self.assertEqual(self._normalize("myproj:file:a.ts", path="a.ts"), "file:a.ts")
+
+    def test_double_valid_prefix_still_stripped(self) -> None:
+        self.assertEqual(self._normalize("file:file:a.ts", path="a.ts"), "file:a.ts")
+
+    def test_path_containing_colon_is_preserved(self) -> None:
+        self.assertEqual(self._normalize("file:scripts/a:b.py", path="scripts/a:b.py"),
+                         "file:scripts/a:b.py")
+
+    def test_clean_ids_are_untouched(self) -> None:
+        for nid, typ, path in [
+            ("file:scripts/ok.py", "file", "scripts/ok.py"),
+            ("function:scripts/f.py:go", "function", "scripts/f.py"),
+        ]:
+            with self.subTest(nid=nid):
+                self.assertEqual(self._normalize(nid, typ, path), nid)
+
+    def test_category_like_path_segments_are_preserved(self) -> None:
+        paths = [
+            "script:foo.sh", "config:settings.json", "file:record.txt",
+            "myproj:file:record.txt", "docs:guide.md", "data:table.csv",
+            "script/tool.sh", "config/settings.json", "docs/file:guide.md",
+        ]
+        for path in paths:
+            for node_type in ("file", "config", "document"):
+                with self.subTest(path=path, node_type=node_type):
+                    expected = f"{node_type}:{path}"
+                    self.assertEqual(self._normalize(expected, node_type, path), expected)
+                    self.assertEqual(self._normalize(path, node_type, path), expected)
+
+    def test_symbol_id_preserves_path_and_qualified_name(self) -> None:
+        for node_type in ("function", "class"):
+            for path in ("script:mod.py", "config:mod.py", "docs/mod.py", "function:mod.py"):
+                with self.subTest(node_type=node_type, path=path):
+                    nid = f"{node_type}:{path}:Outer:inner(int)"
+                    self.assertEqual(self._normalize(nid, node_type, path), nid)
+
+    def test_category_repair_requires_matching_file_path(self) -> None:
+        for nid in ("file:script:src/a.sh", "file:data:src/a.sh"):
+            with self.subTest(nid=nid):
+                self.assertEqual(self._normalize(nid, path="different.sh"), nid)
+                self.assertEqual(self._normalize(nid, path=""), nid)
+        self.assertEqual(self._normalize("script:src/a.sh", path="different.sh"), "file:script:src/a.sh")
+
+    def test_nested_wrappers_normalize_once(self) -> None:
+        for nid in (
+            "demo:file:script:src/a.sh", "file:file:file:src/a.sh",
+            "demo:file:file:script:src/a.sh", "script:src/a.sh",
+        ):
+            with self.subTest(nid=nid):
+                once = self._normalize(nid, path="src/a.sh")
+                self.assertEqual(once, "file:src/a.sh")
+                self.assertEqual(self._normalize(once, path="src/a.sh"), once)
+
+    def test_non_file_semantic_ids_are_not_category_repaired(self) -> None:
+        for node_type in ("flow", "step", "concept", "domain"):
+            nid = f"{node_type}:data:record"
+            self.assertEqual(self._normalize(nid, node_type, "record"), nid)
+
+    def test_sql_and_api_categories_normalize_whole_file_ids(self) -> None:
+        for node_type, path, category in (
+            ("table", "db/schema.sql", "data"),
+            ("endpoint", "api/openapi.yaml", "config"),
+        ):
+            for nid in (f"{category}:{path}", f"file:{category}:{path}"):
+                with self.subTest(node_type=node_type, nid=nid):
+                    expected = f"{node_type}:{path}"
+                    self.assertEqual(self._normalize(nid, node_type, path), expected)
+                    self.assertEqual(self._normalize(expected, node_type, path), expected)
+
+    def test_sql_and_api_child_names_remain_distinct_from_paths(self) -> None:
+        for node_type, path, name in (
+            ("table", "data", "users"), ("table", "db/schema.sql", "data"),
+            ("endpoint", "config", "listUsers"), ("endpoint", "api/openapi.yaml", "config"),
+            ("table", "table", "users"), ("endpoint", "endpoint", "listUsers"),
+            ("table", "table:record", "users"), ("endpoint", "config:api", "listUsers"),
+        ):
+            nid = f"{node_type}:{path}:{name}"
+            with self.subTest(nid=nid):
+                self.assertEqual(self._normalize(nid, node_type, path), nid)
+
+    def test_full_analysis_requires_canonical_ids_before_merge(self) -> None:
+        for node_id, succeeds in (("script:src/a.sh", False), ("file:src/a.sh", True)):
+            with self.subTest(node_id=node_id), tempfile.TemporaryDirectory(prefix="ua-category-full-") as directory:
+                root = Path(directory)
+                intermediate = root / ".ua" / "intermediate"
+                intermediate.mkdir(parents=True)
+                published = root / ".ua" / "knowledge-graph.json"
+                original = json.dumps({"nodes": [_file_node("old.sh")], "edges": []}).encode()
+                published.write_bytes(original)
+                batch = {"nodes": [_file_node("src/a.sh", id=node_id)], "edges": []}
+                (intermediate / "batch-1.json").write_text(json.dumps(batch), encoding="utf-8")
+                record_expected_batch(intermediate, "batch-1.json", batch["nodes"])
+                result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+                self.assertEqual(published.read_bytes(), original)
+                output = intermediate / "assembled-graph.json"
+                if succeeds:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    assembled = json.loads(output.read_text(encoding="utf-8"))
+                    self.assertEqual(assembled, batch)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("whole-file coverage: missing [src/a.sh]", result.stderr)
+                    self.assertFalse(output.exists())
+
+    def test_cli_rewrites_edges_and_retains_distinct_colon_path_nodes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ua-category-cli-") as directory:
+            root = Path(directory)
+            intermediate = root / ".ua" / "intermediate"
+            intermediate.mkdir(parents=True)
+            original_id = "file:script:src/a.sh"
+            batch = {
+                "nodes": [
+                    _file_node("src/a.sh", id=original_id),
+                    _file_node("script:src/a.sh"),
+                    _file_node("src/b.sh"),
+                ],
+                "edges": [
+                    {"source": original_id, "target": "file:src/b.sh", "type": "depends_on"},
+                ],
+            }
+            # 使用不同原始 ID，保证归一化后的真实冒号路径节点不会被覆盖。
+            batch["nodes"][1]["id"] = "script:src/a.sh"
+            (intermediate / "batch-1.json").write_text(json.dumps(batch), encoding="utf-8")
+            record_expected_batch(intermediate, "batch-1.json", batch["nodes"])
+            source = root / "src" / "a.sh"
+            source.parent.mkdir()
+            source.write_text("echo ready\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "add", "src/a.sh"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture"], check=True, capture_output=True)
+            commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+            plan = {"action": "PARTIAL_UPDATE", "baseCommit": commit, "headCommit": commit, "filesToReanalyze": ["src/a.sh"]}
+            (intermediate / "incremental-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            baseline = {"version": 1, "baseCommit": commit, "headCommit": commit, "files": [{"filePath": "src/a.sh", "nodes": [_file_node("src/a.sh")], "edges": []}]}
+            (intermediate / "incremental-symbol-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            assembled = json.loads((intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+            self.assertEqual({node["id"] for node in assembled["nodes"]}, {
+                "file:src/a.sh", "file:script:src/a.sh", "file:src/b.sh",
+            })
+            self.assertEqual(assembled["edges"], [{
+                "source": "file:src/a.sh", "target": "file:src/b.sh",
+                "type": "depends_on", "direction": "forward",
+            }])
+            before = json.dumps(assembled, sort_keys=True)
+            second, _ = mbg.merge_and_normalize([assembled])
+            self.assertEqual(json.dumps(second, sort_keys=True), before)
+
+
 if __name__ == "__main__":
     unittest.main()
