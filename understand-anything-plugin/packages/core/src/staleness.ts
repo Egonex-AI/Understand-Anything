@@ -370,12 +370,12 @@ export function getChangedFiles(
     const commit = execFileSync(
       "git",
       ["rev-parse", "--verify", "--end-of-options", `${lastCommitHash}^{commit}`],
-      { cwd: projectDir, encoding: "utf-8" }
+      { cwd: projectDir, encoding: "utf-8" },
     ).trim();
     const output = execFileSync(
       "git",
-      ["diff", "--end-of-options", `${commit}..HEAD`, "--name-only"],
-      { cwd: projectDir, encoding: "utf-8" }
+      ["diff", "--name-only", "--end-of-options", `${commit}..HEAD`, "--"],
+      { cwd: projectDir, encoding: "utf-8" },
     );
     return parseChangedFiles(output);
   } catch {
