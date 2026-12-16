@@ -30,7 +30,9 @@ graph expansion, and prompt formatting as the MCP server.
    PLUGIN_ROOT=""
    for candidate in \
      "${CLAUDE_PLUGIN_ROOT}" \
+     "${CLAUDE_PLUGIN_ROOT}/understand-anything-plugin" \
      "${DEVIN_PLUGIN_ROOT}" \
+     "${DEVIN_PLUGIN_ROOT}/understand-anything-plugin" \
      "$SKILL_DIR_RELATIVE" \
      "$HOME/.understand-anything-plugin" \
      "$SELF_RELATIVE" \
@@ -39,7 +41,7 @@ graph expansion, and prompt formatting as the MCP server.
      "$HOME/.opencode/understand-anything/understand-anything-plugin" \
      "$HOME/.pi/understand-anything/understand-anything-plugin" \
      "$HOME/understand-anything/understand-anything-plugin"; do
-     if [ -n "$candidate" ] && [ -f "$candidate/skills/understand-chat/query-graph.mjs" ]; then
+     if [ -n "$candidate" ] && [ -f "$candidate/scripts/query-graph.mjs" ]; then
        PLUGIN_ROOT="$candidate"; break
      fi
    done
@@ -49,10 +51,12 @@ graph expansion, and prompt formatting as the MCP server.
    fi
    ```
 
-2. **Retrieve context for the question.** Run:
+2. **Retrieve context for the question.** Read
+   `$PLUGIN_ROOT/skills/graph-retrieval.md` for graph selection and shared modes.
+   Run:
 
    ```bash
-   node "$PLUGIN_ROOT/skills/understand-chat/query-graph.mjs" --project "$PROJECT_ROOT" -- "$ARGUMENTS"
+   node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" -- "$ARGUMENTS"
    ```
 
    The helper resolves `.ua/knowledge-graph.json`, preferring the legacy
@@ -61,6 +65,10 @@ graph expansion, and prompt formatting as the MCP server.
    The defaults are 15 matched seed nodes, 15 ranked supporting nodes, and 3,500
    estimated context tokens. Use `--limit <1-50>` and `--max-tokens <500-20000>`
    before `--` when the question requires a different context allowance.
+   For business domains, flows, and steps, add `--graph domain`. For questions
+   spanning code and business behavior, query both selections. Wiki and Figma
+   graphs use the default `--graph structural`; design tokens and component
+   metadata are indexed alongside names and summaries.
 
    If `dist/` has not been built, run the following from `PLUGIN_ROOT`, then
    repeat the query:
