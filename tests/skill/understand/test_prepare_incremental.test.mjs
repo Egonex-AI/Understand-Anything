@@ -729,6 +729,62 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
   });
 });
 
+describe('overload-group publication', { timeout: 30_000 }, () => {
+  it.each(['introduced', 'retained', 'reduced', 'recovered', 'omitted', 'competing'])('checks a real C# source transition: %s', scenario => {
+    const filePath = 'src/Foo.cs';
+    const source = members => `public class Foo { ${members.map(member => `public void ${member} {}`).join(' ')} }\n`;
+    const before = scenario === 'introduced' ? ['Run(int id)'] : ['Run(int id)', 'Run(string key)'];
+    const after = scenario === 'reduced' ? ['Run(int id)', 'Extra()'] : ['Run(int id)', 'Run(string key)', 'Extra()'];
+    const { root, baseCommit } = setupRepository({
+      [filePath]: source(before), 'src/Other.cs': 'class Other {}\n', 'src/Third.cs': 'class Third {}\n', 'README.md': '# Fixture\n',
+    });
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const previous = JSON.parse(readFileSync(graphPath, 'utf8'));
+    const fileNode = previous.nodes.find(node => node.filePath === filePath);
+    const original = { id: `function:${filePath}:Run`, name: 'Run', type: 'function', filePath,
+      summary: 'Run overloads', tags: [], complexity: 'simple', lineRange: [1, 1] };
+    const contains = target => ({ source: fileNode.id, target, type: 'contains', direction: 'forward', weight: 1 });
+    previous.nodes.push(original);
+    previous.edges.push(contains(original.id));
+    writeFileSync(graphPath, JSON.stringify(previous));
+    writeProjectFile(root, filePath, source(after));
+    const head = commit(root, 'change overload declarations');
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.filesToReanalyze).toEqual([filePath]);
+    const intermediate = join(root, '.ua', 'intermediate');
+    if (scenario === 'recovered') {
+      run(process.execPath, [join(skillDir, 'record-incremental-failure.mjs'), root, 'file-analysis', 'Analysis did not complete', filePath], root);
+      run(python, [mergeScript, root], root);
+      run(process.execPath, [finalizeScript, root], root);
+      expect(JSON.parse(readFileSync(graphPath, 'utf8')).analysis.status).toBe('partial');
+      const recovery = prepare(root, head);
+      expect(recovery.plan.filesToAnalyze).toEqual([filePath]);
+      expect(JSON.parse(readFileSync(join(intermediate, 'incremental-symbol-baseline.json'), 'utf8')).files[0].sourceCommit).toBe(baseCommit);
+    }
+    const next = { ...original, id: `function:${filePath}:Foo.Run` };
+    const nodes = scenario === 'omitted' ? [] : scenario === 'competing'
+      ? [next, { ...next, id: 'function:competing' }] : [next];
+    writeFileSync(join(intermediate, 'batch-1.json'), JSON.stringify({
+      nodes: [fileNode, ...nodes], edges: nodes.map(node => contains(node.id)),
+    }));
+    if (scenario === 'omitted' || scenario === 'competing') {
+      expect(spawnSync(python, [mergeScript, root], { encoding: 'utf8' }).status).not.toBe(0);
+      expect(spawnSync(process.execPath, [finalizeScript, root], { encoding: 'utf8' }).status).not.toBe(0);
+      expect(JSON.parse(readFileSync(graphPath, 'utf8'))).toEqual(previous);
+    } else {
+      run(python, [mergeScript, root], root);
+      const report = JSON.parse(readFileSync(join(intermediate, 'incremental-symbol-report.json'), 'utf8'));
+      expect(report.ok).toBe(true);
+      expect(report.files[0].replacements).toEqual([{ oldId: original.id, newId: next.id }]);
+      run(process.execPath, [finalizeScript, root], root);
+      const published = JSON.parse(readFileSync(graphPath, 'utf8'));
+      expect(published.project.gitCommitHash).toBe(head);
+      expect(published.nodes).toContainEqual(expect.objectContaining({ id: next.id }));
+      expect(published.analysis.status).toBe('complete');
+    }
+  });
+});
+
 describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
   it.each(['architecture', 'tour'])('dispatches a pending %s phase alongside a new source edit', stage => {
     const f = symbolFixture(2);
