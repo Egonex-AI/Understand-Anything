@@ -1,4 +1,4 @@
-/** Shared merge/finalize gate. Reports evidence; never restores old graph data. */
+/** Shared merge/finalize gate with validated inbound-edge reconciliation. */
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,6 +46,22 @@ export function symbolKind(node) {
   if (node.type === 'class') return 'class';
   if (['function', 'func', 'method'].includes(node.type)) return 'callable';
   return null;
+}
+
+const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
+
+function wholeFileNode(node) {
+  return wholeFileTypes.has(node.type) && node.id === `${node.type}:${normalizePath(node.filePath)}`;
+}
+
+function nonSymbolBinding(node, current) {
+  const exact = current.find(candidate => candidate.id === node.id
+    && candidate.type === node.type && candidate.name === node.name);
+  if (exact) return exact.id;
+  // 文件类别可以改变；只有同一路径的唯一整文件节点可以承接旧引用。
+  if (!wholeFileNode(node)) return null;
+  const candidates = current.filter(wholeFileNode);
+  return candidates.length === 1 ? candidates[0].id : null;
 }
 
 function qualifiedName(name) {
@@ -442,6 +458,9 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
       const candidates = [
         ...(currentCandidates?.edges ?? []).map(edge => ({ edge, saved: false })),
         ...(hasRetry ? retry.inboundEdgeCandidates : []).map(edge => ({ edge, saved: true })),
+        // Old edges from files that were not reanalyzed into files that were.
+        ...baseline.files.flatMap(file => file.inboundEdges ?? [])
+          .map(edge => ({ edge, saved: false, inbound: true })),
       ];
       if (candidates.length || hasRetry) {
         const ids = new Set(graph.nodes.map(node => node.id));
@@ -450,6 +469,13 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
         const deleted = new Set(report.files.flatMap(file => file.missing.map(node => node.id)));
         const baselineBindings = new Map(baseline.files.flatMap(file => file.nodes.filter(symbolKind))
           .map(node => [node.id, failedPaths.has(node.filePath) || deleted.has(node.id) ? null : replacements.get(node.id) ?? node.id]));
+        const inboundBindings = new Map(baselineBindings);
+        for (const previous of baseline.files) {
+          const current = fileGraph(previous.filePath).nodes;
+          for (const node of previous.nodes.filter(node => !symbolKind(node))) {
+            inboundBindings.set(node.id, failedPaths.has(previous.filePath) ? null : nonSymbolBinding(node, current));
+          }
+        }
         const currentBindings = new Map();
         // These descriptors belong to the initial CURRENT analysis, not the
         // old published graph. Both sides therefore map against HEAD source.
@@ -474,9 +500,12 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
             currentBindings.set(node.id, match);
           }
         }
-        const endpoint = (id, saved) => {
+        const endpoint = (id, saved, inbound) => {
           if (saved && currentBindings.has(id)) return currentBindings.get(id);
-          if (!saved && ids.has(id)) return id;
+          if (inbound && inboundBindings.has(id)) return inboundBindings.get(id);
+          // An old inbound edge names an old symbol ID, which the current
+          // analysis may have reused for a different symbol.
+          if (!saved && !inbound && ids.has(id)) return id;
           if (baselineBindings.has(id)) return baselineBindings.get(id);
           return ids.has(id) ? id : null;
         };
@@ -484,23 +513,27 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
         const existing = new Map(graph.edges.map((edge, index) => [edgeKey(edge), index]));
         report.reconciledCurrentEdges = 0;
         report.droppedCurrentEdges = [];
+        report.reconciledInboundEdges = 0;
+        report.droppedInboundEdges = [];
         report.idReplacements = [...replacements].map(([oldId, newId]) => ({ oldId, newId }));
         report.currentIdBindings = [...currentBindings].map(([oldId, newId]) => ({ oldId, newId }));
-        for (const { edge: candidate, saved } of candidates) {
+        for (const { edge: candidate, saved, inbound } of candidates) {
           const edge = {
             ...candidate,
-            source: endpoint(candidate.source, saved),
-            target: endpoint(candidate.target, saved),
+            source: endpoint(candidate.source, saved, inbound),
+            target: endpoint(candidate.target, saved, inbound),
           };
           if (!ids.has(edge.source) || !ids.has(edge.target)) {
-            report.droppedCurrentEdges.push({ source: candidate.source, target: candidate.target, type: candidate.type });
+            (inbound ? report.droppedInboundEdges : report.droppedCurrentEdges)
+              .push({ source: candidate.source, target: candidate.target, type: candidate.type });
           } else {
             const index = existing.get(edgeKey(edge));
             if (index === undefined) {
               existing.set(edgeKey(edge), graph.edges.length);
               graph.edges.push(edge);
-              report.reconciledCurrentEdges++;
-            } else if (Number(edge.weight) > Number(graph.edges[index].weight)) {
+              if (inbound) report.reconciledInboundEdges++;
+              else report.reconciledCurrentEdges++;
+            } else if (!inbound && Number(edge.weight) > Number(graph.edges[index].weight)) {
               graph.edges[index] = edge;
               report.reconciledCurrentEdges++;
             }
@@ -508,7 +541,7 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
         }
         // Merge's earlier dangling-edge cleanup cannot see semantic ID aliases.
         // Save the reconciled candidate before architecture/tour consumers run.
-        if (graphFromDisk && report.reconciledCurrentEdges > 0) {
+        if (graphFromDisk && report.reconciledCurrentEdges + report.reconciledInboundEdges > 0) {
           atomicWriteJson(join(intermediateDir, 'assembled-graph.json'), graph);
         }
         report.graphHash = createHash('sha256').update(JSON.stringify(graph)).digest('hex');
@@ -532,6 +565,10 @@ export function formatSymbolReport(report) {
   if (report.reconciledCurrentEdges) lines.push(`  Reconciled ${report.reconciledCurrentEdges} current edge(s)`);
   for (const edge of report.droppedCurrentEdges ?? []) {
     lines.push(`  Dropped current edge with unresolved endpoint: ${JSON.stringify(edge)}`);
+  }
+  if (report.reconciledInboundEdges) lines.push(`  Kept ${report.reconciledInboundEdges} inbound edge(s) from files that were not reanalyzed`);
+  for (const edge of report.droppedInboundEdges ?? []) {
+    lines.push(`  Dropped inbound edge with unresolved endpoint: ${JSON.stringify(edge)}`);
   }
   lines.push(report.ok ? 'Symbol validation passed' : 'Symbol validation blocked publication; baseline not advanced');
   return lines.join('\n');
