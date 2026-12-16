@@ -1237,12 +1237,24 @@ class NormalizeDirectionTests(unittest.TestCase):
         self.assertEqual(mbg.normalize_direction("BIDIRECTIONAL"), "bidirectional")
 
     def test_aliases_are_mapped(self) -> None:
-        self.assertEqual(mbg.normalize_direction("both"), "bidirectional")
-        self.assertEqual(mbg.normalize_direction("Mutual"), "bidirectional")
+        for alias, canonical in {
+            "to": "forward", "outbound": "forward",
+            "from": "backward", "inbound": "backward",
+            "both": "bidirectional", "mutual": "bidirectional",
+        }.items():
+            for value in (alias, alias.upper()):
+                with self.subTest(value=value):
+                    self.assertEqual(mbg.normalize_direction(value), canonical)
 
-    def test_unknown_values_fall_back_to_forward(self) -> None:
-        self.assertEqual(mbg.normalize_direction("sideways"), "forward")
-        self.assertEqual(mbg.normalize_direction(42), "forward")
+    def test_unknown_nonempty_strings_stop_merge(self) -> None:
+        for value in ("sideways", " ", "unknown"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Invalid edge direction"):
+                mbg.normalize_direction(value)
+
+    def test_non_string_values_default_to_forward(self) -> None:
+        for value in (42, True, [], {}):
+            with self.subTest(value=value):
+                self.assertEqual(mbg.normalize_direction(value), "forward")
 
 
 class MergeEdgeDirectionTests(unittest.TestCase):
@@ -1289,6 +1301,73 @@ class MergeEdgeDirectionTests(unittest.TestCase):
         self.assertEqual(len(edges), 1)
         self.assertEqual(edges[0]["direction"], "bidirectional")
         self.assertEqual(edges[0]["weight"], 0.9)
+
+    def test_backward_aliases_deduplicate_after_prefix_resolution(self) -> None:
+        edges = [
+            {"source": "file:src/a.ts", "target": "file:src/b.ts", "type": "depends_on", "direction": "forward", "weight": 0.4},
+            {"source": "config:src/a.ts", "target": "file:src/b.ts", "type": "depends_on", "direction": "from", "weight": 0.9, "description": "strong backward"},
+            {"source": "file:src/a.ts", "target": "document:src/b.ts", "type": "depends_on", "direction": "INBOUND", "weight": 0.3},
+            {"source": "file:src/a.ts", "target": "file:src/b.ts", "type": "depends_on", "direction": "backward", "weight": 0.7},
+        ]
+        batch = self._two_node_batch(edges[0])
+        batch["edges"] = edges
+        assembled, _ = mbg.merge_and_normalize([batch])
+        self.assertEqual(len(assembled["edges"]), 2)
+        backward = next(edge for edge in assembled["edges"] if edge["direction"] == "backward")
+        self.assertEqual(backward["source"], "file:src/a.ts")
+        self.assertEqual(backward["target"], "file:src/b.ts")
+        self.assertEqual(backward["weight"], 0.9)
+        self.assertEqual(backward["description"], "strong backward")
+
+    def test_cli_preserves_three_canonical_directions_between_the_same_nodes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ua-batch-directions-") as directory:
+            root = Path(directory)
+            intermediate = root / ".ua" / "intermediate"
+            intermediate.mkdir(parents=True)
+            edges = [
+                {"source": "file:src/a.ts", "target": "file:src/b.ts",
+                 "type": "depends_on", "direction": direction, "weight": 0.7}
+                for direction in ("forward", "backward", "bidirectional")
+            ]
+            batch = self._two_node_batch(edges[0])
+            batch["edges"] = edges
+            (intermediate / "batch-1.json").write_text(json.dumps(batch), encoding="utf-8")
+            record_expected_batch(intermediate, "batch-1.json", batch["nodes"])
+            result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            assembled = json.loads((intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+            self.assertEqual(assembled["edges"], edges)
+
+    def test_invalid_directions_fail_before_dangling_or_test_edges_are_removed(self) -> None:
+        for edge_type in ("depends_on", "tested_by"):
+            batch = self._two_node_batch({
+                "source": "file:src/a.ts", "target": "file:missing.ts",
+                "type": edge_type, "direction": "sideways",
+            })
+            with self.subTest(edge_type=edge_type), self.assertRaisesRegex(ValueError, "Invalid edge direction"):
+                mbg.merge_and_normalize([batch])
+
+    def test_cli_rejects_invalid_direction_without_overwriting_outputs(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ua-batch-direction-") as directory:
+            root = Path(directory)
+            intermediate = root / ".ua" / "intermediate"
+            intermediate.mkdir(parents=True)
+            published = root / ".ua" / "knowledge-graph.json"
+            assembled_path = intermediate / "assembled-graph.json"
+            original = json.dumps({"nodes": [_file_node("old.ts")], "edges": []}).encode()
+            for path in (published, assembled_path):
+                path.write_bytes(original)
+            batch = self._two_node_batch({
+                "source": "file:src/a.ts", "target": "file:src/b.ts",
+                "type": "depends_on", "direction": "sideways",
+            })
+            (intermediate / "batch-1.json").write_text(json.dumps(batch), encoding="utf-8")
+            record_expected_batch(intermediate, "batch-1.json", batch["nodes"])
+            result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Invalid edge direction", result.stderr)
+            for path in (published, assembled_path):
+                self.assertEqual(path.read_bytes(), original)
 
 
 # ── Multi-part batch handling ─────────────────────────────────────────────

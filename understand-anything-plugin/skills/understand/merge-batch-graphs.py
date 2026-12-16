@@ -128,16 +128,22 @@ _EXACT_TEST_STEMS: dict[str, frozenset[str]] = {
 
 # Mirrors packages/core/src/schema.ts so the dashboard validator has nothing
 # left to auto-correct for the `direction` field on merged graphs.
-_DIRECTION_ALIASES: dict[str, str] = {"both": "bidirectional", "mutual": "bidirectional"}
+_DIRECTION_ALIASES: dict[str, str] = {
+    "to": "forward", "outbound": "forward",
+    "from": "backward", "inbound": "backward",
+    "both": "bidirectional", "mutual": "bidirectional",
+}
 _VALID_DIRECTIONS: frozenset[str] = frozenset({"forward", "backward", "bidirectional"})
 
 
 def normalize_direction(value: Any) -> str:
     """Canonicalize an edge `direction` value to one of the schema enum members."""
-    candidate = value.lower() if isinstance(value, str) else ""
+    if not isinstance(value, str) or not value:
+        return "forward"
+    candidate = value.lower()
     candidate = _DIRECTION_ALIASES.get(candidate, candidate)
     if candidate not in _VALID_DIRECTIONS:
-        return "forward"
+        raise ValueError(f"Invalid edge direction: {value!r}")
     return candidate
 
 
@@ -840,6 +846,10 @@ def merge_and_normalize(
     for batch in batches:
         all_nodes.extend(batch.get("nodes", []))
         all_edges.extend(batch.get("edges", []))
+
+    # 先验证所有方向，避免非法关系在 tested_by 或悬空边清理中被隐藏。
+    for edge in all_edges:
+        edge["direction"] = normalize_direction(edge.get("direction"))
 
     total_input_nodes = len(all_nodes)
     total_input_edges = len(all_edges)
