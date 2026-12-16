@@ -346,28 +346,31 @@ async function loadGoModules(projectRoot, files) {
 
 /**
  * Name in a Go file's package clause, skipping the blank lines and comments
- * (license headers, build constraints) that may come before it. Returns null
- * when there is no package clause.
+ * (license headers, build constraints) that may come before it or between
+ * `package` and the name. Returns null when there is no package clause.
  */
 function goPackageName(raw) {
-  let i = 0;
-  while (i < raw.length) {
-    if (/\s/.test(raw[i])) {
-      i += 1;
-    } else if (raw.startsWith('//', i)) {
-      const end = raw.indexOf('\n', i);
-      if (end === -1) return null;
-      i = end + 1;
-    } else if (raw.startsWith('/*', i)) {
-      const end = raw.indexOf('*/', i + 2);
-      if (end === -1) return null;
-      i = end + 2;
-    } else {
-      const m = /^package\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(raw.slice(i, i + 256));
-      return m ? m[1] : null;
+  const skipBlankAndComments = i => {
+    while (i < raw.length) {
+      if (/\s/.test(raw[i])) {
+        i += 1;
+      } else if (raw.startsWith('//', i)) {
+        const end = raw.indexOf('\n', i);
+        i = end === -1 ? raw.length : end + 1;
+      } else if (raw.startsWith('/*', i)) {
+        const end = raw.indexOf('*/', i + 2);
+        i = end === -1 ? raw.length : end + 2;
+      } else {
+        break;
+      }
     }
-  }
-  return null;
+    return i;
+  };
+  let i = skipBlankAndComments(0);
+  if (!/^package(?![\p{L}\p{N}_])/u.test(raw.slice(i, i + 8))) return null;
+  i = skipBlankAndComments(i + 'package'.length);
+  const m = /^[\p{L}_][\p{L}\p{N}_]*/u.exec(raw.slice(i, i + 256));
+  return m ? m[0] : null;
 }
 
 /**
@@ -375,7 +378,12 @@ function goPackageName(raw) {
  * (`package util`, not the external `package util_test`) by directory.
  * `go test` builds an external test against the package plus these files,
  * so the Go resolver adds them when an external test imports its own
- * directory. Read in batches so a repo with thousands of test files doesn't
+ * directory. A `_test` suffix alone doesn't make a test external: a package
+ * can itself be named `foo_test`, and its external tests are then
+ * `foo_test_test`. So a `_test` name counts as in-package when another test
+ * file beside it uses that name plus `_test`. (With no such external test,
+ * nothing in the directory imports the package and the split doesn't
+ * matter.) Read in batches so a repo with thousands of test files doesn't
  * open them all at once. A file that can't be read is skipped here; main()
  * reports read errors for the files it analyzes.
  */
@@ -385,17 +393,25 @@ async function loadGoInPackageTests(projectRoot, files) {
     const p = toPosix(f.path);
     if (p.endsWith('_test.go')) candidates.push({ key: p, absPath: join(projectRoot, p) });
   }
-  const byDir = new Map();
+  const testsByDir = new Map();
   for (let i = 0; i < candidates.length; i += 64) {
     for (const { key: p, raw } of await readFilesParallel(candidates.slice(i, i + 64))) {
       const name = raw === null ? null : goPackageName(raw);
-      if (!name || name.endsWith('_test')) continue;
+      if (!name) continue;
       const d = dirOf(p);
-      if (!byDir.has(d)) byDir.set(d, []);
-      byDir.get(d).push(p);
+      if (!testsByDir.has(d)) testsByDir.set(d, []);
+      testsByDir.get(d).push({ path: p, name });
     }
   }
-  for (const arr of byDir.values()) arr.sort(comparePaths);
+  const byDir = new Map();
+  for (const [d, tests] of testsByDir) {
+    const names = new Set(tests.map(t => t.name));
+    const inPackage = tests
+      .filter(t => !t.name.endsWith('_test') || names.has(`${t.name}_test`))
+      .map(t => t.path)
+      .sort(comparePaths);
+    if (inPackage.length > 0) byDir.set(d, inPackage);
+  }
   return byDir;
 }
 
@@ -1117,7 +1133,7 @@ export function resolveGoImport(rawImport, file, ctx) {
   // files, such as an export_test.go that exposes internals to it. An
   // in-package test can't import its own package (that is an import cycle).
   if (importerPath.endsWith('_test.go') && importerDir === targetDir) {
-    return [...files, ...(ctx.goInPackageTestsByDir?.get(targetDir) ?? [])];
+    return [...files, ...(ctx.goInPackageTestsByDir.get(targetDir) ?? [])];
   }
   return [...files];
 }

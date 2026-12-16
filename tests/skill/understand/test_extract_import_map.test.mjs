@@ -971,7 +971,7 @@ describe('extract-import-map.mjs — Go resolver', () => {
       'main.go': `package main\n\nimport "example.com/app/util"\n\nfunc main() { util.Hi() }\n`,
       'util/util.go': `package util\n\nfunc Hi() {}\n\nfunc internal() {}\n`,
       'util/export_test.go':
-        `// Copyright 2026 The App Authors.\n\n/* Exposes internals to util_test. */\npackage util\n\nvar Internal = internal\n`,
+        `// Copyright 2026 The App Authors.\n\n/* Exposes internals to util_test. */\npackage /* in-package */ util\n\nvar Internal = internal\n`,
       'util/util_test.go':
         `package util_test\n\nimport (\n\t"testing"\n\n\t"example.com/app/util"\n)\n\nfunc TestHi(t *testing.T) { util.Hi(); util.Internal() }\n`,
       'util/other_test.go':
@@ -1001,6 +1001,34 @@ describe('extract-import-map.mjs — Go resolver', () => {
       'util/util.go',
     ]);
     expect(result.output.importMap['util/export_test.go']).toEqual([]);
+  });
+
+  it('keeps in-package tests of a package that is itself named *_test', () => {
+    // Its external tests are `package lib_test_test`, so the `_test` suffix
+    // on export_test.go doesn't make it external.
+    projectRoot = setupTree({
+      'go.mod': `module example.com/app\n\ngo 1.22\n`,
+      'lib/api.go': `package lib_test\n\nfunc hi() int { return 1 }\n`,
+      'lib/export_test.go': `package lib_test\n\nvar Hi = hi\n`,
+      'lib/lib_test.go':
+        `package lib_test_test\n\nimport (\n\t"testing"\n\n\tlib "example.com/app/lib"\n)\n\nfunc TestHi(t *testing.T) { _ = lib.Hi() }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'go.mod', language: 'config', fileCategory: 'config' },
+        { path: 'lib/api.go', language: 'go', fileCategory: 'code' },
+        { path: 'lib/export_test.go', language: 'go', fileCategory: 'code' },
+        { path: 'lib/lib_test.go', language: 'go', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['lib/lib_test.go']).toEqual([
+      'lib/api.go',
+      'lib/export_test.go',
+    ]);
   });
 
   it('resolves per-service imports in a multi-go.mod monorepo', () => {
