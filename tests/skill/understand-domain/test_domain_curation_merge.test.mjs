@@ -52,6 +52,18 @@ describe('domain curation ownership and three-way merging', () => {
     expect(state.ownedFlows).toEqual([]);
   });
 
+  it('merges new generated facts into metadata first introduced by a human', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    node(edited, 'domain:checkout').domainMeta.review = { notes: ['Human observation'], owner: 'Human' };
+    state = captureGraph(state, edited);
+    const fresh = generated();
+    node(fresh, 'domain:checkout').domainMeta.review = { notes: ['Fresh observation'], checked: true };
+    state = mergeGenerated(state, fresh);
+    expect(node(state.published, 'domain:checkout').domainMeta.review).toEqual({ notes: ['Human observation', 'Fresh observation'], owner: 'Human', checked: true });
+    expect(validateState(state)).toBe(state);
+  });
+
   it('retains manually removed nodes when the generator omits and later restores them', () => {
     let state = initialState(generated());
     const edited = generated();
@@ -129,6 +141,8 @@ describe('domain curation ownership and three-way merging', () => {
   it('adopts graphs without a generated baseline without losing existing content', () => {
     const old = generated();
     node(old, 'domain:checkout').summary = 'Existing human notes';
+    old.reviewNotes = { finding: 'Preserve manually recorded project knowledge' };
+    old.project.description = 'Existing project description';
     let state = initialState(old, true);
     const fresh = generated();
     fresh.nodes = [];

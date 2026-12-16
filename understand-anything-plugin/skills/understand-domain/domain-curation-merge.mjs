@@ -6,6 +6,7 @@ const missing = Symbol('missing');
 const systemTags = new Set(['curated', 'needs-review']);
 const own = (value, key) => Object.hasOwn(value, key) ? value[key] : missing;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const set = (record, key, value) => Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
 const equal = isDeepStrictEqual;
 const keyOf = value => JSON.stringify(value, (_, item) => object(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
@@ -67,19 +68,21 @@ function editPatch(previous, before, after, baseline) {
   if (equal(before, after)) return previous;
   if (equal(after, baseline)) return undefined;
   if (after === missing) return { kind: 'remove' };
-  if (object(before) && object(after) && previous?.kind !== 'set') {
+  if ((object(before) || before === missing) && object(after) && previous?.kind !== 'set') {
+    const beforeFields = object(before) ? before : {};
     const fields = new Map(Object.entries(previous?.kind === 'object' ? previous.fields : {}));
-    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-      if (equal(own(before, key), own(after, key))) continue;
-      const patch = editPatch(fields.get(key), own(before, key), own(after, key), object(baseline) ? own(baseline, key) : missing);
+    for (const key of new Set([...Object.keys(beforeFields), ...Object.keys(after)])) {
+      if (equal(own(beforeFields, key), own(after, key))) continue;
+      const patch = editPatch(fields.get(key), own(beforeFields, key), own(after, key), object(baseline) ? own(baseline, key) : missing);
       if (patch) fields.set(key, patch); else fields.delete(key);
     }
     return fields.size ? { kind: 'object', fields: Object.fromEntries(fields) } : undefined;
   }
-  if (Array.isArray(before) && Array.isArray(after)) {
-    const beforeKeys = new Set(before.map(keyOf)), afterKeys = new Set(after.map(keyOf));
+  if ((Array.isArray(before) || before === missing) && Array.isArray(after)) {
+    const beforeItems = Array.isArray(before) ? before : [];
+    const beforeKeys = new Set(beforeItems.map(keyOf)), afterKeys = new Set(after.map(keyOf));
     const added = after.filter(item => !beforeKeys.has(keyOf(item)));
-    const removed = before.filter(item => !afterKeys.has(keyOf(item)));
+    const removed = beforeItems.filter(item => !afterKeys.has(keyOf(item)));
     const addedKeys = new Set(added.map(keyOf)), removedKeys = new Set(removed.map(keyOf));
     return {
       kind: 'array',
@@ -151,6 +154,7 @@ export function initialState(graph, preserveExisting = false) {
   const state = { version: 2, generated: clean, published: clean, patch: null, protected: { nodes: {}, edges: {} }, ownedFlows: [], log: [] };
   if (preserveExisting) {
     const baseline = normalized(clean);
+    baseline.metadata = {};
     baseline.nodes = {};
     baseline.edges = {};
     state.patch = editPatch(undefined, baseline, normalized(clean), baseline) ?? null;
@@ -180,10 +184,10 @@ export function mergeGenerated(previous, generated) {
   const state = structuredClone(previous);
   const fresh = normalized(generated);
   const ownedFlows = new Set(state.ownedFlows);
-  for (const [id, node] of Object.entries(state.protected.nodes)) if (!Object.hasOwn(fresh.nodes, id)) fresh.nodes[id] = node;
+  for (const [id, node] of Object.entries(state.protected.nodes)) if (!Object.hasOwn(fresh.nodes, id)) set(fresh.nodes, id, node);
   for (const [key, edge] of Object.entries(state.protected.edges)) {
     if (!Object.hasOwn(fresh.edges, key) || (edge.type === 'flow_step' && ownedFlows.has(edge.source))) fresh.edges[key] = edge;
-    if (edge.type === 'flow_step' && ownedFlows.has(edge.source)) fresh.nodes[edge.target] = state.protected.nodes[edge.target];
+    if (edge.type === 'flow_step' && ownedFlows.has(edge.source)) set(fresh.nodes, edge.target, state.protected.nodes[edge.target]);
   }
   const merged = applyPatch(fresh, state.patch);
   const droppedGeneratedSteps = new Set();
@@ -237,5 +241,6 @@ export function validateState(state) {
   if (state.patch !== null) checkPatch(state.patch);
   const expected = protectedContent(state, cleanGraph(state.published));
   if (!equal(expected.protected, state.protected) || !equal(expected.ownedFlows, state.ownedFlows)) throw new Error('Curation ownership does not match the published graph');
+  if (!graphsEqual(mergeGenerated(state, state.generated).published, state.published)) throw new Error('Curation patches do not reproduce the published graph');
   return state;
 }
