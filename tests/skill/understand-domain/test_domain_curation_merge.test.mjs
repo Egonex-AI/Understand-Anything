@@ -172,6 +172,17 @@ describe('domain curation ownership and three-way merging', () => {
     expect(state.published.edges.filter(edge => edge.type === 'flow_step')).toEqual(edited.edges.filter(edge => edge.type === 'flow_step'));
   });
 
+  it('retains a manual step ordering when the graph uses tied ordering weights', () => {
+    const baseline = generated();
+    baseline.edges.filter(edge => edge.type === 'flow_step').forEach(edge => { edge.weight = 0.5; });
+    const edited = structuredClone(baseline);
+    edited.edges = [edited.edges[0], edited.edges[2], edited.edges[1]];
+    let state = captureGraph(initialState(baseline), edited);
+    state = mergeGenerated(state, baseline);
+    expect(state.published.edges.filter(edge => edge.type === 'flow_step').map(edge => edge.target)).toEqual(['step:pay:verify', 'step:pay:open']);
+    expect(validateState(state)).toBe(state);
+  });
+
   it('preserves metadata, edge extension fields and collision-free directed identities', () => {
     let state = initialState(generated());
     const edited = generated();

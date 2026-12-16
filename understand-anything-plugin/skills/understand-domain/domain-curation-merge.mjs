@@ -56,7 +56,8 @@ export function validateDomainGraph(graph, label = 'domain graph') {
 
 function normalized(graph) {
   const { nodes, edges, ...metadata } = cleanGraph(graph);
-  return { metadata, nodes: Object.fromEntries(nodes.map(node => [node.id, node])), edges: Object.fromEntries(edges.map(edge => [edgeKey(edge), edge])) };
+  const flowOrder = Object.fromEntries(nodes.filter(node => node.type === 'flow').map(node => [node.id, edges.filter(edge => edge.type === 'flow_step' && edge.source === node.id).map(edgeKey)]));
+  return { metadata, nodes: Object.fromEntries(nodes.map(node => [node.id, node])), edges: Object.fromEntries(edges.map(edge => [edgeKey(edge), edge])), flowOrder };
 }
 
 function denormalized(graph) {
@@ -122,6 +123,7 @@ function protectedContent(state, graph) {
   const selectedNodes = new Set(Object.entries(collectionPatch(state, 'nodes')).filter(([, patch]) => patch.kind !== 'remove').map(([id]) => id));
   const selectedEdges = new Set(Object.entries(collectionPatch(state, 'edges')).filter(([, patch]) => patch.kind !== 'remove').map(([key]) => key));
   const ownedFlows = new Set();
+  for (const [id, patch] of Object.entries(collectionPatch(state, 'flowOrder'))) if (patch.kind !== 'remove' && nodes.has(id)) ownedFlows.add(id);
   for (const id of selectedNodes) if (nodes.get(id)?.type === 'flow') ownedFlows.add(id);
   for (const key of Object.keys(collectionPatch(state, 'edges'))) {
     const [source, target, type, direction] = JSON.parse(key);
