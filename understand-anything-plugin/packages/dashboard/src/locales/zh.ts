@@ -1,4 +1,10 @@
 export const zh = {
+  analysis: {
+    partial: "分析部分完成",
+    coverage: "已完成 {completed}/{expected} 个文件",
+    retry: "再次运行 /understand 可以重试待处理的文件和阶段。已有结果仍可使用。",
+    stages: { "file-analysis": "文件分析", structure: "结构抽取", "call-graph": "调用关系", architecture: "架构分析", tour: "导览生成", review: "图谱复核" },
+  },
   common: {
     loading: "加载项目...",
     computingGraphLayout: "正在计算图布局...",
@@ -225,8 +231,6 @@ export const zh = {
   },
   search: {
     placeholder: "搜索节点名称、摘要或标签...",
-    fuzzy: "模糊",
-    semantic: "语义",
     result: "结果",
   },
   export: {
@@ -290,17 +294,17 @@ export const zh = {
       },
       {
         title: "顶部三个视图",
-        body: "Overview 看全貌（力导向图）· Learn 跟随预设学习路径 · Deep Dive 看类型 / 复杂度统计。每个视图回答一种不同的问法。",
+        body: "概览看架构全貌 · 学习是带引导学习的完整面板 · 深入聚焦代码，可以对话。每个视图回答一种不同的问法。",
         hint: "切视图前先想清楚自己在问什么",
       },
       {
         title: "搜索 + 点节点",
-        body: "顶部搜索框模糊匹配节点名 / summary / tags。点任意节点 → 右侧详情面板出现 summary + 邻居列表 + Open Article 按钮。",
+        body: "顶部搜索框模糊匹配节点名 / 摘要 / 标签。点任意节点 → 右侧面板显示它的摘要、所在文件和连接。",
         hint: "搜索高亮居中，点节点高亮邻居边",
       },
       {
         title: "Layer 切换 + Tour",
-        body: "顶部 All 旁边的 layer 标签按 index.md 分类只显示部分节点。右侧 Project Tour 自动按编辑者预设顺序导览。",
+        body: "图上每张卡片是项目的一个层，点开可看其中的文件，按 Esc 返回。右侧的项目导览按步骤带你走一遍整个项目。",
         hint: "节点太密看不清就用 Layer，没头绪就启 Tour",
       },
       {
@@ -309,6 +313,11 @@ export const zh = {
         hint: "需要时再展开，不要一次记完",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "源码不会上传到 Understand Anything Cloud，请在代码仓库中查看该文件。",
+    viewSource: "在代码仓库中查看源码",
+    madeWith: "由 Understand Anything 生成",
   },
 };
 

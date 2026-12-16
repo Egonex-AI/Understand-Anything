@@ -1,4 +1,10 @@
 export const zhTW = {
+  analysis: {
+    partial: "分析部分完成",
+    coverage: "已完成 {completed}/{expected} 個檔案",
+    retry: "再次執行 /understand 可以重試待處理的檔案和階段。已有結果仍可使用。",
+    stages: { "file-analysis": "檔案分析", structure: "結構擷取", "call-graph": "呼叫關係", architecture: "架構分析", tour: "導覽生成", review: "圖譜複核" },
+  },
   common: {
     loading: "載入專案...",
     computingGraphLayout: "正在計算圖形配置...",
@@ -225,8 +231,6 @@ export const zhTW = {
   },
   search: {
     placeholder: "搜尋節點名稱、摘要或標籤...",
-    fuzzy: "模糊",
-    semantic: "語意",
     result: "結果",
   },
   export: {
@@ -290,17 +294,17 @@ export const zhTW = {
       },
       {
         title: "頂部三個視圖",
-        body: "Overview 看全貌（力導向圖）· Learn 跟隨預設學習路徑 · Deep Dive 看類型 / 複雜度統計。每個視圖回答一種不同的問法。",
+        body: "概覽看架構全貌 · 學習是帶引導學習的完整面板 · 深入聚焦程式碼，可以對話。每個視圖回答一種不同的問法。",
         hint: "切視圖前先想清楚自己在問什麼",
       },
       {
         title: "搜尋 + 點節點",
-        body: "頂部搜尋框模糊匹配節點名 / summary / tags。點任意節點 → 右側詳情面板出現 summary + 鄰居列表 + Open Article 按鈕。",
+        body: "頂部搜尋框模糊匹配節點名 / 摘要 / 標籤。點任意節點 → 右側面板顯示它的摘要、所在檔案和連結。",
         hint: "搜尋高亮置中，點節點高亮鄰居邊",
       },
       {
         title: "Layer 切換 + Tour",
-        body: "頂部 All 旁邊的 layer 標籤按 index.md 分類只顯示部分節點。右側 Project Tour 自動按編輯者預設順序導覽。",
+        body: "圖上每張卡片是專案的一個層，點開可看其中的檔案，按 Esc 返回。右側的專案導覽按步驟帶你走一遍整個專案。",
         hint: "節點太密看不清就用 Layer，沒頭緒就啟 Tour",
       },
       {
@@ -309,6 +313,11 @@ export const zhTW = {
         hint: "需要時再展開，不要一次記完",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "原始碼不會上傳到 Understand Anything Cloud，請在程式碼倉庫中查看該檔案。",
+    viewSource: "在程式碼倉庫中查看原始碼",
+    madeWith: "由 Understand Anything 產生",
   },
 };
 

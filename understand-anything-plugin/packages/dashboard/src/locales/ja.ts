@@ -1,4 +1,10 @@
 export const ja = {
+  analysis: {
+    partial: "分析は一部完了しています",
+    coverage: "{expected} ファイル中 {completed} ファイル完了",
+    retry: "/understand を再実行すると、未完了のファイルと工程を再試行できます。完了済みの結果は利用できます。",
+    stages: { "file-analysis": "ファイル分析", structure: "構造抽出", "call-graph": "呼び出し関係", architecture: "アーキテクチャ", tour: "ガイドツアー", review: "レビュー" },
+  },
   common: {
     loading: "プロジェクトを読み込み中...",
     computingGraphLayout: "グラフのレイアウトを計算しています...",
@@ -225,8 +231,6 @@ export const ja = {
   },
   search: {
     placeholder: "ノード名、概要、タグで検索...",
-    fuzzy: "ファジー",
-    semantic: "セマンティック",
     result: "結果",
   },
   export: {
@@ -290,17 +294,17 @@ export const ja = {
       },
       {
         title: "上部の 3 つのビュー",
-        body: "Overview は全体像（力学的レイアウト）、Learn はあらかじめ用意された学習パス、Deep Dive はタイプ / 複雑度の統計を表示します。それぞれ異なる問いに答えるためのビューです。",
+        body: "概要はアーキテクチャの全体像、学習はガイド付き学習を含むフルダッシュボード、詳細はコードに焦点を当てたチャット付きのビューです。それぞれ異なる問いに答えます。",
         hint: "切り替える前に、何を知りたいかを明確に",
       },
       {
         title: "検索 + ノードクリック",
-        body: "上部の検索ボックスはノード名 / summary / タグをあいまい検索します。任意のノードをクリックすると、右側のパネルに summary、隣接ノード、Open Article ボタンが表示されます。",
+        body: "上部の検索ボックスはノード名・要約・タグをあいまい検索します。ノードをクリックすると、右側のパネルにその要約、ファイル、接続が表示されます。",
         hint: "検索はノードを中央寄せ・ハイライト、クリックは隣接エッジをハイライトします",
       },
       {
         title: "Layer 切替 + Project Tour",
-        body: "上部 All の隣にある layer タブは index.md に基づいて 1 つのカテゴリだけを表示します。右側の Project Tour は編集者が用意した順序でガイドします。",
+        body: "グラフ上の各カードはプロジェクトのレイヤーです。クリックするとその中のファイルが表示され、Esc で戻ります。右側のプロジェクトツアーはプロジェクトを順を追って案内します。",
         hint: "ノードが多すぎるときは Layer、入り口がわからないときは Tour",
       },
       {
@@ -309,6 +313,11 @@ export const ja = {
         hint: "必要になったときに開けば十分。一度に覚える必要はありません",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "ソースコードは Understand Anything Cloud にアップロードされません。リポジトリでファイルを開いてください。",
+    viewSource: "リポジトリでソースを表示",
+    madeWith: "Understand Anything で作成",
   },
 };
 

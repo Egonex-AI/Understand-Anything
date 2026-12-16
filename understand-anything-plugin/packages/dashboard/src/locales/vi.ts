@@ -1,4 +1,10 @@
 export const vi = {
+  analysis: {
+    partial: "Phân tích hoàn tất một phần",
+    coverage: "Đã hoàn tất {completed}/{expected} tệp",
+    retry: "Chạy lại /understand để thử lại các tệp và giai đoạn chưa hoàn tất. Kết quả đã có vẫn sử dụng được.",
+    stages: { "file-analysis": "Phân tích tệp", structure: "Trích xuất cấu trúc", "call-graph": "Đồ thị lời gọi", architecture: "Kiến trúc", tour: "Hướng dẫn", review: "Đánh giá" },
+  },
   common: {
     loading: "Đang tải dự án...",
     computingGraphLayout: "Đang tính bố cục đồ thị...",
@@ -225,8 +231,6 @@ export const vi = {
   },
   search: {
     placeholder: "Tìm node theo tên, tóm tắt hoặc thẻ...",
-    fuzzy: "Fuzzy",
-    semantic: "Ngữ nghĩa",
     result: "kết quả",
   },
   export: {
@@ -290,17 +294,17 @@ export const vi = {
       },
       {
         title: "Ba chế độ xem ở trên cùng",
-        body: "Tổng quan hiển thị bức tranh lớn (bố cục lực). Học đi theo lộ trình học định sẵn. Chuyên sâu hiển thị thống kê theo loại và độ phức tạp. Mỗi chế độ trả lời một câu hỏi khác nhau.",
+        body: "Tổng quan cho thấy toàn cảnh kiến trúc. Học mở bảng điều khiển đầy đủ có hướng dẫn học. Chuyên sâu tập trung vào mã nguồn, có trò chuyện. Mỗi chế độ trả lời một câu hỏi khác nhau.",
         hint: "Xác định bạn đang hỏi gì trước khi chuyển chế độ",
       },
       {
         title: "Tìm kiếm + nhấp vào một node",
-        body: "Ô tìm kiếm ở trên khớp mờ theo tên / tóm tắt / thẻ của node. Nhấp vào bất kỳ node nào để mở bảng bên phải với tóm tắt, các node lân cận và Mở bài viết.",
+        body: "Ô tìm kiếm ở trên khớp mờ theo tên / tóm tắt / thẻ của node. Nhấp vào một node để xem tóm tắt, tệp và các kết nối của nó ở bảng bên phải.",
         hint: "Tìm kiếm sẽ căn giữa và làm nổi bật; nhấp vào node sẽ làm nổi bật các cạnh của nó",
       },
       {
         title: "Chuyển tầng + Tham quan dự án",
-        body: "Các tab tầng cạnh Tất cả lọc đồ thị theo một danh mục, lấy từ index.md. Tham quan dự án ở bên phải dẫn bạn qua trình tự định sẵn của dự án.",
+        body: "Mỗi thẻ trên đồ thị là một tầng của dự án: nhấp để xem các tệp bên trong, nhấn Esc để quay lại. Tham quan dự án ở bên phải dẫn bạn đi qua dự án từng bước.",
         hint: "Dùng Tầng khi các node quá dày đặc; bắt đầu Tham quan khi bạn chưa biết điểm vào",
       },
       {
@@ -309,6 +313,11 @@ export const vi = {
         hint: "Mở chúng khi cần — không cần nhớ hết ngay",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "Mã nguồn không được tải lên Understand Anything Cloud. Hãy mở tệp trong kho mã.",
+    viewSource: "Xem mã nguồn trong kho mã",
+    madeWith: "Tạo bằng Understand Anything",
   },
 };
 

@@ -29,6 +29,9 @@ function runHook({
   createGraph = true,
   createMeta = true,
   metaCommit = 'stale',
+  partial = false,
+  pendingPublication = false,
+  graphContent,
   dataDirName = '.understand-anything',
 } = {}) {
   const projectRoot = mkdtempSync(join(tmpdir(), 'ua-session-start-'));
@@ -40,13 +43,14 @@ function runHook({
 
   const dataDir = join(projectRoot, dataDirName);
   mkdirSync(dataDir);
+  if (pendingPublication) writeFileSync(join(dataDir, 'publication.json'), '{}');
   if (createConfig) {
     writeFileSync(
       join(dataDir, 'config.json'),
       JSON.stringify({ autoUpdate }),
     );
   }
-  if (createGraph) writeFileSync(join(dataDir, 'knowledge-graph.json'), '{}');
+  if (createGraph) writeFileSync(join(dataDir, 'knowledge-graph.json'), graphContent ?? JSON.stringify(partial ? { analysis: { status: 'partial' } } : {}));
   if (createMeta) {
     writeFileSync(
       join(dataDir, 'meta.json'),
@@ -66,6 +70,25 @@ function runHook({
 }
 
 describe('SessionStart stale-check hook', () => {
+  it('requests recovery even when metadata matches HEAD and the graph is unavailable', () => {
+    const result = runHook({ metaCommit: 'head', createGraph: false, pendingPublication: true });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('awaiting publication recovery');
+  });
+  it('reports stale metadata without parsing the graph and exposes invalid current graphs', () => {
+    const stale = runHook({ graphContent: '{', metaCommit: 'stale' });
+    expect(stale.status).toBe(0);
+    expect(JSON.parse(stale.stdout).hookSpecificOutput.additionalContext).toContain('is stale');
+    const current = runHook({ graphContent: '{', metaCommit: 'head' });
+    expect(current.status).not.toBe(0);
+    expect(current.stderr).toContain('SyntaxError');
+  });
+  it('requests pending analysis at the same commit when automatic updates are enabled', () => {
+    const result = runHook({ metaCommit: 'head', partial: true });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('partially complete');
+    expect(runHook({ metaCommit: 'head', partial: true, autoUpdate: false }).stdout).toBe('');
+  });
   it('injects the auto-update instruction when the graph commit differs from HEAD', () => {
     const result = runHook({ metaCommit: 'stale' });
     const output = JSON.parse(result.stdout);

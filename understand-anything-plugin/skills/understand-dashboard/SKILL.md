@@ -112,7 +112,7 @@ Start the Understand Anything dashboard to visualize the knowledge graph for the
    : "${PLUGIN_ROOT:?Run step 3 first so PLUGIN_ROOT is set}"
    : "${PROJECT_DIR:?Run step 1 first so PROJECT_DIR is set}"
    PLUGIN_VERSION=$(node -p "require('$PLUGIN_ROOT/package.json').version")
-   VIEWER_URL="https://github.com/Egonex-AI/Understand-Anything/releases/download/v${PLUGIN_VERSION}/understand-anything-viewer.tgz"
+   VIEWER_URL="https://github.com/KnowifyLab/Understand-Anything/releases/download/v${PLUGIN_VERSION}/understand-anything-viewer.tgz"
    npx --yes "$VIEWER_URL" "$PROJECT_DIR"
    ```
    Run this in the background. It prints the same `🔑  Dashboard URL` line as the dev server:
@@ -153,6 +153,8 @@ Start the Understand Anything dashboard to visualize the knowledge graph for the
    The dashboard is running in the background. Press Ctrl+C in the terminal to stop it.
    ```
    **Important:** Always include the `?token=` parameter in the URL you share. If you omit it, the user will be blocked by the token gate and have to manually find the token in the terminal output.
+
+   Then run `node "$PLUGIN_ROOT/hooks/update-check.mjs"`. If it prints a line (a newer Understand Anything release is available), add it after the report, keeping version numbers, commands and links unchanged. It prints nothing otherwise; never report its silence as an error.
 
 ## Notes
 
