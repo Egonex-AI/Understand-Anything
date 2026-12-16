@@ -1,14 +1,9 @@
-#!/usr/bin/env python3
-"""
-test_merge_batch_graphs.py — Tests for the deterministic tested_by linker.
-
-Run from the repo root:
-    python -m unittest tests.skill.understand.test_merge_batch_graphs -v
-"""
-
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -28,6 +23,42 @@ _MODULE_PATH = (
     / "understand"
     / "merge-batch-graphs.py"
 )
+
+
+def record_expected_batch(intermediate: Path, name: str, nodes: list) -> None:
+    # 根据测试输入建立分析清单和完成记录，CLI 仍然验证实际输出。
+    match = re.fullmatch(r"batch-(\d+)(?:-part-(\d+))?\.json", name)
+    if match is None:
+        return
+    index = int(match[1])
+    manifest_path = intermediate / "batches.json"
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {
+        "runId": "fixture-run", "batches": [], "totalBatches": 0,
+    }
+    batch = next((entry for entry in manifest["batches"] if entry["batchIndex"] == index), None)
+    if batch is None:
+        batch = {"batchIndex": index, "files": []}
+        manifest["batches"].append(batch)
+    existing = {entry["path"] for entry in batch["files"]}
+    for node in nodes:
+        path = node.get("filePath")
+        if path and path not in existing:
+            batch["files"].append({"path": path})
+            existing.add(path)
+    manifest["totalBatches"] = len(manifest["batches"])
+    manifest_path.write_text(json.dumps(manifest))
+    (intermediate / "analysis-run.json").write_text(json.dumps({"runId": "fixture-run", "manifestDigest": hashlib.sha256(manifest_path.read_bytes()).hexdigest()}))
+    files = [entry for batch in manifest["batches"] for entry in batch["files"]]
+    (intermediate / "scan-result.json").write_text(json.dumps({"files": files, "totalFiles": len(files), "importMap": {}}))
+    parts = sorted(
+        (path for path in intermediate.glob(f"batch-{index}*.json")
+         if re.fullmatch(rf"batch-{index}(?:-part-\d+)?\.json", path.name)),
+        key=lambda path: int(re.search(r"-part-(\d+)", path.name)[1]) if "-part-" in path.name else 0,
+    )
+    count = max(int(re.search(r"-part-(\d+)", path.name)[1]) if "-part-" in path.name else 1 for path in parts)
+    receipt = {"runId": "fixture-run", "batchIndex": index, "partCount": count,
+               "parts": [{"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in parts]}
+    (intermediate / f"batch-{index}.complete.json").write_text(json.dumps(receipt))
 
 
 def _load_module() -> Any:
@@ -162,6 +193,17 @@ class IsTestPathTests(unittest.TestCase):
         for path in ["src/parser_test.rs", "tests/parser.rs"]:
             with self.subTest(path=path):
                 self.assertTrue(mbg.is_test_path(path), f"{path} should be a test")
+
+    def test_rust_in_crate_test_modules(self) -> None:
+        # #815: `#[cfg(test)] mod tests;` lives in `tests.rs`, and
+        # `#[path = "bar_tests.rs"] mod tests;` in `bar_tests.rs`.
+        for path in ["src/foo/tests.rs", "src/tests.rs", "src/foo_tests.rs", "src/foo/bar_tests.rs"]:
+            with self.subTest(path=path):
+                self.assertTrue(mbg.is_test_path(path), f"{path} should be a test")
+        # Only the exact `tests` stem and the `_tests` suffix count.
+        for path in ["src/contests.rs", "src/tests_util.rs"]:
+            with self.subTest(path=path):
+                self.assertFalse(mbg.is_test_path(path), f"{path} is production")
 
     def test_ruby_test_files(self) -> None:
         for path in [
@@ -348,6 +390,34 @@ class ProductionCandidatesTests(unittest.TestCase):
         self.assertEqual(cands[0], "tests/foo/X.ts")
         self.assertIn("src/foo/X.ts", cands)
         self.assertLess(cands.index("tests/foo/X.ts"), cands.index("src/foo/X.ts"))
+
+
+class RustProductionCandidatesTests(unittest.TestCase):
+    """#815: in-crate Rust test modules pair with the file that declares them."""
+
+    def test_tests_rs_pairs_with_its_module(self) -> None:
+        self.assertEqual(
+            mbg.production_candidates("src/foo/tests.rs"),
+            ["src/foo/mod.rs", "src/foo.rs", "src/foo/lib.rs", "src/foo/main.rs"],
+        )
+        # At a crate root the declaring file is lib.rs or main.rs.
+        root_cands = mbg.production_candidates("src/tests.rs")
+        self.assertIn("src/lib.rs", root_cands)
+        self.assertIn("src/main.rs", root_cands)
+
+    def test_suffixed_and_prefixed_modules_pair_with_their_sibling(self) -> None:
+        for test_path, prod in [
+            ("src/foo/bar_tests.rs", "src/foo/bar.rs"),
+            ("src/foo_test.rs", "src/foo.rs"),
+            ("src/test_foo.rs", "src/foo.rs"),
+        ]:
+            with self.subTest(path=test_path):
+                cands = mbg.production_candidates(test_path)
+                self.assertEqual(cands[0], prod)
+                self.assertIn(prod[: -len(".rs")] + "/mod.rs", cands)
+
+    def test_integration_tests_have_no_candidate(self) -> None:
+        self.assertEqual(mbg.production_candidates("tests/parser.rs"), [])
 
 
 # ── link_tests (end-to-end) ───────────────────────────────────────────────
@@ -583,6 +653,39 @@ class LinkTestsTests(unittest.TestCase):
         tested_by_edges = [e for e in edges if e["type"] == "tested_by"]
         self.assertEqual(len(tested_by_edges), 1)
         self.assertEqual(tested_by_edges[0]["description"], "original")
+
+    def test_keeps_rust_edges_to_in_crate_test_modules(self) -> None:
+        # #815: these edges were read as production ↔ production and dropped.
+        nodes_by_id = {
+            "file:src/foo/mod.rs": _file_node("src/foo/mod.rs"),
+            "file:src/foo/tests.rs": _file_node("src/foo/tests.rs"),
+            "file:src/bar.rs": _file_node("src/bar.rs"),
+            "file:src/bar_tests.rs": _file_node("src/bar_tests.rs"),
+        }
+        edges: list[dict[str, Any]] = [
+            {
+                "source": "file:src/foo/mod.rs",
+                "target": "file:src/foo/tests.rs",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.8,
+            },
+        ]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual(dropped, 0)
+        self.assertEqual(swapped, 0)
+        self.assertEqual(added, 1)
+        self.assertEqual(tagged, 2)
+        pairs = sorted((e["source"], e["target"]) for e in edges if e["type"] == "tested_by")
+        self.assertEqual(
+            pairs,
+            [
+                ("file:src/bar.rs", "file:src/bar_tests.rs"),
+                ("file:src/foo/mod.rs", "file:src/foo/tests.rs"),
+            ],
+        )
 
     def test_drops_test_to_test_edge(self) -> None:
         # An LLM edge between two test files has no recoverable meaning.
@@ -1212,6 +1315,7 @@ class TestMultiPart(unittest.TestCase):
             _j.dumps({"nodes": nodes, "edges": edges}),
             encoding="utf-8",
         )
+        record_expected_batch(self.intermediate, name, nodes)
 
     def _run_merge(self) -> tuple[int, str, dict]:
         import subprocess
@@ -1251,18 +1355,15 @@ class TestMultiPart(unittest.TestCase):
         self.assertEqual(node_ids,
             {"file:src/a.ts", "file:src/b.ts", "file:src/c.ts"})
 
-    def test_malformed_part_is_skipped_with_warning(self) -> None:
+    def test_malformed_part_stops_merge(self) -> None:
         (self.intermediate / "batch-1-part-1.json").write_text(
             "{ this is not valid json", encoding="utf-8")
         self._write_batch("batch-1-part-2.json",
             [_file_node("src/b.ts")], [])
         rc, stderr, assembled = self._run_merge()
-        self.assertEqual(rc, 0)
-        # The skip warning is from existing load_batch logic
-        self.assertIn("skipping batch-1-part-1.json", stderr)
-        # part-2 content still made it in
-        node_ids = {n["id"] for n in assembled["nodes"]}
-        self.assertEqual(node_ids, {"file:src/b.ts"})
+        self.assertNotEqual(rc, 0)
+        self.assertIn("SyntaxError", stderr)
+        self.assertEqual(assembled, {})
 
     def test_mixed_single_and_multi_part(self) -> None:
         self._write_batch("batch-1.json",
@@ -1281,17 +1382,16 @@ class TestMultiPart(unittest.TestCase):
             "file:src/multi-b.ts", "file:src/another-single.ts",
         })
 
-    def test_missing_part_emits_warning(self) -> None:
+    def test_missing_part_stops_merge(self) -> None:
         # parts {2, 3} present, part-1 missing
         self._write_batch("batch-1-part-2.json",
             [_file_node("src/b.ts")], [])
         self._write_batch("batch-1-part-3.json",
             [_file_node("src/c.ts")], [])
         rc, stderr, assembled = self._run_merge()
-        self.assertEqual(rc, 0)
-        self.assertRegex(stderr,
-            r"Warning: merge: batch 1 has parts \[2, 3\] but "
-            r"missing part \[1\] — possible truncated write")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("missing [batch-1-part-1.json]", stderr)
+        self.assertEqual(assembled, {})
 
     def test_stderr_report_format(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
@@ -1326,6 +1426,7 @@ class TestIncrementalBatchExisting(unittest.TestCase):
             _j.dumps({"nodes": nodes, "edges": edges}),
             encoding="utf-8",
         )
+        record_expected_batch(self.intermediate, name, nodes)
 
     def _run_merge(self) -> tuple[int, str, dict]:
         import subprocess
@@ -1338,7 +1439,7 @@ class TestIncrementalBatchExisting(unittest.TestCase):
         assembled = _j.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else {}
         return result.returncode, result.stderr, assembled
 
-    def test_batch_existing_baseline_is_loaded_before_fresh_batches(self) -> None:
+    def test_full_analysis_rejects_an_incremental_baseline(self) -> None:
         self._write_batch("batch-existing.json", [
             _file_node("src/unchanged.ts"),
             _file_node("src/shared.ts", summary="old baseline summary"),
@@ -1358,26 +1459,13 @@ class TestIncrementalBatchExisting(unittest.TestCase):
 
         rc, stderr, assembled = self._run_merge()
 
-        self.assertEqual(rc, 0)
-        self.assertNotIn("unrecognized filenames", stderr)
-        self.assertIn("batch-existing.json: 2 nodes, 0 edges", stderr)
-        node_by_id = {n["id"]: n for n in assembled["nodes"]}
-        self.assertEqual(
-            set(node_by_id),
-            {"file:src/unchanged.ts", "file:src/shared.ts", "file:src/new.ts"},
-        )
-        self.assertEqual(node_by_id["file:src/shared.ts"]["summary"], "fresh summary")
-        edge_keys = {(e["source"], e["target"], e["type"]) for e in assembled["edges"]}
-        self.assertIn(("file:src/new.ts", "file:src/shared.ts", "imports"), edge_keys)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Unexpected batch output: batch-existing.json", stderr)
+        self.assertEqual(assembled, {})
 
 
 class TestUnrecognizedBatchFilename(unittest.TestCase):
-    """File-analyzer fuses multiple batches into one output (e.g.,
-    `batch-fused-8-13.json`, `batch-8-13.json`) — the merge script's regex
-    requires `batch-<N>.json` or `batch-<N>-part-<K>.json` and would
-    otherwise silently drop the contents. The script must warn loudly and
-    surface the drop in its report so the downstream review step catches it.
-    """
+    """未识别的 batch 文件必须阻止全量合并。"""
 
     def setUp(self) -> None:
         import tempfile
@@ -1395,6 +1483,7 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
             _j.dumps({"nodes": nodes, "edges": edges}),
             encoding="utf-8",
         )
+        record_expected_batch(self.intermediate, name, nodes)
 
     def _run_merge(self) -> tuple[int, str, dict]:
         import subprocess
@@ -1407,9 +1496,7 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
         assembled = _j.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else {}
         return result.returncode, result.stderr, assembled
 
-    def test_fused_filename_emits_stderr_warning(self) -> None:
-        # `batch-fused-3-5.json` does not match the merge regex —
-        # script must warn on stderr (not silently drop).
+    def test_fused_filename_stops_merge(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
         self._write_batch("batch-2.json", [_file_node("src/b.ts")], [])
         self._write_batch(
@@ -1418,35 +1505,20 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
             [],
         )
         rc, stderr, _assembled = self._run_merge()
-        self.assertEqual(rc, 0)
-        self.assertIn("Warning: merge-batch-graphs:", stderr)
-        self.assertIn("unrecognized filenames", stderr)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Unexpected batch output", stderr)
         self.assertIn("batch-fused-3-5.json", stderr)
-        # Remediation hint must be present so users know what to fix.
-        self.assertIn("file-analyzer", stderr)
-        self.assertIn("batch-<N>.json", stderr)
 
-    def test_fused_filename_surfaces_in_report(self) -> None:
-        # The merge report (printed after the per-file load lines) must
-        # also flag the drop so Phase 3 review picks it up.
+    def test_fused_filename_identifies_the_invalid_output(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
         self._write_batch(
             "batch-fused-2-4.json", [_file_node("src/x.ts")], [],
         )
         rc, stderr, _assembled = self._run_merge()
-        self.assertEqual(rc, 0)
-        # "dropped N batch file(s) with unrecognized filenames" appears in the
-        # report section (printed after "Output: ..." line).
-        self.assertIn("dropped 1 batch file(s) with unrecognized filenames", stderr)
-        self.assertIn("batch-fused-2-4.json", stderr)
-        self.assertIn(
-            "every node/edge in these files was excluded from the final graph",
-            stderr,
-        )
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Unexpected batch output: batch-fused-2-4.json", stderr)
 
-    def test_recognized_batches_still_loaded(self) -> None:
-        # With both recognized and unrecognized files present, recognized
-        # ones must still produce a valid assembled graph.
+    def test_invalid_batch_prevents_partial_output(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
         self._write_batch("batch-2.json", [_file_node("src/b.ts")], [])
         self._write_batch(
@@ -1455,14 +1527,8 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
             [],
         )
         rc, _stderr, assembled = self._run_merge()
-        self.assertEqual(rc, 0)
-        node_ids = {n["id"] for n in assembled["nodes"]}
-        # batch-1 + batch-2 survive
-        self.assertIn("file:src/a.ts", node_ids)
-        self.assertIn("file:src/b.ts", node_ids)
-        # batch-fused-3-5.json content is excluded
-        self.assertNotIn("file:src/dropped-c.ts", node_ids)
-        self.assertEqual(node_ids, {"file:src/a.ts", "file:src/b.ts"})
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(assembled, {})
 
     def test_range_filename_also_unrecognized(self) -> None:
         # A bare range like `batch-8-13.json` is just as broken as
@@ -1476,20 +1542,14 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
             [],
         )
         rc, stderr, assembled = self._run_merge()
-        self.assertEqual(rc, 0)
-        self.assertIn("Warning: merge-batch-graphs:", stderr)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Unexpected batch output", stderr)
         self.assertIn("batch-8-13.json", stderr)
-        # Content is dropped
-        node_ids = {n["id"] for n in assembled["nodes"]}
-        self.assertNotIn("file:src/x.ts", node_ids)
-        self.assertNotIn("file:src/y.ts", node_ids)
+        self.assertEqual(assembled, {})
 
 
 class TestEmptyBatchGuard(unittest.TestCase):
-    """A batch file that parses but contributes 0 nodes + 0 edges is how a
-    silent partial merge looks from the outside (#484) — it must be flagged
-    loudly on stderr AND in the phase report, without failing the merge.
-    """
+    """每个 batch 必须覆盖其分配的文件。"""
 
     def setUp(self) -> None:
         import tempfile
@@ -1507,6 +1567,7 @@ class TestEmptyBatchGuard(unittest.TestCase):
             _j.dumps({"nodes": nodes, "edges": edges}),
             encoding="utf-8",
         )
+        record_expected_batch(self.intermediate, name, nodes)
 
     def _run_merge(self) -> tuple[int, str]:
         import subprocess
@@ -1516,14 +1577,12 @@ class TestEmptyBatchGuard(unittest.TestCase):
         )
         return result.returncode, result.stderr
 
-    def test_empty_batch_warns_but_does_not_fail(self) -> None:
+    def test_empty_batch_stops_merge(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
         self._write_batch("batch-2.json", [], [])
         rc, stderr = self._run_merge()
-        self.assertEqual(rc, 0)
-        self.assertIn("batch-2.json loaded but contributed 0 nodes and 0 edges", stderr)
-        # Re-emitted in the phase report section, not just the load log
-        self.assertIn("loaded but contributed no nodes or edges", stderr)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("batch 2: no files assigned", stderr)
 
     def test_no_warning_when_all_batches_contribute(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
@@ -1551,6 +1610,7 @@ class TestUaDirResolution(unittest.TestCase):
         inter = self.tmp / dir_name / "intermediate"
         inter.mkdir(parents=True, exist_ok=True)
         (inter / name).write_text(_j.dumps({"nodes": nodes, "edges": []}), encoding="utf-8")
+        record_expected_batch(inter, name, nodes)
         return inter
 
     def _run(self) -> int:
