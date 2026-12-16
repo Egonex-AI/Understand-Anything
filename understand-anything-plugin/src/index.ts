@@ -10,6 +10,9 @@ export {
 } from "./context-builder.js";
 export { buildChatPrompt, buildChatPromptWithProvider } from "./understand-chat.js";
 export { getChatFreshness } from "./chat-freshness.js";
+export { graphSource } from "./graph-source.js";
+export { changedFiles } from "./changed-files.js";
+export { analysisSummary, analysisWarning } from "./analysis-status.js";
 export {
   buildDiffContext,
   formatDiffAnalysis,
