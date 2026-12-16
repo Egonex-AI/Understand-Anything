@@ -904,6 +904,33 @@ describe('edges from unchanged files into reanalyzed files', { timeout: 30_000 }
       .toEqual([f.edge('document:README.md', f.fileNode.id, 'documents')]);
   });
 
+  it('preserves every direction when a reanalyzed source emits current inbound relationships', () => {
+    const f = inboundFixture(parseSource, [['function:src/a.ts:parse', 'parse']]);
+    writeProjectFile(f.root, 'src/a.ts', `${parseSource}export function format() { return ''; }\n`);
+    writeProjectFile(f.root, 'src/b.ts', "import { parse } from './a';\nexport function run(text: string) { return parse(text.trim()); }\n");
+    commit(f.root, 'update both relationship endpoints');
+    const { plan } = prepare(f.root, f.baseCommit);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts', 'src/b.ts']);
+    const parse = f.symbol('function:src/a.ts:parse', 'parse', 'src/a.ts');
+    const format = f.symbol('function:src/a.ts:format', 'format', 'src/a.ts');
+    const callerFile = f.published().nodes.find(node => node.id === 'file:src/b.ts');
+    const current = ['forward', 'backward', 'bidirectional'].map(direction => ({
+      ...f.edge(f.runNode.id, parse.id, 'calls'), direction,
+    }));
+    f.write('batch-1.json', {
+      nodes: [f.fileNode, parse, format],
+      edges: [parse, format].map(node => f.edge(f.fileNode.id, node.id, 'contains')),
+    });
+    f.write('batch-2.json', {
+      nodes: [callerFile, f.runNode],
+      edges: [f.edge(callerFile.id, f.runNode.id, 'contains'), ...current],
+    });
+    run(python, [mergeScript, f.root], f.root);
+    expect(f.read('assembled-graph.json').edges.filter(edge => edge.type === 'calls')).toEqual(current);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(f.published().edges.filter(edge => edge.type === 'calls')).toEqual(current);
+  });
+
   it('does not restore old inbound edges from sources that are also reanalyzed', () => {
     const f = inboundFixture(parseSource, [['function:src/a.ts:parse', 'parse']]);
     writeProjectFile(f.root, 'src/a.ts', `${parseSource}export function format() { return ''; }\n`);
