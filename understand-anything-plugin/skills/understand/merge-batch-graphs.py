@@ -75,6 +75,12 @@ COMPLEXITY_MAP: dict[str, str] = {
 
 VALID_COMPLEXITY = {"simple", "moderate", "complex"}
 
+# 与 full-analysis-contract.mjs 的整文件身份契约一致。
+CANONICAL_WHOLE_FILE_NODE_TYPES = frozenset({
+    "file", "config", "document", "service", "pipeline", "schema", "resource",
+    "table", "endpoint",
+})
+
 
 # ── tested_by linker configuration ────────────────────────────────────────
 
@@ -906,7 +912,7 @@ def merge_and_normalize(
         node_type = node.get("type")
         file_path = node.get("filePath")
         if (
-            node_type in WHOLE_FILE_NODE_TYPES
+            node_type in CANONICAL_WHOLE_FILE_NODE_TYPES
             and isinstance(file_path, str)
             and file_path
             and nid == f"{node_type}:{file_path}"
@@ -917,7 +923,7 @@ def merge_and_normalize(
         if nid in node_ids:
             return nid
         prefix, separator, file_path = nid.partition(":")
-        if not separator or prefix not in WHOLE_FILE_NODE_TYPES:
+        if not separator or prefix not in CANONICAL_WHOLE_FILE_NODE_TYPES:
             return None
         candidates = ids_by_path.get(file_path, [])
         return candidates[0] if len(candidates) == 1 else None

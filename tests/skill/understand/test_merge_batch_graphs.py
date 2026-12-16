@@ -1736,11 +1736,30 @@ class PrefixResolutionTests(unittest.TestCase):
 
     def test_symbol_and_semantic_prefixes_are_not_interchangeable(self) -> None:
         for target in (
-            "function:src/x.ts", "class:src/x.ts", "table:src/x.ts",
-            "endpoint:src/x.ts", "concept:src/x.ts", "src/x.ts",
+            "function:src/x.ts", "class:src/x.ts",
+            "domain:src/x.ts", "concept:src/x.ts", "src/x.ts",
         ):
             with self.subTest(target=target):
                 assembled, _ = self._merge([self._edge(target, "related")])
+                self.assertEqual(assembled["edges"], [])
+
+    def test_sql_and_api_whole_file_prefixes_resolve(self) -> None:
+        for node_type, path in (("table", "db/schema.sql"), ("endpoint", "api/openapi.yaml")):
+            with self.subTest(node_type=node_type):
+                assembled, _ = mbg.merge_and_normalize([{
+                    "nodes": [_whole_file_node("document", "docs/d.md"), _whole_file_node(node_type, path)],
+                    "edges": [self._edge(f"file:{path}")],
+                }])
+                self.assertEqual(assembled["edges"], [self._edge(f"{node_type}:{path}")])
+
+    def test_sql_and_api_child_identities_are_not_whole_file_candidates(self) -> None:
+        for node_type, path, name in (("table", "db/schema.sql", "users"), ("endpoint", "api/openapi.yaml", "listUsers")):
+            with self.subTest(node_type=node_type):
+                child = self._node(f"{node_type}:{path}:{name}", node_type, path)
+                assembled, _ = mbg.merge_and_normalize([{
+                    "nodes": [_whole_file_node("document", "docs/d.md"), child],
+                    "edges": [self._edge(f"file:{path}:{name}")],
+                }])
                 self.assertEqual(assembled["edges"], [])
 
     def test_candidates_require_whole_file_identity_and_matching_path(self) -> None:
@@ -1799,14 +1818,17 @@ class PrefixResolutionTests(unittest.TestCase):
         self.assertEqual(candidates[0]["target"], "function:src/x.ts:missing")
 
     def test_cli_preserves_resolved_relations_in_full_and_incremental_modes(self) -> None:
-        for incremental in (False, True):
-            with self.subTest(incremental=incremental), tempfile.TemporaryDirectory(prefix="ua-prefix-cli-") as directory:
+        for incremental, owner_type, owner_path in (
+            (False, "pipeline", "wf/a.md"), (True, "pipeline", "wf/a.md"),
+            (False, "table", "db/schema.sql"), (False, "endpoint", "api/openapi.yaml"),
+        ):
+            with self.subTest(incremental=incremental, owner_type=owner_type), tempfile.TemporaryDirectory(prefix="ua-prefix-cli-") as directory:
                 root = Path(directory)
                 intermediate = root / ".ua" / "intermediate"
                 intermediate.mkdir(parents=True)
                 owner_name = "batch-existing.json" if incremental else "batch-1.json"
-                owner = {"nodes": [_whole_file_node("pipeline", "wf/a.md")], "edges": []}
-                current = {"nodes": [_whole_file_node("document", "docs/d.md")], "edges": [self._edge("file:wf/a.md")]}
+                owner = {"nodes": [_whole_file_node(owner_type, owner_path)], "edges": []}
+                current = {"nodes": [_whole_file_node("document", "docs/d.md")], "edges": [self._edge(f"file:{owner_path}")]}
                 for name, batch in ((owner_name, owner), ("batch-2.json", current)):
                     (intermediate / name).write_text(json.dumps(batch), encoding="utf-8")
                     record_expected_batch(intermediate, name, batch["nodes"])
@@ -1825,7 +1847,7 @@ class PrefixResolutionTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 assembled = json.loads((intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
-                self.assertEqual(assembled["edges"], [{**self._edge("pipeline:wf/a.md")}])
+                self.assertEqual(assembled["edges"], [self._edge(f"{owner_type}:{owner_path}")])
 
 
 class TestIncrementalEdgeCandidates(unittest.TestCase):
