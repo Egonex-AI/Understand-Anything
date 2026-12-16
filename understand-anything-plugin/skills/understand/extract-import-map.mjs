@@ -18,8 +18,14 @@
  * Input JSON:
  *   {
  *     projectRoot: <abs-path>,
- *     files: [{ path, language, fileCategory }, ...]
+ *     files: [{ path, language, fileCategory }, ...],
+ *     analysisPaths?: [<project-relative-path>, ...]
  *   }
+ *
+ * `files` is always the complete current inventory because import resolution
+ * needs it for path/module probes. When `analysisPaths` is present, only those
+ * files are read and emitted in `importMap`; omitting it preserves the original
+ * full-scan behaviour.
  *
  * Output JSON:
  *   {
@@ -34,7 +40,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { dirname, resolve, join, posix } from 'node:path';
+import { dirname, resolve, join, posix, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -81,7 +87,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers } = core;
+const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers, parseJsoncObject } = core;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -93,7 +99,55 @@ const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllPar
  * cross-platform.
  */
 function toPosix(p) {
-  return p.split(/[\\/]/).filter(Boolean).join('/');
+  const separators = process.platform === 'win32' ? /[\\/]/ : /\//;
+  return p.split(separators).filter(Boolean).join('/');
+}
+
+/**
+ * Validate and normalize the optional selective-analysis path list. Keeping
+ * this strict prevents an incremental caller from accidentally asking the
+ * extractor to read outside projectRoot or silently miss a typo.
+ */
+function selectAnalysisFiles(files, analysisPaths) {
+  if (analysisPaths === undefined) return files;
+  if (!Array.isArray(analysisPaths)) {
+    throw new Error('Invalid input: analysisPaths must be an array when provided');
+  }
+
+  const filesByPath = new Map();
+  for (const file of files) {
+    if (!file || typeof file.path !== 'string' || file.path.length === 0) {
+      throw new Error('Invalid input: every files entry must contain a non-empty path');
+    }
+    filesByPath.set(toPosix(file.path), file);
+  }
+
+  const selected = [];
+  const seen = new Set();
+  for (const rawPath of analysisPaths) {
+    if (typeof rawPath !== 'string' || rawPath.length === 0) {
+      throw new Error('Invalid input: every analysisPaths entry must be a non-empty string');
+    }
+    // Use the host's path semantics here. On POSIX, backslashes and drive-like
+    // prefixes are ordinary project-relative filename characters; on Windows,
+    // path.isAbsolute also rejects drive-rooted and root-relative paths.
+    if (isAbsolute(rawPath)) {
+      throw new Error(`Invalid input: analysisPaths entry must be project-relative: ${rawPath}`);
+    }
+    const path = toPosix(rawPath);
+    if (!path || path.split('/').some(part => part === '..')) {
+      throw new Error(`Invalid input: analysisPaths entry escapes projectRoot: ${rawPath}`);
+    }
+    const file = filesByPath.get(path);
+    if (!file) {
+      throw new Error(`Invalid input: analysisPaths entry is not present in files: ${rawPath}`);
+    }
+    if (!seen.has(path)) {
+      seen.add(path);
+      selected.push(file);
+    }
+  }
+  return selected;
 }
 
 // ECMAScript relational string comparison is lexicographic over UTF-16 code
@@ -143,33 +197,11 @@ function dirOf(p) {
 // ---------------------------------------------------------------------------
 
 /**
- * Parse a single tsconfig.json file content and return
- * `{ baseUrl: string, paths: Map<string, string[]> }` or `null` if both the
- * comment-stripped and raw parses fail. Centralizes the "JSONC-then-raw"
- * fallback so callers can iterate many tsconfigs without duplicating the
- * try/catch ladder.
- *
- * Returning `null` (rather than throwing) lets the caller emit a Warning:
- * with the exact tsconfig path that failed; bubbling the error would
- * conceal which file was at fault when many tsconfigs are loaded.
+ * Parse tsconfig through the shared JSONC parser. Invalid input stops
+ * extraction with the configuration filename and parse-error offset.
  */
-function parseTsConfigText(raw) {
-  // tsconfig.json often contains JSONC-style comments; strip line and block
-  // comments before parsing. The strip is naive (it doesn't honor string
-  // contents), so we fall back to the raw text on failure.
-  const stripped = raw
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:])\/\/.*$/gm, '$1');
-  let parsed;
-  try {
-    parsed = JSON.parse(stripped);
-  } catch {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
+function parseTsConfigText(raw, filename) {
+  const parsed = parseJsoncObject(raw, filename);
   const compilerOptions = parsed?.compilerOptions ?? {};
   const baseUrl = compilerOptions.baseUrl ?? '.';
   const paths = new Map();
@@ -200,19 +232,13 @@ function parseTsConfigText(raw) {
  * redefine them. Per-importer walk-up is the only correct behavior.
  *
  * Returns an empty map if no tsconfigs are found — many JS-only projects
- * have none, and relative imports still resolve without one. On parse
- * failure for a specific tsconfig, emits a Warning: pointing at the bad
- * file and skips it (the rest of the project keeps working).
- *
- * Parse strategy (per-file, in parseTsConfigText):
- *   1. Try the comment-stripped text (handles JSONC-style tsconfigs).
- *   2. If that fails, retry the ORIGINAL raw text — recovers the case
- *      where the stripper damaged a string literal containing `//`.
- *   3. If both fail, warn and skip — that tsconfig contributes no aliases.
+ * have none, and relative imports still resolve without one. Malformed
+ * tsconfigs stop extraction before an incomplete import map is written.
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
   const warnings = [];
+  const failures = [];
   // Collect the candidate paths in the original file order before reading,
   // so warning emit order matches the previous sequential implementation.
   const candidates = [];
@@ -227,6 +253,7 @@ async function loadTsConfigs(projectRoot, files) {
   const reads = await readFilesParallel(candidates);
   for (const { key: p, raw, err } of reads) {
     if (err) {
+      failures.push({ path: p, stage: 'resolver-config-read', message: err.message });
       // absPath isn't carried through the helper return shape; reconstruct it.
       warnings.push(
         `Warning: extract-import-map: tsconfig.json at ${join(projectRoot, p)} failed ` +
@@ -235,18 +262,10 @@ async function loadTsConfigs(projectRoot, files) {
       );
       continue;
     }
-    const parsed = parseTsConfigText(raw);
-    if (!parsed) {
-      warnings.push(
-        `Warning: extract-import-map: tsconfig.json at ${join(projectRoot, p)} failed ` +
-        `to parse — path aliases from this config will not be applied ` +
-        `— relative imports unaffected\n`,
-      );
-      continue;
-    }
+    const parsed = parseTsConfigText(raw, p);
     out.set(dirOf(p), parsed);
   }
-  return { configs: out, warnings };
+  return { configs: out, warnings, failures };
 }
 
 /**
@@ -281,6 +300,7 @@ async function loadGoModules(projectRoot, files) {
   // so the concurrent caller in buildResolutionContext can drain them
   // uniformly in canonical order.
   const warnings = [];
+  const failures = [];
   const candidates = [];
   for (const f of files) {
     const p = toPosix(f.path);
@@ -292,7 +312,14 @@ async function loadGoModules(projectRoot, files) {
   }
   const reads = await readFilesParallel(candidates);
   for (const { key: p, raw, err } of reads) {
-    if (err) continue;
+    if (err) {
+      failures.push({ path: p, stage: 'resolver-config-read', message: err.message });
+      warnings.push(
+        `Warning: extract-import-map: go.mod at ${join(projectRoot, p)} failed ` +
+        `to read (${err.message}) — Go module imports may not resolve\n`,
+      );
+      continue;
+    }
     let moduleName = '';
     for (const line of raw.split(/\r?\n/)) {
       const trimmed = line.replace(/\/\/.*$/, '').trim();
@@ -300,10 +327,21 @@ async function loadGoModules(projectRoot, files) {
       moduleName = trimmed.slice('module '.length).trim();
       break;
     }
-    if (!moduleName) continue;
+    if (!moduleName) {
+      failures.push({
+        path: p,
+        stage: 'resolver-config-parse',
+        message: 'module directive missing',
+      });
+      warnings.push(
+        `Warning: extract-import-map: go.mod at ${join(projectRoot, p)} has no ` +
+        `module directive — Go module imports may not resolve\n`,
+      );
+      continue;
+    }
     out.set(dirOf(p), moduleName);
   }
-  return { modules: out, warnings };
+  return { modules: out, warnings, failures };
 }
 
 /**
@@ -375,6 +413,7 @@ function parseSwiftPackageTargets(raw) {
 async function loadSwiftPackageTargets(projectRoot, files) {
   const targets = new Map();
   const warnings = [];
+  const failures = [];
   const candidates = [];
 
   for (const f of files) {
@@ -388,7 +427,14 @@ async function loadSwiftPackageTargets(projectRoot, files) {
 
   const reads = await readFilesParallel(candidates);
   for (const { key: p, raw, err } of reads) {
-    if (err) continue;
+    if (err) {
+      failures.push({ path: p, stage: 'resolver-config-read', message: err.message });
+      warnings.push(
+        `Warning: extract-import-map: Package.swift at ${join(projectRoot, p)} failed ` +
+        `to read (${err.message}) — Swift module imports may not resolve\n`,
+      );
+      continue;
+    }
     const packageDir = dirOf(p);
     for (const target of parseSwiftPackageTargets(raw)) {
       const targetPath = resolveRelative(packageDir, target.path.replace(/\\/g, '/'));
@@ -398,7 +444,7 @@ async function loadSwiftPackageTargets(projectRoot, files) {
     }
   }
 
-  return { targets, warnings };
+  return { targets, warnings, failures };
 }
 
 /**
@@ -508,6 +554,12 @@ async function buildResolutionContext(projectRoot, files) {
     scalaPackageIndex,
     csIndex,
     swiftModuleIndex,
+    failures: [
+      ...tsResult.failures,
+      ...goResult.failures,
+      ...phpResult.failures,
+      ...swiftResult.failures,
+    ],
     phpAutoloads,
     // Dedupe Sets for one-time-per-file warnings. Keyed by importer file
     // path. Mutated by resolvers.
@@ -826,15 +878,26 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
     if (tailSegments.length === 0) {
       if (!Array.isArray(specifiers) || specifiers.length === 0) return [];
       const base = baseParts.join('/');
+      const pkgInit = base ? `${base}/__init__.py` : '__init__.py';
       const matches = [];
       for (const spec of specifiers) {
-        // Wildcard `*` and qualified specifiers (`Foo.bar`) skip; the
-        // surface name is what tree-sitter records for `from . import x`.
-        if (!spec || spec === '*' || spec.includes('.')) continue;
+        // Qualified specifiers (`Foo.bar`) skip; the surface name is what
+        // tree-sitter records for `from . import x`.
+        if (!spec || spec.includes('.')) continue;
+        const usePkgInit =
+          ctx.fileSet.has(pkgInit) && pkgInit !== toPosix(file.path) && !matches.includes(pkgInit);
+        // `from . import *` binds the package's own names from `__init__.py`.
+        if (spec === '*') {
+          if (usePkgInit) matches.push(pkgInit);
+          continue;
+        }
         const subFile = base ? `${base}/${spec}.py` : `${spec}.py`;
         const subInit = base ? `${base}/${spec}/__init__.py` : `${spec}/__init__.py`;
         if (ctx.fileSet.has(subFile)) matches.push(subFile);
         else if (ctx.fileSet.has(subInit)) matches.push(subInit);
+        // Not a submodule, so the name is defined in (or re-exported by)
+        // the package itself: `from . import NAME` binds from `__init__.py`.
+        else if (usePkgInit) matches.push(pkgInit);
       }
       return matches;
     }
@@ -1440,6 +1503,7 @@ function parseComposerAutoloadText(raw) {
 async function loadPhpAutoloads(projectRoot, files) {
   const out = new Map();
   const warnings = [];
+  const failures = [];
   const candidates = [];
   for (const f of files) {
     const p = toPosix(f.path);
@@ -1452,6 +1516,7 @@ async function loadPhpAutoloads(projectRoot, files) {
   const reads = await readFilesParallel(candidates);
   for (const { key: p, raw, err } of reads) {
     if (err) {
+      failures.push({ path: p, stage: 'resolver-config-read', message: err.message });
       warnings.push(
         `Warning: extract-import-map: composer.json at ${join(projectRoot, p)} failed ` +
         `to read (${err.message}) — PSR-4 namespace mapping from this ` +
@@ -1462,6 +1527,11 @@ async function loadPhpAutoloads(projectRoot, files) {
     }
     const parsed = parseComposerAutoloadText(raw);
     if (parsed === null) {
+      failures.push({
+        path: p,
+        stage: 'resolver-config-parse',
+        message: 'invalid composer.json',
+      });
       warnings.push(
         `Warning: extract-import-map: composer.json at ${join(projectRoot, p)} failed ` +
         `to parse — PSR-4 namespace mapping unavailable — PHP imports ` +
@@ -1471,7 +1541,7 @@ async function loadPhpAutoloads(projectRoot, files) {
     }
     out.set(dirOf(p), parsed);
   }
-  return { autoloads: out, warnings };
+  return { autoloads: out, warnings, failures };
 }
 
 /**
@@ -1806,10 +1876,26 @@ async function main() {
 
   const inputRaw = readFileSync(inputPath, 'utf-8');
   const input = JSON.parse(inputRaw);
-  const { projectRoot, files } = input;
+  const { projectRoot, files, analysisPaths } = input;
 
   if (!projectRoot || !Array.isArray(files)) {
     throw new Error('Invalid input: must contain projectRoot and files array');
+  }
+
+  const analysisFiles = selectAnalysisFiles(files, analysisPaths);
+
+  if (analysisFiles.length === 0) {
+    const output = {
+      scriptCompleted: true,
+      stats: { filesScanned: 0, filesWithImports: 0, totalEdges: 0 },
+      failures: [],
+      importMap: {},
+    };
+    writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');
+    process.stderr.write(
+      'extract-import-map: filesScanned=0 filesWithImports=0 totalEdges=0\n',
+    );
+    return;
   }
 
   // Create tree-sitter plugin with all configs that have WASM grammars.
@@ -1823,6 +1909,7 @@ async function main() {
   // (file inventory, exports inferred from filenames, etc.) keeps working.
   let registry = null;
   let treeSitterReady = false;
+  const failures = [];
   try {
     const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
     const tsPlugin = new TreeSitterPlugin(tsConfigs);
@@ -1832,6 +1919,7 @@ async function main() {
     registerAllParsers(registry);
     treeSitterReady = true;
   } catch (err) {
+    failures.push({ path: null, stage: 'tree-sitter-init', message: err.message });
     process.stderr.write(
       `Warning: extract-import-map: tree-sitter init failed ` +
       `(${err.message}) — all importMap entries will be empty — ` +
@@ -1843,12 +1931,13 @@ async function main() {
   // tsconfig/go.mod/composer.json files inside is parallelised — see
   // `buildResolutionContext`.
   const ctx = await buildResolutionContext(projectRoot, files);
+  failures.push(...ctx.failures);
 
   const importMap = {};
   let filesWithImports = 0;
   let totalEdges = 0;
 
-  for (const file of files) {
+  for (const file of analysisFiles) {
     const path = toPosix(file.path);
 
     // Non-code files always get an empty array
@@ -1872,6 +1961,7 @@ async function main() {
     try {
       content = readFileSync(absolutePath, 'utf-8');
     } catch (err) {
+      failures.push({ path, stage: 'file-read', message: err.message });
       process.stderr.write(
         `Warning: extract-import-map: import resolution failed for ${path} ` +
         `(read error: ${err.message}) — importMap[${path}]=[]\n`,
@@ -1923,6 +2013,7 @@ async function main() {
           : comparePaths(a, b),
       );
     } catch (err) {
+      failures.push({ path, stage: 'file-analyze', message: err.message });
       process.stderr.write(
         `Warning: extract-import-map: import resolution failed for ${path} ` +
         `(analyze error: ${err.message}) — importMap[${path}]=[]\n`,
@@ -1941,10 +2032,11 @@ async function main() {
   const output = {
     scriptCompleted: true,
     stats: {
-      filesScanned: files.length,
+      filesScanned: analysisFiles.length,
       filesWithImports,
       totalEdges,
     },
+    failures,
     importMap,
   };
 
@@ -1955,7 +2047,7 @@ async function main() {
   }
 
   process.stderr.write(
-    `extract-import-map: filesScanned=${files.length} ` +
+    `extract-import-map: filesScanned=${analysisFiles.length} ` +
     `filesWithImports=${filesWithImports} totalEdges=${totalEdges}\n`,
   );
 }

@@ -13,7 +13,11 @@
  *   { projectRoot, batchFiles: [{path, language, sizeLines, fileCategory}], batchImportData }
  *
  * Output JSON:
- *   { scriptCompleted, filesAnalyzed, filesSkipped, results: [...] }
+ *   { scriptCompleted, analysisStatus, failures, filesAnalyzed, filesSkipped, filesUnreadable, results: [...] }
+ *
+ * `filesSkipped` contains readable files without a registered parser.
+ * Parser failures are recorded per file; successful files remain available.
+ * Read failures stop extraction because the scanned source snapshot is unavailable.
  */
 
 import { createRequire } from 'node:module';
@@ -83,6 +87,8 @@ async function main() {
 
   const results = [];
   const filesSkipped = [];
+  const filesUnreadable = [];
+  const failures = [];
   const analysisOutcomes = {
     structure: { succeeded: 0, failed: 0 },
     callGraph: { succeeded: 0, failed: 0, skipped: 0 },
@@ -91,14 +97,7 @@ async function main() {
   for (const file of batchFiles) {
     const absolutePath = join(projectRoot, file.path);
 
-    // Read file content
-    let content;
-    try {
-      content = readFileSync(absolutePath, 'utf-8');
-    } catch {
-      filesSkipped.push(file.path);
-      continue;
-    }
+    const content = readFileSync(absolutePath, 'utf-8');
 
     // Line counts. POSIX text files end in a trailing newline, which makes
     // `split('\n')` produce one extra empty element. Match `wc -l` semantics
@@ -108,7 +107,7 @@ async function main() {
     const nonEmptyLines = lines.filter(l => l.trim().length > 0).length;
 
     const { analysis, callGraph, structureOutcome, callGraphOutcome } =
-      analyzeFileWithOutcomes(registry, file, content);
+      analyzeFileWithOutcomes(registry, file, content, failure => failures.push({ ...failure, filePath: file.path }));
 
     if (structureOutcome === 'skipped') {
       filesSkipped.push(file.path);
@@ -117,6 +116,7 @@ async function main() {
 
     analysisOutcomes.structure[structureOutcome] += 1;
     analysisOutcomes.callGraph[callGraphOutcome] += 1;
+    if (structureOutcome === 'failed' || callGraphOutcome === 'failed') continue;
 
     // Build result object
     const result = buildExtractResult(file, totalLines, nonEmptyLines, analysis, callGraph, batchImportData);
@@ -126,8 +126,11 @@ async function main() {
   // Write output
   const output = {
     scriptCompleted: true,
+    analysisStatus: failures.length ? 'partial' : 'complete',
+    failures,
     filesAnalyzed: results.length,
     filesSkipped,
+    filesUnreadable,
     analysisOutcomes,
     results,
   };
@@ -137,6 +140,7 @@ async function main() {
   if (!existsSync(outputPath)) {
     throw new Error(`output file missing after write: ${outputPath}`);
   }
+
 }
 
 // ---------------------------------------------------------------------------

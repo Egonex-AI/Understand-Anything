@@ -20,11 +20,14 @@
  * analyzed project. Omitting them preserves the normal /understand paths.
  */
 
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -256,11 +259,24 @@ function buildBatchOfMap(allBatches) {
 }
 
 function normalizeRelativePathForMatch(pathText) {
-  return pathText
-    .trim()
-    .replace(/\\/g, '/')
+  if (typeof pathText !== 'string') return '';
+  const platformPath = process.platform === 'win32' ? pathText.replace(/\\/g, '/') : pathText;
+  return platformPath
     .replace(/^\.\/+/, '')
     .replace(/\/+/g, '/');
+}
+
+function parseChangedFileList(content, filePath) {
+  if (filePath.toLowerCase().endsWith('.json') || content.trimStart().startsWith('[')) {
+    const parsed = JSON.parse(content);
+    if (!Array.isArray(parsed) || parsed.some(path => typeof path !== 'string')) {
+      throw new Error('JSON changed-file list must be an array of strings');
+    }
+    return parsed.map(normalizeRelativePathForMatch).filter(Boolean);
+  }
+  // Backwards compatibility for existing newline-delimited callers. New
+  // incremental handoffs use JSON so embedded newlines remain unambiguous.
+  return content.split(/\r?\n/).map(normalizeRelativePathForMatch).filter(Boolean);
 }
 
 // ECMAScript string comparison uses a stable UTF-16 code-unit order and does
@@ -417,11 +433,15 @@ async function main() {
       );
       process.exit(1);
     }
-    const lines = content
-      .split('\n')
-      .map(normalizeRelativePathForMatch)
-      .filter(Boolean);
-    changedFiles = new Set(lines);
+    try {
+      changedFiles = new Set(parseChangedFileList(content, changedFilesPath));
+    } catch (err) {
+      process.stderr.write(
+        `Error: compute-batches: --changed-files contents invalid: ${changedFilesPath} ` +
+        `(${err.message})\n`,
+      );
+      process.exit(1);
+    }
   }
 
   const scanResultValue = helperOptions.get('scan-result');
@@ -630,7 +650,24 @@ async function main() {
 
   const outPath = outputPath ?? join(uaDir, 'intermediate', 'batches.json');
   mkdirSync(dirname(outPath), { recursive: true });
+  const runId = randomUUID();
+  if (changedFiles === null && !outputPath && !scanResultValue) {
+    const intermediate = dirname(outPath);
+    const stale = readdirSync(intermediate).filter(name =>
+      /^batch-.*\.json$/.test(name) || name.startsWith('incremental-')
+      || ['phase-failures.json', 'fingerprint-patch.json', 'assembled-graph.json', 'layers.json', 'tour.json', 'tour.normalized.json', 'code-lessons.normalized.json'].includes(name),
+    );
+    if (stale.length) {
+      const archive = join(uaDir, `.trash-analysis-${runId}`);
+      mkdirSync(archive);
+      for (const name of stale) renameSync(join(intermediate, name), join(archive, name));
+    }
+  }
   writeFileSync(outPath, JSON.stringify(output, null, 2), 'utf-8');
+  writeFileSync(join(dirname(outPath), 'analysis-run.json'), JSON.stringify({
+    runId,
+    manifestDigest: createHash('sha256').update(readFileSync(outPath)).digest('hex'),
+  }, null, 2));
   const batchSizes = finalBatches.map(b => b.files.length);
   const maxSize = batchSizes.length ? Math.max(...batchSizes) : 0;
   const minSize = batchSizes.length ? Math.min(...batchSizes) : 0;
