@@ -723,6 +723,27 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     expect(result.output.stats.totalEdges).toBe(2);
   });
 
+  it('accepts YAML null for a root-only pnpm workspace package list', () => {
+    for (const value of ['null', 'Null', 'NULL', '~', '"null"']) {
+      const result = runFixture({
+        'package.json': '{"name":"app","private":true}',
+        'pnpm-workspace.yaml': `packages: ${value} # no member globs\n`,
+        'src/main.ts': "import './helper'; import 'unlisted';",
+        'src/helper.ts': 'export const helper = 1;',
+        'packages/unlisted/package.json': '{"name":"unlisted","main":"index.js"}',
+        'packages/unlisted/index.js': 'module.exports = 1;',
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.importMap['src/main.ts']).toEqual(['src/helper.ts']);
+      if (value === '"null"') {
+        expect(result.stderr).toMatch(/pnpm workspace manifest at .* failed to parse/);
+      } else {
+        expect(result.stderr).not.toMatch(/pnpm workspace manifest at .* failed to parse/);
+        expect(result.output.failures ?? []).toEqual([]);
+      }
+    }
+  });
+
   it('reads multiline pnpm flow sequences with comments and quoted commas', () => {
     const r = runFixture({
       'package.json': '{"private":true}',
@@ -1226,6 +1247,31 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
       'apps/web/src/main.mjs': "import { VERSION } from '@acme/shared';\n",
     };
   }
+
+  it('uses Node addon and module-sync exports for import and require', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          '.': { 'node-addons': './native.cjs', default: './fallback.cjs' },
+          './sync': { 'module-sync': './sync.cjs', default: './fallback.cjs' },
+        },
+      }),
+      'packages/shared/native.cjs': 'module.exports = 1;',
+      'packages/shared/sync.cjs': 'module.exports = 2;',
+      'packages/shared/fallback.cjs': 'module.exports = 3;',
+      'src/importer.mjs': "import '@acme/shared'; import '@acme/shared/sync';",
+      'src/consumer.cjs': "require('@acme/shared'); require('@acme/shared/sync');",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const expected = [
+      'packages/shared/native.cjs',
+      process.features.require_module ? 'packages/shared/sync.cjs' : 'packages/shared/fallback.cjs',
+    ].sort();
+    expect(result.output.importMap['src/importer.mjs']).toEqual(expected);
+    expect(result.output.importMap['src/consumer.cjs']).toEqual(expected);
+  });
 
   it('evaluates active export conditions in manifest declaration order', () => {
     // Node walks condition keys in object order, so `node` declared before

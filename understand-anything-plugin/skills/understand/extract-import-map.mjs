@@ -521,6 +521,8 @@ function parsePnpmWorkspaceGlobs(raw) {
         inPackages = true;
         continue;
       }
+      // An explicit YAML null has the same meaning as an omitted list.
+      if (/^(?:null|Null|NULL|~)$/.test(inline)) return [];
       if (!inline.startsWith('[')) return null;
       while (!inline.endsWith(']') && i + 1 < lines.length) {
         const next = lines[++i].replace(/(^|\s)#.*$/, '');
@@ -1076,12 +1078,16 @@ function probeWithExtensions(basePath, fileSet) {
 //
 // ESM imports and CommonJS `require()` resolve through different runtime
 // sets: a dual package can point them at different builds.
+const WORKSPACE_NODE_CONDITIONS = ['node', 'node-addons', 'default'];
+// Older Node 22 releases (or Node with require(esm) disabled) do not
+// activate module-sync, even for imports.
+if (process.features.require_module) WORKSPACE_NODE_CONDITIONS.push('module-sync');
 const WORKSPACE_IMPORT_CONDITIONS = {
-  runtime: new Set(['import', 'node', 'default']),
+  runtime: new Set(['import', ...WORKSPACE_NODE_CONDITIONS]),
   fallback: new Set(['module', 'types']),
 };
 const WORKSPACE_REQUIRE_CONDITIONS = {
-  runtime: new Set(['require', 'node', 'default']),
+  runtime: new Set(['require', ...WORKSPACE_NODE_CONDITIONS]),
   fallback: new Set(['module', 'types']),
 };
 
