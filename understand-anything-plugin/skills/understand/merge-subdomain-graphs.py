@@ -58,19 +58,17 @@ def _num(v: Any) -> float:
         return 0.0
 
 
-def load_graph(path: Path) -> dict[str, Any] | None:
-    """Load and minimally validate a knowledge graph JSON file."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        print(f"  Skipping {path.name}: {e}", file=sys.stderr)
-        return None
-
-    # Must have at minimum nodes and edges arrays
-    if not isinstance(data.get("nodes"), list) or not isinstance(data.get("edges"), list):
-        print(f"  Skipping {path.name}: missing nodes or edges array", file=sys.stderr)
-        return None
-
+def load_graph(path: Path) -> dict[str, Any]:
+    """完整读取输入，非法图谱必须在发布前停止处理。"""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid graph {path}: expected graph object")
+    for name in ("nodes", "edges", "layers", "tour"):
+        items = data.get(name, [] if name in {"layers", "tour"} else None)
+        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+            raise ValueError(f"Invalid graph {path}: expected {name} object array")
+    if not isinstance(data.get("project", {}), dict):
+        raise ValueError(f"Invalid graph {path}: expected project object")
     return data
 
 
@@ -182,7 +180,7 @@ def merge_graphs(graphs: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str
                 if len(step.get("description", "")) > len(existing.get("description", "")):
                     existing["description"] = step["description"]
             else:
-                new_step = {**step}
+                new_step = {**step, "nodeIds": list(step.get("nodeIds", []))}
                 title_to_step[title] = new_step
                 all_tour_steps.append(new_step)
 
@@ -361,24 +359,18 @@ def main() -> None:
     graphs: list[dict[str, Any]] = []
     for f in graph_files:
         g = load_graph(f)
-        if g is not None:
-            graphs.append(g)
-            node_count = len(g.get("nodes", []))
-            edge_count = len(g.get("edges", []))
-            print(f"    Loaded {f.name}: {node_count} nodes, {edge_count} edges", file=sys.stderr)
-
-    if not graphs:
-        print("Error: no valid subdomain graphs loaded", file=sys.stderr)
-        sys.exit(1)
+        graphs.append(g)
+        node_count = len(g.get("nodes", []))
+        edge_count = len(g.get("edges", []))
+        print(f"    Loaded {f.name}: {node_count} nodes, {edge_count} edges", file=sys.stderr)
 
     # Load the existing main graph as base (if it exists)
     if output_path.exists():
         base = load_graph(output_path)
-        if base:
-            node_count = len(base.get("nodes", []))
-            edge_count = len(base.get("edges", []))
-            print(f"    Loaded base knowledge-graph.json: {node_count} nodes, {edge_count} edges", file=sys.stderr)
-            graphs.insert(0, base)  # Base first — subdomain data wins on conflict
+        node_count = len(base.get("nodes", []))
+        edge_count = len(base.get("edges", []))
+        print(f"    Loaded base knowledge-graph.json: {node_count} nodes, {edge_count} edges", file=sys.stderr)
+        graphs.insert(0, base)
 
     # Re-inject structural edges a previous run had to drop; if their missing
     # endpoints have arrived in the meantime, this run resolves them.

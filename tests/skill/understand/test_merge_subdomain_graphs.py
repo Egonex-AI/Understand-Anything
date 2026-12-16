@@ -125,6 +125,19 @@ class TestDirectionAwareEdgeDedup(unittest.TestCase):
                 self.assertEqual(len(merged["edges"]), 1)
                 self.assertEqual(merged["edges"][0]["direction"], direction)
 
+    def test_combining_tour_steps_preserves_input_collections(self) -> None:
+        first = _graph([_node("domain:auth")], [])
+        second = _graph([_node("domain:billing")], [])
+        first["tour"] = [{"title": "Overview", "description": "First", "nodeIds": ["domain:auth"]}]
+        second["tour"] = [{"title": "Overview", "description": "Second", "nodeIds": ["domain:billing"]}]
+        graphs = [first, second]
+        original = deepcopy(graphs)
+        merged, _, _ = msg.merge_graphs(graphs)
+        self.assertEqual(graphs, original)
+        self.assertEqual(merged["tour"][0]["nodeIds"], ["domain:auth", "domain:billing"])
+        repeated, _, _ = msg.merge_graphs([merged, *graphs])
+        self.assertEqual(repeated, merged)
+
 
 class TestBackwardDirectionAliases(unittest.TestCase):
     """Owning contract (packages/core/src/schema.ts DIRECTION_ALIASES):

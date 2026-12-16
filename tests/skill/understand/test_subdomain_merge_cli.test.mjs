@@ -57,6 +57,28 @@ function readJson(root, name) {
 }
 
 describe('subdomain merge publication', () => {
+  it.each(['{invalid', 'null', '{}', '{"nodes":[],"edges":[null]}'])(
+    'preserves an unreadable or invalid main graph: %s', raw => {
+      const root = project();
+      writeFileSync(join(root, '.ua', 'knowledge-graph.json'), raw);
+      writeJson(join(root, '.ua', 'incoming-knowledge-graph.json'), graph(['domain:billing']));
+      const result = run(root);
+      expect(result.status).not.toBe(0);
+      expect(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf8')).toBe(raw);
+    },
+  );
+
+  it('fails on any invalid subdomain input before changing the existing graph', () => {
+    const root = project();
+    const previous = graph(['domain:auth']);
+    writeJson(join(root, '.ua', 'knowledge-graph.json'), previous);
+    writeJson(join(root, '.ua', 'valid-knowledge-graph.json'), graph(['domain:billing']));
+    writeFileSync(join(root, '.ua', 'invalid-knowledge-graph.json'), '{invalid');
+    const result = run(root);
+    expect(result.status).not.toBe(0);
+    expect(readJson(root, 'knowledge-graph.json')).toEqual(previous);
+  });
+
   it('uses the core direction aliases and keeps the strongest record for each direction', () => {
     const root = project();
     const edges = Object.keys(DIRECTION_ALIASES).map(alias => edge(alias.toUpperCase(), 0.3));
