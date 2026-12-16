@@ -88,6 +88,7 @@ Read `$UA_DIR/tmp/ua-file-extract-results-<batchIndex>.json`. The output format 
   "scriptCompleted": true,
   "filesAnalyzed": 5,
   "filesSkipped": ["path/to/binary.wasm"],
+  "filesUnreadable": [],
   "results": [
     {
       "path": "src/index.ts",
@@ -117,6 +118,8 @@ Read `$UA_DIR/tmp/ua-file-extract-results-<batchIndex>.json`. The output format 
   ]
 }
 ```
+
+**Check extraction outcomes.** Require exit code 0 and a result from this invocation. `analysisStatus: partial` includes `failures` with `stage`, `filePath`, and the parser's error message. Retain successful results and report failed files to the orchestrator. Do not emit nodes for failed files. `filesSkipped` contains readable files without a registered parser; analyze those through direct source reading. Read failures stop extraction because the scanned source snapshot is unavailable. `scriptCompleted` only confirms the script finished; it does not establish complete analysis coverage.
 
 **Non-code structural fields.** For `config`, `docs`, `data`, `infra`, and `markup` files, the script may also populate any of the following arrays. Treat each entry as a potential sub-file node and emit a corresponding `<prefix>:<path>:<name>` node in your output if it meets the significance filter:
 
@@ -246,6 +249,10 @@ For significant functions and classes from the script output (code files only), 
 
 Skip trivial one-liners, type aliases, simple re-exports, and auto-generated boilerplate.
 
+**Incremental preservation overrides significance filtering for existing symbols.** If the prompt provides `previousSymbols`, reconcile every listed function, class, and method against current source, including methods in `classes[].methods` rather than just top-level `functions`. A symbol already in the graph that still exists MUST be emitted even if it has become short, private, or otherwise falls below the significance thresholds. New symbols continue to use the filter above. Match by file, kind, owning class, and name; use line ranges only to locate code within that revision. Preserve canonical IDs where the symbol identity is unchanged.
+
+Before writing output, check the complete `previousSymbols` checklist for every file. Emit all surviving symbols with newly derived summaries, tags, complexity, and edges. For confirmed deletions, omit the nodes and report the deleted IDs. If a checklist item cannot be accounted for (ambiguous ownership, unsupported syntax, parse failure, or incomplete source), explicitly report an error with its ID/name; do not claim successful completion or silently drop it. A `missingSymbols` repair prompt requires a complete replacement analysis of the affected files, including their other nodes and edges. Never copy the old semantic nodes/edges back merely to pass validation.
+
 For each function/class node, provide a `summary` and `tags` using the same guidelines as file nodes.
 
 ### Step 3 -- Create Edges
@@ -320,13 +327,17 @@ You MUST use these exact prefixes for node IDs:
 | Config | `config:<relative-path>` | `config:tsconfig.json` |
 | Document | `document:<relative-path>` | `document:README.md` |
 | Service | `service:<relative-path>` | `service:Dockerfile` |
-| Table | `table:<relative-path>:<table-name>` | `table:migrations/001.sql:users` |
-| Endpoint | `endpoint:<relative-path>:<endpoint-name>` | `endpoint:api/openapi.yaml:/users` |
+| SQL whole file | `table:<relative-path>` | `table:migrations/001.sql` |
+| Named table | `table:<relative-path>:<table-name>` | `table:migrations/001.sql:users` |
+| API specification whole file | `endpoint:<relative-path>` | `endpoint:api/openapi.yaml` |
+| Named endpoint | `endpoint:<relative-path>:<endpoint-name>` | `endpoint:api/openapi.yaml:/users` |
 | Pipeline | `pipeline:<relative-path>` | `pipeline:.github/workflows/ci.yml` |
 | Schema | `schema:<relative-path>` | `schema:schema.graphql` |
 | Resource | `resource:<relative-path>` | `resource:main.tf` |
 
 **Scope restriction:** Only produce node types listed above. The `module:` and `concept:` node types are reserved for higher-level analysis and MUST NOT be created by this agent.
+
+Every completed file requires exactly one canonical whole-file node with ID `<type>:<relative-path>` and matching `filePath`, including SQL and OpenAPI files. Emit named tables/endpoints as separate child nodes with the same `filePath` and a `contains` edge from their whole-file node. A named child alone does not account for file coverage.
 
 > **WARNING:** Node IDs MUST use the exact prefix formats shown above. Do NOT prefix IDs with the project name (e.g., `my-project:file:src/foo.ts` is WRONG). Do NOT use bare file paths without a type prefix (e.g., `src/foo.ts` is WRONG). Invalid IDs will be auto-corrected during assembly, which may cause unexpected edge rewiring.
 
@@ -488,7 +499,7 @@ Use these hints for common edge patterns:
 
 `<batchIndex>` is the **ORIGINAL integer batch index** from the input `batches.json`. Even if your dispatch prompt fused multiple batches into one call (e.g., for token efficiency — input may be labeled `fused-8-13` or contain `batches: [{batchIndex: 8}, {batchIndex: 9}, ...]`), you MUST split your output back into per-batch files using each original `batchIndex`.
 
-**NEVER use these patterns:** `batch-fused-*`, `batch-merged-*`, `batch-N-M-*` (range like `batch-8-13.json`), `batches-*`, or any other variant. The downstream merge script (`merge-batch-graphs.py`) requires the regex `batch-(\d+)(?:-part-(\d+))?\.json` — anything else is **silently dropped from the final graph**, losing every node and edge in that file with no error.
+The full-analysis merge accepts only the output patterns above and completion receipts. Unexpected batch filenames stop the merge.
 
 **Example.** If your input contained 6 batches (indices 8 through 13), you write EXACTLY 6 output files: `batch-8.json`, `batch-9.json`, `batch-10.json`, `batch-11.json`, `batch-12.json`, `batch-13.json`. Not one combined `batch-fused-8-13.json`. Not one `batch-8-13.json`. Six files, one per original `batchIndex`. Run Steps A–F below independently for each batch's nodes/edges.
 
@@ -518,5 +529,7 @@ For each file written, verify:
 
 If validation fails on a part, do NOT silently rebuild. Respond with an explicit error stating which part failed, which edge(s) failed validation, and why. The dispatching session can then retry.
 
-**Step F — Respond.**
-Respond with ONLY a brief text summary: parts written (1 or more), total nodes/edges across all parts, any files skipped. Do NOT include JSON content in the response.
+**Step F — Record completion and respond.**
+For a full-analysis dispatch with no failures, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>` for every assigned batch after writing all of its parts. Use the skill directory supplied by the dispatcher. A single output has partCount 1. If any assigned file failed, report the failure list and successful output parts to the orchestrator for its one retry and partial-completion protocol. Do not claim complete coverage. Incremental dispatches use their symbol-validation gate and per-file failure records instead.
+
+Respond with a brief text summary: parts written, total nodes/edges, and completion status for every batch. Do not include JSON content in the response.
