@@ -226,25 +226,25 @@ export function compareFileSymbols(previous, current, baseEvidence, headEvidence
   const evidenceValid = validSupplement(baseEvidence) && validSupplement(headEvidence);
   const unstableSpelling = symbol => [symbol.name, symbol.owner].some(name => name.includes('\\') || name.includes('`')
     || name.startsWith('@') || name.startsWith('r#') || name.normalize('NFKC') !== name);
-  // Overloads share one source identity, so they never map uniquely. The group
-  // is preserved only when exactly one old node and exactly one new node stand
-  // for that identity (no other node binds to it, even by line location) and
-  // the current source still declares it. Competing bindings and removed
-  // overload groups fall through and stay unknown.
+  // 一个声明可以扩展为重载组；两个版本都必须由唯一图节点代表相同身份。
+  // 含糊节点仍然属于竞争者，不能因为无法唯一定位而忽略它。
   const overloadGroupMatch = index => {
     const key = oldKeys[index];
     if (!key || !evidenceValid || baseEvidence.status !== 'succeeded' || headEvidence.status !== 'succeeded') return null;
     const declarations = baseSource.filter(symbol => symbolKey(symbol) === key);
+    const currentDeclarations = headSource.filter(symbol => symbolKey(symbol) === key);
     const representative = declarations[0];
-    if (declarations.length < 2 || representative.kind !== 'callable' || unstableSpelling(representative)
+    if (Math.max(declarations.length, currentDeclarations.length) < 2
+      || representative.kind !== 'callable' || unstableSpelling(representative)
       || (baseEvidence.language === 'cpp' && representative.name.includes('::'))) return null;
     if (ambiguousOwner(representative, baseSource) || ambiguousOwner(representative, headSource)) return null;
-    if (!headSource.some(symbol => symbolKey(symbol) === key)) return null;
-    const bindsTo = (keys, mappings) => keys.flatMap((candidate, position) =>
-      candidate === key || (mappings[position] && symbolKey(mappings[position]) === key) ? [position] : []);
-    const oldBindings = bindsTo(oldKeys, oldMappings);
-    const newBindings = bindsTo(newKeys, newMappings);
-    if (oldBindings.length !== 1 || oldBindings[0] !== index || newBindings.length !== 1) return null;
+    if (!currentDeclarations.length) return null;
+    const bindsTo = (nodes, graph, source) => nodes.flatMap((node, position) =>
+      matchCandidates(node, graph, source).some(symbol => symbolKey(symbol) === key) ? [position] : []);
+    const oldBindings = bindsTo(oldSymbols, previous, baseSource);
+    const newBindings = bindsTo(newSymbols, current, headSource);
+    if (oldBindings.length !== 1 || oldBindings[0] !== index || newBindings.length !== 1
+      || newKeys[newBindings[0]] !== key) return null;
     return newBindings[0];
   };
   for (let index = 0; index < oldSymbols.length; index++) {
