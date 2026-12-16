@@ -746,6 +746,11 @@ describe('overload-group publication', { timeout: 30_000 }, () => {
     const contains = target => ({ source: fileNode.id, target, type: 'contains', direction: 'forward', weight: 1 });
     previous.nodes.push(original);
     previous.edges.push(contains(original.id));
+    const caller = previous.nodes.find(node => node.filePath === 'src/Other.cs');
+    const inbound = ['forward', 'backward', 'bidirectional'].map(direction => ({
+      source: caller.id, target: original.id, type: 'depends_on', direction, weight: 0.7,
+    }));
+    previous.edges.push(...inbound);
     writeFileSync(graphPath, JSON.stringify(previous));
     writeProjectFile(root, filePath, source(after));
     const head = commit(root, 'change overload declarations');
@@ -758,10 +763,16 @@ describe('overload-group publication', { timeout: 30_000 }, () => {
       run(process.execPath, [finalizeScript, root], root);
       expect(JSON.parse(readFileSync(graphPath, 'utf8')).analysis.status).toBe('partial');
       const recovery = prepare(root, head);
-      expect(recovery.plan.filesToAnalyze).toEqual([filePath]);
+      expect(recovery.plan.filesToAnalyze).toEqual([filePath, 'src/Other.cs']);
       expect(JSON.parse(readFileSync(join(intermediate, 'incremental-symbol-baseline.json'), 'utf8')).files[0].sourceCommit).toBe(baseCommit);
     }
     const next = { ...original, id: `function:${filePath}:Foo.Run` };
+    if (scenario === 'recovered') {
+      // 失败恢复会重新分析依赖文件，其关系必须由本轮分析重新提供。
+      writeFileSync(join(intermediate, 'batch-2.json'), JSON.stringify({
+        nodes: [caller], edges: inbound.map(edge => ({ ...edge, target: next.id })),
+      }));
+    }
     const nodes = scenario === 'omitted' ? [] : scenario === 'competing'
       ? [next, { ...next, id: 'function:competing' }] : [next];
     writeFileSync(join(intermediate, 'batch-1.json'), JSON.stringify({
@@ -781,6 +792,8 @@ describe('overload-group publication', { timeout: 30_000 }, () => {
       expect(published.project.gitCommitHash).toBe(head);
       expect(published.nodes).toContainEqual(expect.objectContaining({ id: next.id }));
       expect(published.analysis.status).toBe('complete');
+      expect(published.edges.filter(edge => edge.source === caller.id && edge.type === 'depends_on'))
+        .toEqual(inbound.map(edge => ({ ...edge, target: next.id })));
     }
   });
 });
