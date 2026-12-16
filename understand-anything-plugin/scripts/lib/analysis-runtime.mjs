@@ -32,6 +32,7 @@ function version() {
   };
   visit(join(coreRoot, 'dist', 'plugins'));
   visit(join(coreRoot, 'dist', 'languages'));
+  hash.update(readFileSync(join(coreRoot, 'dist', 'jsonc.js')));
   hash.update(readFileSync(new URL(import.meta.url)));
   hash.update(readFileSync(new URL('../../skills/understand/extract-structure-result.mjs', import.meta.url)));
   const dependencies = JSON.parse(readFileSync(join(coreRoot, 'package.json'), 'utf8')).dependencies;
@@ -49,13 +50,19 @@ function version() {
   return analyzerVersion;
 }
 
+function fingerprintGrammar(hash, specifier) {
+  hash.update(specifier);
+  const installed = require.resolve.paths(specifier).some(directory => existsSync(join(directory, specifier)));
+  hash.update(installed ? readFileSync(require.resolve(specifier)) : 'missing');
+}
+
 function parserVersion(config) {
   const id = config?.id ?? 'unsupported';
   if (languageVersions.has(id)) return languageVersions.get(id);
   const hash = createHash('sha256').update(version());
   if (config?.treeSitter) {
-    hash.update(readFileSync(require.resolve(`${config.treeSitter.wasmPackage}/${config.treeSitter.wasmFile}`)));
-    if (id === 'typescript') hash.update(readFileSync(require.resolve(`${config.treeSitter.wasmPackage}/tree-sitter-tsx.wasm`)));
+    fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/${config.treeSitter.wasmFile}`);
+    if (id === 'typescript') fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/tree-sitter-tsx.wasm`);
   }
   const result = hash.digest('hex');
   languageVersions.set(id, result);
