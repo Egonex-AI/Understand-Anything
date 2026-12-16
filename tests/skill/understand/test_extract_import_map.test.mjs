@@ -987,6 +987,61 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     ]);
   });
 
+  it('reads a leading BOM in the root pnpm workspace manifest', () => {
+    const result = runFixture({
+      'package.json': '{"name":"root","private":true}',
+      'pnpm-workspace.yaml': '\uFEFFpackages:\n  - packages/*\n',
+      'packages/shared/package.json': '{"name":"shared","main":"index.js"}',
+      'packages/shared/index.js': 'export const value = 1;',
+      'src/index.mjs': "import 'shared';",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['src/index.mjs']).toEqual(['packages/shared/index.js']);
+  });
+
+  it('honors npm workspace exclusions and later re-inclusions', () => {
+    const cases = [
+      // A later literal entry removes the preceding matching ignore but not
+      // unrelated ignores. Name inference uses the same membership decision.
+      [['packages/*', '!packages/legacy', '!packages/retired', 'packages/legacy'], ['legacy']],
+      [['packages/*', 'packages/legacy', '!packages/legacy', '!packages/retired'], []],
+      // npm removes the whole matching negated glob, not just the later path.
+      [['packages/*', '!packages/{legacy,retired}', 'packages/legacy'], ['legacy', 'retired']],
+    ];
+    for (const [workspaces, selected] of cases) {
+      const result = runFixture({
+        'package.json': JSON.stringify({ workspaces }),
+        'packages/legacy/package.json': '{"main":"index.js"}',
+        'packages/legacy/index.js': 'export const value = 1;',
+        'packages/retired/package.json': '{"name":"retired","main":"index.js"}',
+        'packages/retired/index.js': 'export const value = 2;',
+        'src/index.mjs': "import 'legacy'; import 'retired';",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.importMap['src/index.mjs']).toEqual(
+        selected.map(name => `packages/${name}/index.js`),
+      );
+    }
+  });
+
+  it('keeps npm and pnpm workspace exclusions scoped to their own manifests', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*","!packages/pnpm-only"]}',
+      'pnpm-workspace.yaml': "packages: ['packages/*', '!packages/npm-only']\n",
+      'packages/npm-only/package.json': '{"main":"index.js"}',
+      'packages/npm-only/index.js': 'export const value = 1;',
+      'packages/pnpm-only/package.json': '{"name":"pnpm-only","main":"index.js"}',
+      'packages/pnpm-only/index.js': 'export const value = 2;',
+      'src/index.mjs': "import 'npm-only'; import 'pnpm-only';",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.mjs']).toEqual([
+      'packages/npm-only/index.js',
+      'packages/pnpm-only/index.js',
+    ]);
+  });
+
   it('discovers pnpm workspace globs and prefers the import export condition', () => {
     const result = runFixture({
       'package.json': JSON.stringify({ private: true }),

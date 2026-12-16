@@ -506,7 +506,7 @@ function splitYamlFlowItems(value) {
 function parsePnpmWorkspaceGlobs(raw) {
   const globs = [];
   let inPackages = false;
-  const lines = raw.split('\n');
+  const lines = raw.replace(/^\uFEFF/, '').split('\n');
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
     const line = rawLine.trimEnd();
@@ -608,6 +608,29 @@ function matchWorkspaceSegment(pattern, segment) {
   return segment.length - index >= tail.length && segment.endsWith(tail);
 }
 
+/** npm drops an earlier ignore when a later positive pattern matches it. */
+function getNpmWorkspacePatterns(globs) {
+  const includes = [];
+  let excludes = [];
+  for (const raw of globs) {
+    const negations = raw.match(/^!+/)?.[0].length ?? 0;
+    const glob = raw.slice(negations).replace(/^\.?\/+/, '');
+    if (!glob) continue;
+    if (negations % 2) {
+      excludes.push(glob);
+    } else {
+      excludes = excludes.filter(excluded => !matchWorkspaceGlob(excluded, glob));
+      includes.push(glob);
+    }
+  }
+  return { includes, excludes };
+}
+
+function selectsWorkspace(dir, { includes, excludes }) {
+  return includes.some(glob => matchWorkspaceGlob(glob, dir))
+    && !excludes.some(glob => matchWorkspaceGlob(glob, dir));
+}
+
 /**
  * Load npm/yarn/pnpm workspace packages from the manifests discovered in the
  * input file list.
@@ -697,19 +720,19 @@ async function loadWorkspacePackages(projectRoot, files) {
   // Root workspace globs. The root manifest is the project-root package.json;
   // a scan rooted at a subdirectory cannot see globs declared above it, so
   // only the root file is consulted (npm/yarn workspace semantics).
-  const workspaceGlobs = [];
+  const npmGlobs = [];
   if (rootManifest) {
     const workspaces = rootManifest.workspaces;
     if (Array.isArray(workspaces)) {
       for (const glob of workspaces) {
-        if (typeof glob === 'string' && glob.length > 0) workspaceGlobs.push(glob);
+        if (typeof glob === 'string' && glob.length > 0) npmGlobs.push(glob);
       }
     } else if (
       workspaces && typeof workspaces === 'object' &&
       Array.isArray(workspaces.packages)
     ) {
       for (const glob of workspaces.packages) {
-        if (typeof glob === 'string' && glob.length > 0) workspaceGlobs.push(glob);
+        if (typeof glob === 'string' && glob.length > 0) npmGlobs.push(glob);
       }
     } else if (workspaces !== undefined) {
       warnings.push(
@@ -719,14 +742,12 @@ async function loadWorkspacePackages(projectRoot, files) {
     }
   }
 
-  const npmGlobs = [...workspaceGlobs];
-  const npmIncludes = npmGlobs.filter(glob => !glob.startsWith('!'));
-  const npmExcludes = npmGlobs.filter(glob => glob.startsWith('!')).map(glob => glob.slice(1));
+  const npmPatterns = getNpmWorkspacePatterns(npmGlobs);
 
-  // pnpm keeps its workspace globs in a separate manifest; merge them with
-  // whatever the root package.json declared (a repo can carry both when it
-  // supports npm and pnpm consumers). Root manifests are always reported on
-  // read/parse failure — they are the workspace definition itself.
+  // A repo can carry both formats. Resolve each manager's globs separately,
+  // then index the union so an ignore in one format does not erase the other
+  // manager's members. Root manifests are always reported on read/parse error.
+  const pnpmPatterns = { includes: [], excludes: [] };
   let pnpmWorkspaceDetected = false;
   for (const manifest of rootPnpmManifests) {
     if (manifest.err) {
@@ -755,7 +776,10 @@ async function loadWorkspacePackages(projectRoot, files) {
       );
       continue;
     }
-    workspaceGlobs.push(...globs);
+    for (const glob of globs) {
+      if (glob.startsWith('!')) pnpmPatterns.excludes.push(glob.slice(1));
+      else pnpmPatterns.includes.push(glob);
+    }
     pnpmWorkspaceDetected = true;
   }
 
@@ -774,19 +798,14 @@ async function loadWorkspacePackages(projectRoot, files) {
     });
   };
 
-  const includeGlobs = workspaceGlobs.filter(glob => !glob.startsWith('!'));
-  const excludeGlobs = workspaceGlobs
-    .filter(glob => glob.startsWith('!'))
-    .map(glob => glob.slice(1));
-  if (includeGlobs.length === 0) {
+  if (npmPatterns.includes.length === 0 && pnpmPatterns.includes.length === 0) {
     addPnpmRootPackage();
     return { packages, warnings, failures };
   }
 
   const selected = memberCandidates.filter(member => {
     const dir = dirOf(member.key);
-    return includeGlobs.some(glob => matchWorkspaceGlob(glob, dir))
-      && !excludeGlobs.some(glob => matchWorkspaceGlob(glob, dir));
+    return selectsWorkspace(dir, npmPatterns) || selectsWorkspace(dir, pnpmPatterns);
   });
   const memberManifests = [];
   for (let i = 0; i < selected.length; i += 24) {
@@ -823,8 +842,7 @@ async function loadWorkspacePackages(projectRoot, files) {
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
     let name = typeof parsed.name === 'string' ? parsed.name : '';
-    if (!name && npmIncludes.some(glob => matchWorkspaceGlob(glob, dir))
-      && !npmExcludes.some(glob => matchWorkspaceGlob(glob, dir))) {
+    if (!name && selectsWorkspace(dir, npmPatterns)) {
       const parent = posix.basename(posix.dirname(dir));
       const base = posix.basename(dir);
       name = parent.startsWith('@') ? parent + '/' + base : base;
