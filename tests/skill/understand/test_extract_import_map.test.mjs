@@ -761,6 +761,21 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     ]);
   });
 
+  it('resolves a legacy package main pointing at its own directory', () => {
+    for (const main of ['.', './']) {
+      const result = runFixture({
+        'package.json': '{"workspaces":["packages/*"]}',
+        'packages/shared/package.json': JSON.stringify({ name: 'shared', main }),
+        'packages/shared/index.js': 'module.exports = "entry";',
+        'packages/shared/src/index.js': 'module.exports = "source fallback";',
+        'packages/shared.js': 'module.exports = "sibling";',
+        'src/index.cjs': "require('shared');",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.importMap['src/index.cjs']).toEqual(['packages/shared/index.js']);
+    }
+  });
+
   it('normalizes a trailing slash in a legacy package main before probing', () => {
     const r = runFixture({
       'package.json': '{"workspaces":["packages/*"]}',
@@ -998,6 +1013,27 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     expect(result.status, result.stderr).toBe(0);
     expect(result.output.failures).toEqual([]);
     expect(result.output.importMap['src/index.mjs']).toEqual(['packages/shared/index.js']);
+  });
+
+  it('skips hidden directories unless the workspace glob selects them explicitly', () => {
+    for (const patterns of [['packages/*', 'packages/.named'], ['packages/**', 'packages/.named']]) {
+      const result = runFixture({
+        'package.json': JSON.stringify({ workspaces: patterns }),
+        'packages/.fixtures/package.json': '{ malformed',
+        'packages/nested/.fixtures/package.json': '{ malformed',
+        'packages/.fixtures/nested/package.json': '{ malformed',
+        'packages/public/package.json': '{"name":"public","main":"index.js"}',
+        'packages/public/index.js': 'export const value = 1;',
+        'packages/.named/package.json': '{"name":"explicit","main":"index.js"}',
+        'packages/.named/index.js': 'export const value = 2;',
+        'src/index.mjs': "import 'public'; import 'explicit';",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.failures).toEqual([]);
+      expect(result.output.importMap['src/index.mjs']).toEqual([
+        'packages/.named/index.js', 'packages/public/index.js',
+      ]);
+    }
   });
 
   it('honors npm workspace exclusions and later re-inclusions', () => {

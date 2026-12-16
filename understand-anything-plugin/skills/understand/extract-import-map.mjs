@@ -586,6 +586,8 @@ function matchWorkspaceSegments(globParts, globIndex, dirParts, dirIndex) {
   if (globParts[globIndex] === '**') {
     for (let next = dirIndex; next <= dirParts.length; next++) {
       if (matchWorkspaceSegments(globParts, globIndex + 1, dirParts, next)) return true;
+      // A globstar may stop before an explicit dot segment, not consume it.
+      if (dirParts[next]?.startsWith('.')) break;
     }
     return false;
   }
@@ -595,6 +597,7 @@ function matchWorkspaceSegments(globParts, globIndex, dirParts, dirIndex) {
 }
 
 function matchWorkspaceSegment(pattern, segment) {
+  if (segment.startsWith('.') && !pattern.startsWith('.')) return false;
   const parts = pattern.split('*');
   if (parts.length === 1) return pattern === segment;
   if (!segment.startsWith(parts[0])) return false;
@@ -1158,9 +1161,14 @@ function isWorkspaceTargetContained(dir, candidate) {
 function probeWorkspaceTarget(dir, target, ctx, legacyEntry = false) {
   if (typeof target !== 'string' || target.length === 0) return null;
   const candidate = posix.normalize(posix.join(dir, target));
-  // Defensive: exports/main targets must stay inside the package directory.
-  if (!isWorkspaceTargetContained(dir, candidate)) return null;
   const probe = legacyEntry ? candidate.replace(/\/+$/, '') : candidate;
+  // A legacy entry can point to the package root. Probe its index directly
+  // so a sibling file named after the directory cannot become the entry.
+  if (legacyEntry && probe === (dir || '.')) {
+    return probeWithExtensions(posix.join(dir, 'index'), ctx.fileSet);
+  }
+  // Ordinary exports and entry targets still have to stay inside the package.
+  if (!isWorkspaceTargetContained(dir, candidate)) return null;
   return probeWithExtensions(probe, ctx.fileSet);
 }
 
