@@ -36,12 +36,7 @@ _PROJECT_PREFIX_RE = re.compile(
     r"^[^:]+:(" + "|".join(re.escape(p) for p in VALID_NODE_PREFIXES) + r"):(.+)$"
 )
 
-# `fileCategory` values from the project scanner. These are NOT node ID
-# prefixes, but file-analyzers occasionally emit `<category>:<path>` for file
-# nodes (e.g. "script:auto-heal-playbook.sh" for a shell script). Without this
-# set the project-prefix stripper treats the category as a project name and
-# rewrites the ID to "script:auto-heal-playbook.sh", which is then re-prefixed
-# into the permanently broken "file:script:auto-heal-playbook.sh".
+# project-scanner 的 fileCategory 只有在 filePath 证据吻合时才能移除。
 FILE_CATEGORIES = {
     "code", "config", "docs", "doc", "infra", "data", "script", "markup",
 }
@@ -226,38 +221,40 @@ def classify_id_fix(original: str, corrected: str) -> str:
 def normalize_node_id(node_id: str, node: dict[str, Any]) -> str:
     """Normalize a node ID, returning the corrected version."""
     nid = node_id
+    node_type = node.get("type", "file")
+    correct_prefix = TYPE_TO_PREFIX.get(node_type, "file")
+    file_path = node.get("filePath")
 
-    # Strip double prefix: "file:file:src/foo.ts" → "file:src/foo.ts"
-    for prefix in VALID_NODE_PREFIXES:
-        double = f"{prefix}:{prefix}:"
-        if nid.startswith(double):
-            nid = nid[len(prefix) + 1:]
-            break
+    while True:
+        head, separator, body = nid.partition(":")
+        if isinstance(file_path, str) and file_path:
+            # 完整路径优先，保护真实文件名中的冒号和 category 目录名称。
+            if node_type in WHOLE_FILE_NODE_TYPES:
+                if nid == file_path or (head in VALID_NODE_PREFIXES and body == file_path):
+                    return f"{correct_prefix}:{file_path}"
+                if head in FILE_CATEGORIES and body == file_path:
+                    return f"{correct_prefix}:{file_path}"
+                category, category_separator, remainder = body.partition(":")
+                if (
+                    head in VALID_NODE_PREFIXES
+                    and category_separator
+                    and category in FILE_CATEGORIES
+                    and remainder == file_path
+                ):
+                    return f"{correct_prefix}:{file_path}"
+            elif node_type in ("function", "func", "class"):
+                if head in ("function", "func", "class") and body.startswith(f"{file_path}:"):
+                    return f"{correct_prefix}:{body}"
 
-    # Repair/avoid a fileCategory masquerading as a prefix, e.g.
-    # "file:script:scripts/foo.sh". Two shapes:
-    #   a) "<valid-prefix>:<category>:<path>"  -> already-corrupted, strip category
-    #   b) "<category>:<path>"                 -> strip category, re-prefix below
-    # Both converge to a form whose lead segment is a VALID_NODE_PREFIX, so a
-    # second pass is a no-op (idempotent).
-    # When a leading VALID prefix is present, rebuild it from node.type rather
-    # than trusting it: a file-analyzer may have written "file:config:x.json"
-    # for an actual config node, and keeping "file:" would mislabel the type.
-    parts = nid.split(":", 2)
-    if len(parts) >= 3 and parts[0] in VALID_NODE_PREFIXES and parts[1] in FILE_CATEGORIES:
-        correct_prefix = TYPE_TO_PREFIX.get(node.get("type", "file"), "file")
-        nid = f"{correct_prefix}:{parts[2]}"
-    elif len(parts) >= 2 and parts[0] in FILE_CATEGORIES:
-        nid = parts[1] if len(parts) == 2 else f"{parts[1]}:{parts[2]}"
-
-    # Strip project-name prefix: "my-project:file:src/foo.ts" → "file:src/foo.ts"
-    # Pattern: <word>:<valid-prefix>:<path>
-    match = _PROJECT_PREFIX_RE.match(nid)
-    if match:
-        # Only strip if the first segment is NOT a valid prefix itself
-        first_seg = nid.split(":")[0]
-        if first_seg not in VALID_NODE_PREFIXES:
+        # 每轮缩短一个已知包装，直到稳定，保证重复归一化不会继续改变身份。
+        if separator and head in VALID_NODE_PREFIXES and body.startswith(f"{head}:"):
+            nid = body
+            continue
+        match = _PROJECT_PREFIX_RE.match(nid)
+        if match and head not in VALID_NODE_PREFIXES:
             nid = f"{match.group(1)}:{match.group(2)}"
+            continue
+        break
 
     # Canonicalize legacy prefix: func: → function:
     if nid.startswith("func:") and not nid.startswith("function:"):
