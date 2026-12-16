@@ -1577,7 +1577,7 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
         assembled = _j.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else {}
         return result.returncode, result.stderr, assembled
 
-    def test_fused_filename_stops_merge(self) -> None:
+    def test_fused_filename_hard_fails_without_writing_graph(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
         self._write_batch("batch-2.json", [_file_node("src/b.ts")], [])
         self._write_batch(
@@ -1585,35 +1585,34 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
             [_file_node("src/c.ts"), _file_node("src/d.ts"), _file_node("src/e.ts")],
             [],
         )
-        rc, stderr, _assembled = self._run_merge()
+        rc, stderr, assembled = self._run_merge()
         self.assertNotEqual(rc, 0)
         self.assertIn("Unexpected batch output", stderr)
         self.assertIn("batch-fused-3-5.json", stderr)
+        self.assertEqual(assembled, {})
+        self.assertFalse((self.intermediate / "assembled-graph.json").exists())
 
     def test_fused_filename_identifies_the_invalid_output(self) -> None:
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
         self._write_batch(
             "batch-fused-2-4.json", [_file_node("src/x.ts")], [],
         )
-        rc, stderr, _assembled = self._run_merge()
+        rc, stderr, assembled = self._run_merge()
         self.assertNotEqual(rc, 0)
         self.assertIn("Unexpected batch output: batch-fused-2-4.json", stderr)
-
-    def test_invalid_batch_prevents_partial_output(self) -> None:
-        self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
-        self._write_batch("batch-2.json", [_file_node("src/b.ts")], [])
-        self._write_batch(
-            "batch-fused-3-5.json",
-            [_file_node("src/dropped-c.ts")],
-            [],
-        )
-        rc, _stderr, assembled = self._run_merge()
-        self.assertNotEqual(rc, 0)
         self.assertEqual(assembled, {})
 
-    def test_range_filename_also_unrecognized(self) -> None:
+    def test_recognized_batches_alone_still_merge(self) -> None:
+        self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
+        self._write_batch("batch-2.json", [_file_node("src/b.ts")], [])
+        rc, _stderr, assembled = self._run_merge()
+        self.assertEqual(rc, 0)
+        node_ids = {n["id"] for n in assembled["nodes"]}
+        self.assertEqual(node_ids, {"file:src/a.ts", "file:src/b.ts"})
+
+    def test_range_filename_also_hard_fails(self) -> None:
         # A bare range like `batch-8-13.json` is just as broken as
-        # `batch-fused-8-13.json` — both must be flagged. The regex
+        # `batch-fused-8-13.json` — both must hard-fail. The regex
         # `batch-(\d+)(?:-part-(\d+))?\.json` requires the literal
         # `-part-` separator before a second number.
         self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
@@ -1627,6 +1626,125 @@ class TestUnrecognizedBatchFilename(unittest.TestCase):
         self.assertIn("Unexpected batch output", stderr)
         self.assertIn("batch-8-13.json", stderr)
         self.assertEqual(assembled, {})
+        self.assertFalse((self.intermediate / "assembled-graph.json").exists())
+
+    def test_full_analysis_rejects_empty_unrecognized_filename(self) -> None:
+        self._write_batch("batch-1.json", [_file_node("src/a.ts")], [])
+        self._write_batch("batch-fused-empty.json", [], [])
+        rc, stderr, assembled = self._run_merge()
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Unexpected batch output", stderr)
+        self.assertIn("batch-fused-empty.json", stderr)
+        self.assertEqual(assembled, {})
+
+
+class TestIncrementalUnrecognizedBatch(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory(prefix="ua-unrecognized-incremental-")
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.intermediate = self.root / ".ua" / "intermediate"
+        self.intermediate.mkdir(parents=True)
+        (self.root / "a.ts").write_text("export const value = 1;\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.root), "add", "a.ts"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture"], check=True, capture_output=True)
+        commit = subprocess.check_output(["git", "-C", str(self.root), "rev-parse", "HEAD"], text=True).strip()
+        plan = {"action": "PARTIAL_UPDATE", "baseCommit": commit, "headCommit": commit, "filesToReanalyze": ["a.ts"]}
+        (self.intermediate / "incremental-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        baseline = {"version": 1, "baseCommit": commit, "headCommit": commit, "files": [{"filePath": "a.ts", "nodes": [_file_node("a.ts")], "edges": []}]}
+        (self.intermediate / "incremental-symbol-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+        batch = {"nodes": [_file_node("a.ts")], "edges": []}
+        (self.intermediate / "batch-1.json").write_text(json.dumps(batch), encoding="utf-8")
+        record_expected_batch(self.intermediate, "batch-1.json", batch["nodes"])
+        self.protected = [
+            self.root / ".ua" / "knowledge-graph.json",
+            self.root / ".ua" / "meta.json",
+            self.intermediate / "assembled-graph.json",
+            self.intermediate / "incremental-edge-candidates.json",
+        ]
+        self.original = json.dumps({"previous": True, "nodes": [], "edges": []}).encode()
+        for path in self.protected:
+            path.write_bytes(self.original)
+
+    def _run(self):
+        return subprocess.run([sys.executable, str(_MODULE_PATH), str(self.root)], capture_output=True, text=True)
+
+    def _assert_rejected(self, raw: bytes, name: str = "batch-fused-2-3.json") -> None:
+        path = self.intermediate / name
+        path.write_bytes(raw)
+        result = self._run()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_bytes(), raw)
+        for protected in self.protected:
+            self.assertEqual(protected.read_bytes(), self.original, str(protected))
+        path.unlink()
+
+    def test_rejects_nonempty_nodes_and_edges(self) -> None:
+        for data in (
+            {"nodes": [_file_node("lost.ts")], "edges": []},
+            {"nodes": [], "edges": [{"source": "file:a.ts", "target": "file:lost.ts", "type": "imports"}]},
+        ):
+            with self.subTest(data=data):
+                self._assert_rejected(json.dumps(data).encode())
+
+    def test_rejects_unprovable_empty_payloads(self) -> None:
+        for raw in (
+            b"", b" \n", b"{", b"\xff", b"null", b"[]", b"{}",
+            b'{"nodes":[],"edges":null}', b'{"nodes":false,"edges":[]}',
+            b'{"nodes":0,"edges":[]}', b'{"nodes":[],"edges":{}}',
+            b'{"nodes":[],"edges":[],"graph":{"nodes":[{"id":"lost"}]}}',
+        ):
+            with self.subTest(raw=raw):
+                self._assert_rejected(raw)
+
+    def test_rejects_all_noncanonical_output_shapes(self) -> None:
+        raw = json.dumps({"nodes": [_file_node("lost.ts")], "edges": []}).encode()
+        for name in (
+            "batch-8-13.json", "batch-1.json.extra.json", "batch--1.json",
+            "batch-one.json", "batch-fused.complete.json",
+            "batches-2.json",
+        ):
+            with self.subTest(name=name):
+                self._assert_rejected(raw, name)
+
+    def test_existing_incremental_numeric_indices_still_merge(self) -> None:
+        original = self.intermediate / "batch-1.json"
+        raw = original.read_bytes()
+        original.unlink()
+        for name in ("batch-0.json", "batch-01.json", "batch-1-part-0.json"):
+            with self.subTest(name=name):
+                path = self.intermediate / name
+                path.write_bytes(raw)
+                result = self._run()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                assembled = json.loads((self.intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+                self.assertEqual([node["id"] for node in assembled["nodes"]], ["file:a.ts"])
+                path.unlink()
+
+    def test_unreadable_output_stops_merge(self) -> None:
+        path = self.intermediate / "batch-fused.json"
+        path.mkdir()
+        result = self._run()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        for protected in self.protected:
+            self.assertEqual(protected.read_bytes(), self.original)
+
+    def test_explicit_empty_stub_allows_incremental_merge(self) -> None:
+        (self.intermediate / "batch-fused-empty.json").write_text('{"nodes": [], "edges": []}', encoding="utf-8")
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dropped 1 empty batch file(s)", result.stderr)
+        assembled = json.loads((self.intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+        self.assertEqual([node["id"] for node in assembled["nodes"]], ["file:a.ts"])
+        self.assertEqual(self.protected[0].read_bytes(), self.original)
+        self.assertEqual(self.protected[1].read_bytes(), self.original)
+
+    def test_full_analysis_preserves_published_and_staged_files_on_invalid_output(self) -> None:
+        (self.intermediate / "incremental-plan.json").unlink()
+        for name in ("batch-fused.json", "batches-fused.json"):
+            with self.subTest(name=name):
+                self._assert_rejected(b'{"nodes":[],"edges":[]}', name)
 
 
 class TestEmptyBatchGuard(unittest.TestCase):

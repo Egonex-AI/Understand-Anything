@@ -169,7 +169,7 @@ def parse_batch_filename(name: str) -> tuple[int, int | None] | None:
     if name == "batch-existing.json":
         return (-1, None)
 
-    match = re.match(r"batch-(\d+)(?:-part-(\d+))?\.json", name)
+    match = re.fullmatch(r"batch-(\d+)(?:-part-(\d+))?\.json", name)
     if match is None:
         return None
     return (int(match.group(1)), int(match.group(2)) if match.group(2) else None)
@@ -182,6 +182,16 @@ def batch_sort_key(path: Path) -> tuple[int, int, str]:
 
     batch_index, part_number = parsed
     return (batch_index, part_number or 0, path.name)
+
+
+def batch_file_has_content(path: Path) -> bool:
+    # 读取、编码、JSON 或结构错误必须立即失败，只有明确的空图可以忽略。
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name}: batch output must be an object")
+    if not isinstance(data.get("nodes"), list) or not isinstance(data.get("edges"), list):
+        raise ValueError(f"{path.name}: nodes and edges must be arrays")
+    return data != {"nodes": [], "edges": []}
 
 
 # ── Batch loading ─────────────────────────────────────────────────────────
@@ -1255,7 +1265,9 @@ def main() -> None:
     # `batch-existing.json` is the documented incremental baseline and must
     # sort before fresh batches so fresh duplicate nodes/edges win later.
     batch_files = sorted(
-        (path for path in intermediate_dir.glob("batch-*.json") if not path.name.endswith(".complete.json")),
+        (path for path in intermediate_dir.glob("*.json")
+         if path.name.startswith(("batch-", "batches-"))
+         and re.fullmatch(r"batch-\d+\.complete\.json", path.name) is None),
         key=batch_sort_key,
     )
     if not batch_files:
@@ -1266,15 +1278,17 @@ def main() -> None:
     # files from multi-part file-analyzer outputs. Files that don't match the
     # `batch-existing.json` / `batch-<N>.json` / `batch-<N>-part-<K>.json`
     # pattern (e.g. fused `batch-fused-8-13.json`, range `batch-8-13.json`)
-    # would otherwise be silently dropped during load — flag them loudly
-    # instead so the user can fix the file-analyzer agent.
+    # must not be silently dropped when they carry graph content (#641) —
+    # hard-fail so a partial merge never ships.
     from collections import defaultdict as _dd
     by_batch = _dd(list)
     unrecognized_batch_files: list[str] = []
+    unrecognized_by_name: dict[str, Path] = {}
     for f in batch_files:
         parsed = parse_batch_filename(f.name)
         if parsed is None:
             unrecognized_batch_files.append(f.name)
+            unrecognized_by_name[f.name] = f
         else:
             batch_index, part_number = parsed
             by_batch[batch_index].append((f.name, part_number))
@@ -1286,11 +1300,34 @@ def main() -> None:
             if len(unrecognized_batch_files) > 5
             else ""
         )
+        contentful = unrecognized_batch_files if not incremental else [
+            name
+            for name in unrecognized_batch_files
+            if batch_file_has_content(unrecognized_by_name[name])
+        ]
+        if contentful:
+            content_preview = ", ".join(contentful[:5])
+            content_suffix = (
+                f" (+{len(contentful) - 5} more)"
+                if len(contentful) > 5
+                else ""
+            )
+            print(
+                f"Error: merge-batch-graphs: refusing to merge — "
+                f"{len(contentful)} batch file(s) with unrecognized "
+                f"filenames carry graph data or unrecognized fields that would be lost — "
+                f"files: {content_preview}{content_suffix} — fix the "
+                f"file-analyzer agent to use only batch-<N>.json, "
+                f"batch-<N>-part-<K>.json, or batch-existing.json",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         print(
             f"Warning: merge-batch-graphs: {len(unrecognized_batch_files)} "
-            f"batch file(s) with unrecognized filenames will be DROPPED — "
-            f"files: {preview}{suffix} — fix the file-analyzer agent to use "
-            f"only batch-<N>.json or batch-<N>-part-<K>.json patterns",
+            f"empty batch file(s) with unrecognized filenames will be "
+            f"DROPPED — files: {preview}{suffix} — fix the file-analyzer "
+            f"agent to use only batch-<N>.json or batch-<N>-part-<K>.json "
+            f"patterns",
             file=sys.stderr,
         )
 
@@ -1389,8 +1426,9 @@ def main() -> None:
         for w in empty_batch_warnings:
             report.append(f"  - {w}")
 
-    # Surface unrecognized-filename drops to the phase report so the
-    # downstream review step sees them, not just stderr.
+    # Surface unrecognized empty-filename stubs to the phase report so the
+    # downstream review step sees them. Non-empty unrecognized files already
+    # hard-failed above (#641).
     if unrecognized_batch_files:
         preview = ", ".join(unrecognized_batch_files[:5])
         suffix = (
@@ -1400,11 +1438,10 @@ def main() -> None:
         )
         report.append("")
         report.append(
-            f"Warning: dropped {len(unrecognized_batch_files)} batch file(s) "
-            f"with unrecognized filenames — files: {preview}{suffix} — "
+            f"Warning: dropped {len(unrecognized_batch_files)} empty batch "
+            f"file(s) with unrecognized filenames — files: {preview}{suffix} — "
             f"fix the file-analyzer agent to use only batch-<N>.json or "
-            f"batch-<N>-part-<K>.json patterns (every node/edge in these "
-            f"files was excluded from the final graph)"
+            f"batch-<N>-part-<K>.json patterns"
         )
 
     # Recover any imports edges file-analyzer batches dropped despite

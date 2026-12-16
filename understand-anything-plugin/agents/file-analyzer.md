@@ -499,7 +499,7 @@ Use these hints for common edge patterns:
 
 `<batchIndex>` is the **ORIGINAL integer batch index** from the input `batches.json`. Even if your dispatch prompt fused multiple batches into one call (e.g., for token efficiency — input may be labeled `fused-8-13` or contain `batches: [{batchIndex: 8}, {batchIndex: 9}, ...]`), you MUST split your output back into per-batch files using each original `batchIndex`.
 
-The full-analysis merge accepts only the output patterns above and completion receipts. Unexpected batch filenames stop the merge.
+The full-analysis merge accepts only the output patterns above and completion receipts. Unexpected batch filenames stop the merge. Incremental merge also accepts `batch-existing.json` for the preserved baseline. Unexpected files stop incremental merge unless they contain exactly `{"nodes": [], "edges": []}`; unreadable, malformed, or incomplete files must be repaired before merging.
 
 **Example.** If your input contained 6 batches (indices 8 through 13), you write EXACTLY 6 output files: `batch-8.json`, `batch-9.json`, `batch-10.json`, `batch-11.json`, `batch-12.json`, `batch-13.json`. Not one combined `batch-fused-8-13.json`. Not one `batch-8-13.json`. Six files, one per original `batchIndex`. Run Steps A–F below independently for each batch's nodes/edges.
 
