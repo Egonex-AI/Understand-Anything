@@ -31,6 +31,7 @@ function location(node: GraphNode): string {
 function primary(node: GraphNode, context: ChatContext, fieldBudget = Infinity): string {
   const clip = (value: string) => truncate(value, fieldBudget);
   const lines = [`### ${node.name} (${node.type})`];
+  lines.push(`- **ID:** ${node.id}`);
   if (node.filePath) lines.push(`- **File:** ${location(node)}`);
   lines.push(`- **Complexity:** ${node.complexity}`, `- **Summary:** ${clip(node.summary)}`);
   if (context.nodeReasons?.[node.id]) lines.push(`- **Match:** ${clip(context.nodeReasons[node.id])}`);
@@ -48,6 +49,11 @@ function primary(node: GraphNode, context: ChatContext, fieldBudget = Infinity):
     lines.push(`- **Knowledge:** ${clip([meta.category, meta.wikilinks?.join(", "), meta.backlinks?.join(", "), meta.content].filter(Boolean).join("; "))}`);
   }
   if (node.languageNotes) lines.push(`- **Language Notes:** ${clip(node.languageNotes)}`);
+  if (node.figmaMeta) {
+    const meta = node.figmaMeta;
+    lines.push(`- **Design:** ${clip([meta.figmaType, meta.nodeId, meta.tokenKind, meta.tokenValue,
+      meta.componentKey, meta.prototypeTargets?.join(", ")].filter(Boolean).join("; "))}`);
+  }
   if (context.snippetNotes?.[node.id]) lines.push(`- ${context.snippetNotes[node.id]}`);
   return lines.join("\n");
 }
@@ -107,7 +113,7 @@ export function formatContextForPrompt(context: ChatContext, options: { maxToken
   const neighbors = context.relevantNodes.filter((node) => !seeds.has(node.id));
   if (neighbors.length && add("### Connected Supporting Components")) {
     for (const node of neighbors) {
-      const line = `- ${node.name} (${[node.type, location(node)].filter(Boolean).join(", ")}) — ${context.nodeReasons?.[node.id] ?? "connected"} — ${node.summary}`;
+      const line = `- ${node.name} (${[node.type, node.id, location(node)].filter(Boolean).join(", ")}) — ${context.nodeReasons?.[node.id] ?? "connected"} — ${node.summary}`;
       if (!add(line)) break;
       rendered.add(node.id);
     }
