@@ -1,24 +1,3 @@
-#!/usr/bin/env python3
-"""
-merge-subdomain-graphs.py — Merge subdomain knowledge-graph files into one.
-
-Auto-discovers *knowledge-graph*.json files in the project's data dir
-(`.ua/`, or legacy `.understand-anything/` when that directory already exists)
-excluding knowledge-graph.json itself, loads the existing
-knowledge-graph.json as a base if present, and merges everything
-into a single knowledge-graph.json.
-
-Usage:
-    python merge-subdomain-graphs.py <project-root> [file1.json file2.json ...]
-
-If no files are specified, auto-discovers subdomain graphs. The main
-knowledge-graph.json is loaded as a base but never as a discovery input
-(prevents self-merging on repeated runs).
-
-Output:
-    <ua-dir>/knowledge-graph.json
-"""
-
 import json
 import sys
 from collections import Counter
@@ -39,15 +18,7 @@ def resolve_ua_dir(root: Path) -> Path:
 STRUCTURAL_EDGE_TYPES = {"contains_flow", "flow_step", "cross_domain"}
 
 
-# Mirrors the owning contract in packages/core/src/schema.ts
-# (DIRECTION_ALIASES + sanitizeGraph/validateGraph): direction strings are
-# lowercased, known aliases map to enum members, missing/non-string values
-# default to "forward", and unknown strings are preserved so downstream
-# validateGraph still flags them as invalid instead of the merge silently
-# accepting them as "forward". Note merge-batch-graphs.py only carries
-# both/mutual and force-defaults unknowns — do not copy that gap:
-# from/inbound mean "backward" in the schema and flipping them to
-# "forward" would reverse the edge's semantic direction.
+# 与 core schema 的 DIRECTION_ALIASES 保持一致。
 _DIRECTION_ALIASES: dict[str, str] = {
     "to": "forward",
     "outbound": "forward",
@@ -59,11 +30,14 @@ _DIRECTION_ALIASES: dict[str, str] = {
 
 
 def normalize_direction(value: Any) -> str:
-    """Canonicalize an edge `direction` value per the owning schema contract."""
+    """按照 core schema 归一化方向，在发布前拒绝非法值。"""
     if not isinstance(value, str) or not value:
         return "forward"
     candidate = value.lower()
-    return _DIRECTION_ALIASES.get(candidate, candidate)
+    direction = _DIRECTION_ALIASES.get(candidate, candidate)
+    if direction not in {"forward", "backward", "bidirectional"}:
+        raise ValueError(f"Invalid edge direction: {value!r}")
+    return direction
 
 
 def _num(v: Any) -> float:
@@ -120,25 +94,20 @@ def merge_graphs(graphs: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str
                 node_dedup_by_type[node_type] += 1
             nodes_by_id[nid] = node
 
-    # ── Edges: deduplicate by (source, target, type, direction), higher weight wins
-    # Direction is part of the dedup key so a `forward` edge does not silently
-    # overwrite a `bidirectional` one (or vice versa); they're different
-    # semantic relationships that the dashboard renders distinctly. Mirrors
-    # the batch merge's dedup invariant in merge-batch-graphs.py.
+    # 方向参与关系身份；同一关系保留权重最高的记录。
     edge_dedup_count = 0
     edges_by_key: dict[tuple[str, str, str, str], dict] = {}
     for g in graphs:
         for edge in g.get("edges", []):
-            direction = normalize_direction(edge.get("direction"))
-            edge["direction"] = direction
-            key = (edge.get("source", ""), edge.get("target", ""), edge.get("type", ""), direction)
+            normalized = {**edge, "direction": normalize_direction(edge.get("direction"))}
+            key = (normalized.get("source", ""), normalized.get("target", ""), normalized.get("type", ""), normalized["direction"])
             existing = edges_by_key.get(key)
             if existing is None:
-                edges_by_key[key] = edge
+                edges_by_key[key] = normalized
             else:
                 edge_dedup_count += 1
-                if _num(edge.get("weight", 0)) > _num(existing.get("weight", 0)):
-                    edges_by_key[key] = edge
+                if _num(normalized.get("weight", 0)) > _num(existing.get("weight", 0)):
+                    edges_by_key[key] = normalized
 
     # Drop edges referencing missing nodes
     node_ids = set(nodes_by_id.keys())

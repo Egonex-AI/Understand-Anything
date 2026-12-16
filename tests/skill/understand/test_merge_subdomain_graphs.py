@@ -1,14 +1,6 @@
-#!/usr/bin/env python3
-"""
-test_merge_subdomain_graphs.py — Tests for structural-edge drop reporting
-and cross-run recovery in merge-subdomain-graphs.py (issue #529).
-
-Run from the repo root:
-    python -m unittest tests.skill.understand.test_merge_subdomain_graphs -v
-"""
-
 from __future__ import annotations
 
+from copy import deepcopy
 import importlib.util
 import json
 import sys
@@ -101,6 +93,38 @@ class TestDirectionAwareEdgeDedup(unittest.TestCase):
         self.assertEqual(len(merged["edges"]), 1)
         self.assertEqual(merged["edges"][0]["direction"], "bidirectional")
 
+    def test_normalization_preserves_input_and_winning_edge_metadata(self) -> None:
+        nodes = [_node("domain:auth"), _node("domain:billing")]
+        weaker = {**_edge("domain:auth", "domain:billing", "cross_domain"),
+                  "direction": "OUTBOUND", "weight": 0.2, "description": "weak"}
+        stronger = {**weaker, "direction": "to", "weight": 0.9, "description": "strong"}
+        backward = {**weaker, "direction": "INBOUND", "weight": 0.1}
+        graphs = [_graph(nodes, [weaker, backward]), _graph(nodes, [stronger])]
+        original = deepcopy(graphs)
+
+        merged, _, _ = msg.merge_graphs(graphs)
+
+        self.assertEqual(graphs, original)
+        self.assertEqual(len(merged["edges"]), 2)
+        forward = next(edge for edge in merged["edges"] if edge["direction"] == "forward")
+        self.assertEqual(forward, {**stronger, "direction": "forward"})
+        self.assertIsNot(forward, stronger)
+
+    def test_all_direction_aliases_match_their_canonical_identity(self) -> None:
+        nodes = [_node("domain:auth"), _node("domain:billing")]
+        for direction, aliases in {
+            "forward": ("to", "outbound", "FORWARD"),
+            "backward": ("from", "inbound", "BACKWARD"),
+            "bidirectional": ("both", "mutual", "BIDIRECTIONAL"),
+        }.items():
+            with self.subTest(direction=direction):
+                edges = [{**_edge("domain:auth", "domain:billing", "cross_domain"),
+                          "direction": alias} for alias in (*aliases, direction)]
+                merged, _, dropped = msg.merge_graphs([_graph(nodes, edges)])
+                self.assertEqual(dropped, [])
+                self.assertEqual(len(merged["edges"]), 1)
+                self.assertEqual(merged["edges"][0]["direction"], direction)
+
 
 class TestBackwardDirectionAliases(unittest.TestCase):
     """Owning contract (packages/core/src/schema.ts DIRECTION_ALIASES):
@@ -126,14 +150,17 @@ class TestBackwardDirectionAliases(unittest.TestCase):
         self.assertEqual(len(merged["edges"]), 1)
         self.assertEqual(merged["edges"][0]["direction"], "backward")
 
-    def test_invalid_direction_is_preserved_not_silently_forwarded(self) -> None:
-        """The owning schema flags unknown directions as invalid (zod enum
-        error); the merge must not silently accept them as 'forward'."""
+    def test_invalid_direction_stops_merge_without_mutating_input(self) -> None:
         nodes = [_node("domain:auth"), _node("domain:billing")]
-        edge = _edge("domain:auth", "domain:billing", "cross_domain")
-        edge["direction"] = "bogus"
-        merged, _, _ = msg.merge_graphs([_graph(nodes, [edge])])
-        self.assertEqual(merged["edges"][0]["direction"], "bogus")
+        for direction in ("bogus", " ", "sideways"):
+            with self.subTest(direction=direction):
+                edge = {**_edge("domain:auth", "domain:billing", "cross_domain"),
+                        "direction": direction}
+                graph = _graph(nodes, [edge])
+                original = deepcopy(graph)
+                with self.assertRaisesRegex(ValueError, "Invalid edge direction"):
+                    msg.merge_graphs([graph])
+                self.assertEqual(graph, original)
 
     def test_missing_direction_defaults_to_forward(self) -> None:
         nodes = [_node("domain:auth"), _node("domain:billing")]
