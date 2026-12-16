@@ -346,6 +346,14 @@ Recovery also schedules source files whose semantic edges previously targeted a 
 
 Both forms read the freshly reconciled `$UA_DIR/intermediate/scan-result.json` and write `$UA_DIR/intermediate/batches.json`.
 
+Prepare structural evidence for every selected batch before dispatching file analyzers:
+
+```bash
+node "<SKILL_DIR>/prepare-structure.mjs" "$PROJECT_ROOT"
+```
+
+The helper uses a bounded pool of reusable workers and the shared content/version cache. It writes `structure-<batchIndex>.json` and `analysis-schedule.json` under `intermediate/`. Read the schedule and dispatch in its order, which places batches with larger measured input payloads first. Keep at most five file-analyzer tasks active and respect the host's model concurrency and token limits. A non-zero helper exit stops this phase. Preserve and report per-file extraction outcomes in the prepared evidence.
+
 Capture stderr. Append any line starting with `Warning:` to `$PHASE_WARNINGS` for the final report.
 
 If the script exits non-zero, the failure is hard — relay the full stderr to the user as a Phase 1.5 failure. Do not attempt to recover; the script's internal fallback (count-based) already handles recoverable issues. A non-zero exit means a fundamental problem (missing input file, malformed JSON, etc.).
@@ -356,7 +364,7 @@ If the script exits non-zero, the failure is hard — relay the full stderr to t
 
 ### Full analysis path
 
-Load `$UA_DIR/intermediate/batches.json` (produced by Phase 1.5). Iterate the `batches[]` array.
+Load `$UA_DIR/intermediate/batches.json` and dispatch its batches in the order recorded in `analysis-schedule.json`.
 
 Report: `[Phase 2/7] Analyzing files — <totalFiles> files in <totalBatches> batches (up to 5 concurrent)...`
 
@@ -379,7 +387,8 @@ Include the `Full analysis completion` line only for full-analysis dispatches. O
 > Languages: `<languages>`
 > Batch: `<batchIndex>/<totalBatches>`
 > Skill directory (for bundled scripts): `<SKILL_DIR>`
-> Output: write to `$UA_DIR/intermediate/batch-<batchIndex>.json` (single-file mode) OR `batch-<batchIndex>-part-<k>.json` (split mode, per Step B of your output protocol).
+> Prepared structure: `$UA_DIR/intermediate/structure-<batchIndex>.json`. Use this run's evidence and write semantic annotations to `$UA_DIR/intermediate/semantic-<batchIndex>.json`; run `materialize-batch.mjs` to generate the complete batch output and its part count.
+> Output: `materialize-batch.mjs` writes `$UA_DIR/intermediate/batch-<batchIndex>.json` or numbered `batch-<batchIndex>-part-<k>.json` files according to the output limits.
 > Full analysis completion: after all output parts for this batch are written, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>`. A single output uses partCount 1. Do not report success until this command succeeds. It records the run ID and exact output parts for the merge and publication checks.
 >
 > Pre-resolved import data for this batch (use directly — do NOT re-resolve imports from source):

@@ -1158,15 +1158,7 @@ def recover_imports_from_scan(
     assembled: dict[str, Any],
     scan_result_path: Path,
 ) -> tuple[int, list[str]]:
-    """Re-emit any `imports` edges that exist in `scan-result.json#importMap`
-    but never made it into a batch's output. The project-scanner's importMap
-    is the deterministic source of truth for resolved internal imports;
-    file-analyzer agents are expected to transcribe those into edges 1:1
-    but in practice drop ~25% of them on real projects (orchestrator-side
-    batch construction loses entries, agent-side enumeration drops more).
-
-    Returns (recovered_count, report_lines).
-    """
+    """根据 importMap 生成全部项目内部导入关系，保留已有关系的元数据。"""
     if not scan_result_path.is_file():
         return 0, [f"  importMap recovery skipped — {scan_result_path.name} not found"]
 
@@ -1444,9 +1436,7 @@ def main() -> None:
             f"batch-<N>-part-<K>.json patterns"
         )
 
-    # Recover any imports edges file-analyzer batches dropped despite
-    # `batchImportData` containing them. The project-scanner's importMap
-    # is the deterministic source of truth.
+    # 使用项目扫描阶段的 importMap 生成确定的导入关系。
     scan_result_path = intermediate_dir / "scan-result.json"
     recovered, recovery_report = recover_imports_from_scan(assembled, scan_result_path)
     if recovery_report:
