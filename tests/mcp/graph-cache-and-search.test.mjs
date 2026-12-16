@@ -162,7 +162,7 @@ describe("understand_search over stdio", () => {
     const missing = await client.callTool({ name: "understand_search", arguments: { projectPath: root, query: "login" } });
     expect(missing.isError).toBe(true);
     expect(missing.content[0].text).toContain("knowledge-graph.json");
-  }, 30000);
+  });
 
   it("serves fresh snippets, excludes changed files, reloads graph metadata, and bounds context", async () => {
     const { root, graphPath, git } = fixture();
@@ -199,5 +199,5 @@ describe("understand_search over stdio", () => {
     const missing = await client.callTool({ name: "understand_search", arguments: { projectPath: root, query: "loginUser" } });
     expect(missing.isError).toBe(true);
     expect(missing.content[0].text).toContain("Run /understand first");
-  }, 30000);
+  });
 });

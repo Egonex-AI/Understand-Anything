@@ -1610,7 +1610,7 @@ describe('extract-import-map.mjs — C/C++ resolver', () => {
   });
 });
 
-describe('extract-import-map.mjs — Swift resolver', { timeout: 20_000 }, () => {
+describe('extract-import-map.mjs — Swift resolver', () => {
   let projectRoot;
 
   afterEach(() => {

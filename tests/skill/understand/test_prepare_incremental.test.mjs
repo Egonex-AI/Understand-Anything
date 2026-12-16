@@ -233,7 +233,7 @@ afterEach(async () => {
   await new Promise(resolve => setImmediate(resolve));
 });
 
-describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
+describe('incremental symbol publication gate', () => {
   it.each([
     ['rb', 'class A\n def run; end\nend\nclass B; end\n', 'class A\n def keep; end\nend\nclass B\n attr_reader :run\nend\n'],
     ['ts', 'class A { run() {} }\nclass B {}\n', 'class A { keep() {} }\nclass B {}\nObject.defineProperty(B.prototype, "run", { value() {} });\n'],
@@ -753,7 +753,7 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
   });
 });
 
-describe('overload-group publication', { timeout: 30_000 }, () => {
+describe('overload-group publication', () => {
   it.each(['introduced', 'retained', 'reduced', 'recovered', 'omitted', 'competing'])('checks a real C# source transition: %s', scenario => {
     const filePath = 'src/Foo.cs';
     const source = members => `public class Foo { ${members.map(member => `public void ${member} {}`).join(' ')} }\n`;
@@ -822,7 +822,7 @@ describe('overload-group publication', { timeout: 30_000 }, () => {
   });
 });
 
-describe('edges from unchanged files into reanalyzed files', { timeout: 30_000 }, () => {
+describe('edges from unchanged files into reanalyzed files', () => {
   const parseSource = 'export function parse(text: string) { return text.trim(); }\n';
 
   // Only src/a.ts changes below. src/b.ts and README.md keep their old
@@ -1078,7 +1078,7 @@ describe('edges from unchanged files into reanalyzed files', { timeout: 30_000 }
   });
 });
 
-describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
+describe('prepare-incremental.mjs', () => {
   it.each(['architecture', 'tour'])('dispatches a pending %s phase alongside a new source edit', stage => {
     const f = symbolFixture(2);
     const graph = JSON.parse(f.persisted()[0]);
@@ -1865,7 +1865,7 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
   });
 });
 
-describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
+describe('finalize-incremental.mjs', () => {
   it('recovers an interrupted advanced baseline before planning changed files', () => {
     const { root, baseCommit } = setupRepository({
       'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n',
@@ -2160,7 +2160,7 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
   });
 });
 
-describe('publication failure preserves the baseline', { timeout: 30_000 }, () => {
+describe('publication failure preserves the baseline', () => {
   function setupSkipRun() {
     const { root, baseCommit } = setupRepository({
       'src/index.js': "const value = require('./a');\nmodule.exports = value;\n",

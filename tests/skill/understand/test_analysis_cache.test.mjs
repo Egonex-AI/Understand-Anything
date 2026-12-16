@@ -31,7 +31,7 @@ function imports(root, paths, analysisPaths = ['src/main.ts']) {
   return { ...JSON.parse(readFileSync(output, 'utf8')), stderr: result.stderr };
 }
 
-describe('shared analysis cache', { timeout: 30_000 }, () => {
+describe('shared analysis cache', () => {
   it('reuses imports extraction in structure extraction and invalidates equal-length source changes', async () => {
     const source = 'export function first() { return 1; }\n';
     const root = fixture({ 'src/main.ts': source });

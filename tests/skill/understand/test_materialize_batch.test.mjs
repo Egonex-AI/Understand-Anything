@@ -74,7 +74,7 @@ function snapshot(f) {
     .map(name => [name, readFileSync(join(f.inter, name), 'utf8')]));
 }
 
-describe('batch output replacement', { timeout: 30_000 }, () => {
+describe('batch output replacement', () => {
   it.each([[61, 60], [60, 61], [121, 61], [61, 121], [61, 61], [60, 0], [61, 0], [0, 61]])(
     'replaces %i-node output with %i-node output and completes the current batch', async (beforeCount, afterCount) => {
       const f = await fixture();

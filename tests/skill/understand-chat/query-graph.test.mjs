@@ -36,7 +36,7 @@ function fixture({ legacy = false, subproject = false } = {}) {
   return { repo, project, directory, graph, git, commit, save, run };
 }
 
-describe("chat query CLI", { timeout: 30_000 }, () => {
+describe("chat query CLI", () => {
   it("reuses a live session while observing source edits and graph replacement", async () => {
     const { project, graph, save } = fixture();
     const child = spawn(process.execPath, [script, "--project", project, "--session"], { stdio: ["pipe", "pipe", "pipe"] });

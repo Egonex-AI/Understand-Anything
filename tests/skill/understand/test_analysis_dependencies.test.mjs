@@ -49,7 +49,7 @@ function analyze(f) {
   return JSON.parse(result.stdout.trim().split('\n').at(-1));
 }
 
-describe('analysis parser dependencies', { timeout: 30_000 }, () => {
+describe('analysis parser dependencies', () => {
   it.each(['tree-sitter-tsx.wasm', 'tree-sitter-typescript.wasm'])(
     'handles an absent %s and invalidates cached results when it is restored', grammar => {
       const f = installation();
