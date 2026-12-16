@@ -667,7 +667,7 @@ async function loadWorkspacePackages(projectRoot, files) {
       continue;
     }
     try {
-      const parsed = JSON.parse(read.raw);
+      const parsed = JSON.parse(read.raw.replace(/^\uFEFF/, ''));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         rootManifest = parsed;
       }
@@ -708,6 +708,10 @@ async function loadWorkspacePackages(projectRoot, files) {
       );
     }
   }
+
+  const npmGlobs = [...workspaceGlobs];
+  const npmIncludes = npmGlobs.filter(glob => !glob.startsWith('!'));
+  const npmExcludes = npmGlobs.filter(glob => glob.startsWith('!')).map(glob => glob.slice(1));
 
   // pnpm keeps its workspace globs in a separate manifest; merge them with
   // whatever the root package.json declared (a repo can carry both when it
@@ -794,7 +798,7 @@ async function loadWorkspacePackages(projectRoot, files) {
     }
     let parsed;
     try {
-      parsed = JSON.parse(member.raw);
+      parsed = JSON.parse(member.raw.replace(/^\uFEFF/, ''));
     } catch (parseErr) {
       failures.push({
         path: member.key,
@@ -808,9 +812,15 @@ async function loadWorkspacePackages(projectRoot, files) {
       continue;
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-    if (typeof parsed.name !== 'string' || parsed.name.length === 0) continue;
-    if (packages.has(parsed.name)) continue;
-    packages.set(parsed.name, {
+    let name = typeof parsed.name === 'string' ? parsed.name : '';
+    if (!name && npmIncludes.some(glob => matchWorkspaceGlob(glob, dir))
+      && !npmExcludes.some(glob => matchWorkspaceGlob(glob, dir))) {
+      const parent = posix.basename(posix.dirname(dir));
+      const base = posix.basename(dir);
+      name = parent.startsWith('@') ? parent + '/' + base : base;
+    }
+    if (!name || packages.has(name)) continue;
+    packages.set(name, {
       dir,
       packageJsonPath: member.key,
       exports: parsed.exports,
@@ -1181,10 +1191,9 @@ function resolveWorkspaceEntry(pkg, ctx, isRequire) {
  * Split a bare specifier into its package name and subpath. Scoped packages
  * consume two segments (`@acme/shared/utils` → name `@acme/shared`, subpath
  * `utils`); unscoped packages consume one (`utils/x` → name `utils`, subpath
- * `x`). Returns null for malformed scoped specifiers / trailing slashes.
+ * `x`). Returns null for malformed scoped specifiers.
  */
 function splitWorkspaceSpecifier(specifier) {
-  if (specifier.endsWith('/')) return null;
   const parts = specifier.split('/');
   if (specifier.startsWith('@')) {
     if (parts.length < 2 || parts[1].length === 0) return null;
@@ -1238,10 +1247,12 @@ function resolveWorkspaceImport(specifier, ctx, isRequire = false) {
   if (!ctx.workspacePackages || ctx.workspacePackages.size === 0) return null;
   // Builtins are external even when a workspace package has the same name.
   if (isNodeBuiltinSpecifier(specifier)) return null;
-  const split = splitWorkspaceSpecifier(specifier);
+  const directoryOnly = specifier.endsWith('/');
+  if (directoryOnly && !isRequire) return null;
+  const split = splitWorkspaceSpecifier(directoryOnly ? specifier.replace(/\/+$/, '') : specifier);
   if (!split) return null;
   const pkg = ctx.workspacePackages.get(split.name);
-  if (!pkg) return null;
+  if (!pkg || (directoryOnly && pkg.exports != null)) return null;
   if (split.subpath === '') return resolveWorkspaceEntry(pkg, ctx, isRequire);
 
   if (pkg.exports && typeof pkg.exports === 'object' && !Array.isArray(pkg.exports)) {
@@ -1266,7 +1277,8 @@ function resolveWorkspaceImport(specifier, ctx, isRequire = false) {
     const normalized = posix.normalize(base);
     // Defensive: a subpath containing `..` must not escape the package.
     if (!isWorkspaceTargetContained(pkg.dir, normalized)) continue;
-    const probed = probeWithExtensions(normalized, ctx.fileSet);
+    const target = directoryOnly ? posix.join(normalized, 'index') : normalized;
+    const probed = probeWithExtensions(target, ctx.fileSet);
     if (probed) return probed;
   }
   return null;

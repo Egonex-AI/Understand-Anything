@@ -723,6 +723,49 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     expect(result.output.stats.totalEdges).toBe(2);
   });
 
+  it('accepts a BOM in both root and member workspace package manifests', () => {
+    const r = runFixture({
+      'package.json': '\uFEFF{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '\uFEFF{"name":"@acme/shared","main":"src/index.js"}',
+      'packages/shared/src/index.ts': 'export const value = 1;',
+      'src/index.ts': "import { value } from '@acme/shared';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/src/index.ts']);
+  });
+
+  it('infers names for unnamed npm workspace members including scoped directories', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/shared","packages/@acme/*"]}',
+      'packages/shared/package.json': '{"private":true,"main":"src/index.js"}',
+      'packages/shared/src/index.ts': 'export const value = 1;',
+      'packages/@acme/extra/package.json': '{"private":true,"main":"index.js"}',
+      'packages/@acme/extra/index.js': 'export const value = 2;',
+      'src/shared.ts': "import { value } from 'shared';",
+      'src/extra.ts': "import { value } from '@acme/extra';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/shared.ts']).toEqual(['packages/shared/src/index.ts']);
+    expect(r.output.importMap['src/extra.ts']).toEqual(['packages/@acme/extra/index.js']);
+  });
+
+  it('resolves CommonJS directory slashes without treating them as file probes', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"shared","main":"src/index.js"}',
+      'packages/shared/src/index.js': 'module.exports = 1;',
+      'packages/shared/lib.js': 'module.exports = 2;',
+      'packages/shared/lib/index.js': 'module.exports = 3;',
+      'src/root.cjs': "require('shared/');",
+      'src/lib.cjs': "require('shared/lib/');",
+      'src/esm.mjs': "import 'shared/lib/';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/root.cjs']).toEqual(['packages/shared/src/index.js']);
+    expect(r.output.importMap['src/lib.cjs']).toEqual(['packages/shared/lib/index.js']);
+    expect(r.output.importMap['src/esm.mjs']).toEqual([]);
+  });
+
   it('resolves explicit CommonJS TypeScript workspace imports to the require target', () => {
     const r = runFixture({
       'package.json': '{"workspaces":["packages/*"]}',
