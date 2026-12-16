@@ -1,10 +1,27 @@
-import { SearchEngine } from "@understand-anything/core";
-import type {
-  KnowledgeGraph,
-  GraphNode,
-  GraphEdge,
-  Layer,
-} from "@understand-anything/core";
+import { SearchEngine, type SearchResult } from "@understand-anything/core/search";
+import type { KnowledgeGraph, GraphNode, GraphEdge, Layer, EdgeType } from "@understand-anything/core/types";
+import { collectSourceSnippets, type SourceSnippet } from "./source-snippets.js";
+
+export { formatContextForPrompt, estimateTokens } from "./context-format.js";
+export type { SourceSnippet } from "./source-snippets.js";
+
+export interface ChatContextOptions {
+  maxSeedNodes?: number;
+  maxExpandedNodes?: number;
+  maxTokens?: number;
+  projectRoot?: string;
+  excludeFiles?: ReadonlySet<string>;
+  searchEngine?: SearchEngine;
+}
+
+/** Providers return existing UA node IDs in descending relevance order. */
+export interface ChatRetrievalProvider {
+  retrieve(request: {
+    query: string;
+    limit: number;
+    project: Readonly<KnowledgeGraph["project"]>;
+  }): Promise<readonly string[]> | readonly string[];
+}
 
 export interface ChatContext {
   projectName: string;
@@ -15,133 +32,100 @@ export interface ChatContext {
   relevantEdges: GraphEdge[];
   relevantLayers: Layer[];
   query: string;
+  seedNodeIds?: string[];
+  nodeReasons?: Record<string, string>;
+  snippets?: Record<string, SourceSnippet>;
+  snippetNotes?: Record<string, string>;
+  maxTokens?: number;
+  omittedNeighbors?: number;
 }
 
-/**
- * Build a ChatContext by searching the knowledge graph for nodes relevant
- * to the user's query, expanding 1 hop via edges, and collecting the
- * associated layers.
- */
-export function buildChatContext(
-  graph: KnowledgeGraph,
-  query: string,
-  maxNodes?: number,
+const EDGE_WEIGHTS: Record<EdgeType, number> = {
+  calls: 1, flow_step: 1, contains_flow: 1, reads_from: 1, writes_to: 1,
+  transforms: 1, validates: 1, routes: 1, triggers: 1, publishes: 1,
+  subscribes: 1, middleware: 1, cross_domain: 1,
+  contains: 0.7, implements: 0.7, inherits: 0.7, defines_schema: 0.7,
+  configures: 0.7, serves: 0.7, deploys: 0.7, provisions: 0.7, migrates: 0.7,
+  imports: 0.35, exports: 0.35, depends_on: 0.35, related: 0.35,
+  similar_to: 0.35, documents: 0.35, tested_by: 0.35, cites: 0.35,
+  builds_on: 0.35, exemplifies: 0.35, categorized_under: 0.35,
+  authored_by: 0.35, contradicts: 0.35, instance_of: 0.35,
+  variant_of: 0.35, uses_token: 0.35,
+};
+
+function resolveOptions(input: number | ChatContextOptions = {}): ChatContextOptions & {
+  maxSeedNodes: number; maxExpandedNodes: number; maxTokens: number;
+} {
+  const options = typeof input === "number" ? { maxSeedNodes: input } : input;
+  const resolved = { ...options, maxSeedNodes: options.maxSeedNodes ?? 15,
+    maxExpandedNodes: options.maxExpandedNodes ?? 15, maxTokens: options.maxTokens ?? 3500 };
+  for (const field of ["maxSeedNodes", "maxExpandedNodes", "maxTokens"] as const) {
+    if (!Number.isSafeInteger(resolved[field]) || resolved[field] < 0) throw new RangeError(`${field} must be a non-negative safe integer`);
+  }
+  return resolved;
+}
+
+export function buildChatContext(graph: KnowledgeGraph, query: string, maxNodesOrOptions?: number | ChatContextOptions): ChatContext {
+  const options = resolveOptions(maxNodesOrOptions);
+  const seeds = query.trim() && options.maxSeedNodes > 0
+    ? (options.searchEngine ?? new SearchEngine(graph.nodes)).search(query, { limit: options.maxSeedNodes }) : [];
+  return expandChatContext(graph, query, seeds, options);
+}
+
+export async function buildChatContextWithProvider(
+  graph: KnowledgeGraph, query: string, provider: ChatRetrievalProvider, maxNodesOrOptions?: number | ChatContextOptions,
+): Promise<ChatContext> {
+  const options = resolveOptions(maxNodesOrOptions);
+  const ids = query.trim() && options.maxSeedNodes > 0
+    ? await provider.retrieve({ query: query.trim(), limit: options.maxSeedNodes, project: graph.project }) : [];
+  const known = new Set(graph.nodes.map((node) => node.id));
+  const seeds = [...new Set(ids.filter((id) => known.has(id)))].slice(0, options.maxSeedNodes)
+    .map((nodeId, rank) => ({ nodeId, score: 1 - 1 / (rank + 1) }));
+  return expandChatContext(graph, query, seeds, options);
+}
+
+function expandChatContext(
+  graph: KnowledgeGraph, query: string, results: SearchResult[], options: ReturnType<typeof resolveOptions>,
 ): ChatContext {
-  const limit = maxNodes ?? 15;
-
-  // 1. Use SearchEngine to find relevant nodes
-  const engine = new SearchEngine(graph.nodes);
-  const searchResults = engine.search(query, { limit });
-
-  // Build a set of matched node IDs
-  const matchedIds = new Set(searchResults.map((r) => r.nodeId));
-
-  // 2. Expand to connected nodes (1 hop via edges)
-  const expandedIds = new Set(matchedIds);
+  const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]));
+  const seeds = results.filter((result) => nodeMap.has(result.nodeId));
+  const seedRelevance = new Map(seeds.map((result) => [result.nodeId, 1 - result.score]));
+  const degree = new Map<string, number>();
   for (const edge of graph.edges) {
-    if (matchedIds.has(edge.source)) {
-      expandedIds.add(edge.target);
-    }
-    if (matchedIds.has(edge.target)) {
-      expandedIds.add(edge.source);
+    degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1);
+    degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
+  }
+  const candidates = new Map<string, { score: number; reasons: Set<string> }>();
+  for (const edge of graph.edges) {
+    for (const [seed, neighbor, relation] of [
+      [edge.source, edge.target, "from"], [edge.target, edge.source, "to"],
+    ]) {
+      if (!seedRelevance.has(seed) || seedRelevance.has(neighbor) || !nodeMap.has(neighbor)) continue;
+      const contribution = seedRelevance.get(seed)! * EDGE_WEIGHTS[edge.type] * (edge.weight ?? 0.5)
+        / Math.sqrt(Math.max(1, degree.get(neighbor) ?? 0));
+      if (contribution <= 0) continue;
+      const candidate = candidates.get(neighbor) ?? { score: 0, reasons: new Set<string>() };
+      candidate.score += contribution;
+      candidate.reasons.add(`${edge.type} ${relation} ${nodeMap.get(seed)!.name}`);
+      candidates.set(neighbor, candidate);
     }
   }
-
-  // Collect the actual node objects
-  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
-  const relevantNodes: GraphNode[] = [];
-  for (const id of expandedIds) {
-    const node = nodeMap.get(id);
-    if (node) {
-      relevantNodes.push(node);
-    }
-  }
-
-  // 3. Collect edges where both endpoints are in the relevant set
-  const relevantEdges = graph.edges.filter(
-    (e) => expandedIds.has(e.source) && expandedIds.has(e.target),
-  );
-
-  // 4. Find layers containing any relevant node
-  const relevantLayers = graph.layers.filter((layer) =>
-    layer.nodeIds.some((id) => expandedIds.has(id)),
-  );
-
+  const neighbors = [...candidates].sort(([a, left], [b, right]) => right.score - left.score || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, options.maxExpandedNodes);
+  const seedNodeIds = seeds.map((seed) => seed.nodeId);
+  const ids = new Set([...seedNodeIds, ...neighbors.map(([id]) => id)]);
+  const nodeReasons: Record<string, string> = Object.create(null);
+  for (const seed of seeds) nodeReasons[seed.nodeId] = `seed${seed.matchedFields?.length ? `: ${seed.matchedFields.join(", ")}` : ""}`;
+  for (const [id, candidate] of neighbors) nodeReasons[id] = `neighbor: ${[...candidate.reasons].sort().slice(0, 3).join("; ")}`;
+  const source = options.projectRoot
+    ? collectSourceSnippets(seedNodeIds.map((id) => nodeMap.get(id)!), options.projectRoot, options.excludeFiles) : undefined;
   return {
-    projectName: graph.project.name,
-    projectDescription: graph.project.description,
-    languages: graph.project.languages,
-    frameworks: graph.project.frameworks,
-    relevantNodes,
-    relevantEdges,
-    relevantLayers,
-    query,
+    projectName: graph.project.name, projectDescription: graph.project.description,
+    languages: graph.project.languages, frameworks: graph.project.frameworks,
+    relevantNodes: [...ids].map((id) => nodeMap.get(id)!),
+    relevantEdges: graph.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)),
+    relevantLayers: graph.layers.filter((layer) => layer.nodeIds.some((id) => ids.has(id))),
+    query, seedNodeIds, nodeReasons, snippets: source?.snippets, snippetNotes: source?.notes,
+    maxTokens: options.maxTokens, omittedNeighbors: candidates.size - neighbors.length,
   };
-}
-
-/**
- * Format the ChatContext as a readable markdown string for LLM consumption.
- */
-export function formatContextForPrompt(context: ChatContext): string {
-  const lines: string[] = [];
-
-  // Project header
-  lines.push(`# Project: ${context.projectName}`);
-  lines.push("");
-  lines.push(context.projectDescription);
-  lines.push("");
-  lines.push(`**Languages:** ${context.languages.join(", ")}`);
-  lines.push(`**Frameworks:** ${context.frameworks.join(", ")}`);
-  lines.push("");
-
-  // Layers section
-  if (context.relevantLayers.length > 0) {
-    lines.push("## Relevant Layers");
-    lines.push("");
-    for (const layer of context.relevantLayers) {
-      lines.push(`### ${layer.name}`);
-      lines.push(layer.description);
-      lines.push("");
-    }
-  }
-
-  // Nodes section
-  if (context.relevantNodes.length > 0) {
-    lines.push("## Code Components");
-    lines.push("");
-    for (const node of context.relevantNodes) {
-      lines.push(`### ${node.name} (${node.type})`);
-      if (node.filePath) {
-        lines.push(`- **File:** ${node.filePath}`);
-      }
-      lines.push(`- **Complexity:** ${node.complexity}`);
-      lines.push(`- **Summary:** ${node.summary}`);
-      if (node.tags.length > 0) {
-        lines.push(`- **Tags:** ${node.tags.join(", ")}`);
-      }
-      if (node.languageNotes) {
-        lines.push(`- **Language Notes:** ${node.languageNotes}`);
-      }
-      lines.push("");
-    }
-  }
-
-  // Edges/relationships section
-  if (context.relevantEdges.length > 0) {
-    const nodeMap = new Map(context.relevantNodes.map((n) => [n.id, n]));
-    lines.push("## Relationships");
-    lines.push("");
-    for (const edge of context.relevantEdges) {
-      const sourceName = nodeMap.get(edge.source)?.name ?? edge.source;
-      const targetName = nodeMap.get(edge.target)?.name ?? edge.target;
-      let line = `- ${sourceName} --[${edge.type}]--> ${targetName}`;
-      if (edge.description) {
-        line += `: ${edge.description}`;
-      }
-      lines.push(line);
-    }
-    lines.push("");
-  }
-
-  return lines.join("\n");
 }
