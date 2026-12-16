@@ -686,14 +686,14 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
   // Build the fixture tree and derive the input file list from it, so every
   // fixture keeps its manifests (package.json / pnpm-workspace.yaml) in the
   // inventory — the workspace loader only consults scanned files.
-  function runFixture(tree) {
+  function runFixture(tree, extraNodeArgs = []) {
     projectRoot = setupTree(tree);
     const files = Object.keys(tree).map(path => ({
       path,
       language: path.endsWith('.json') ? 'json' : (path.endsWith('.yaml') ? 'yaml' : 'typescript'),
       fileCategory: path.endsWith('.json') || path.endsWith('.yaml') ? 'config' : 'code',
     }));
-    return runScript(projectRoot, { projectRoot, files });
+    return runScript(projectRoot, { projectRoot, files }, extraNodeArgs);
   }
 
   it('resolves a workspace package name to its source entry point', () => {
@@ -721,6 +721,60 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     // The bare `react` specifier stays external: totalEdges only counts the
     // relative control edge plus the workspace edge.
     expect(result.output.stats.totalEdges).toBe(2);
+  });
+
+  it('resolves explicit CommonJS TypeScript workspace imports to the require target', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'tsconfig.json': '{"compilerOptions":{"module":"commonjs"}}',
+      'esm/tsconfig.json': '{"compilerOptions":{"module":"esnext"}}',
+      'packages/shared/package.json': '{"name":"@acme/shared","exports":{"import":"./src/esm.ts","require":"./src/cjs.ts"}}',
+      'packages/shared/src/esm.ts': 'export const value = 1;',
+      'packages/shared/src/cjs.ts': 'export const value = 2;',
+      'src/index.ts': "import { value } from '@acme/shared';",
+      'esm/index.ts': "import { value } from '@acme/shared';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/src/cjs.ts']);
+    expect(r.output.importMap['esm/index.ts']).toEqual(['packages/shared/src/esm.ts']);
+  });
+
+  it('uses a runtime default before a nested type-only workspace target', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"@acme/shared","exports":{"node":{"types":"./node.d.ts"},"default":"./runtime.ts"}}',
+      'packages/shared/node.d.ts': 'export declare const value: number;',
+      'packages/shared/runtime.ts': 'export const value = 2;',
+      'src/index.ts': "import { value } from '@acme/shared';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/runtime.ts']);
+  });
+
+  it('reads only manifests selected by the root workspace declaration', () => {
+    const hook = [
+      "import fs from 'node:fs/promises';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      "import { basename, dirname } from 'node:path';",
+      'const original = fs.readFile;',
+      'fs.readFile = function(path, ...args) {',
+      "  if (typeof path === 'string' && basename(path) === 'package.json' && basename(dirname(path)) === 'outside') {",
+      "    process.stderr.write('unexpected non-member manifest read\\n');",
+      '  }',
+      '  return original.call(this, path, ...args);',
+      '};',
+      'syncBuiltinESMExports();',
+    ].join('\n');
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"@acme/shared","main":"src/index.ts"}',
+      'packages/shared/src/index.ts': 'export const value = 1;',
+      'fixtures/outside/package.json': '{"name":"outside"}',
+      'src/index.ts': "import { value } from '@acme/shared';",
+    }, ['--import', 'data:text/javascript;base64,' + Buffer.from(hook).toString('base64')]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/src/index.ts']);
+    expect(r.stderr).not.toContain('unexpected non-member manifest read');
   });
 
   it('keeps a quoted brace glob together in a pnpm flow sequence', () => {

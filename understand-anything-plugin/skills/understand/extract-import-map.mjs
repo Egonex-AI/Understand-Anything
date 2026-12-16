@@ -212,7 +212,10 @@ function parseTsConfigText(raw, filename) {
       }
     }
   }
-  return { baseUrl, paths };
+  const moduleKind = typeof compilerOptions.module === 'string'
+    ? compilerOptions.module.toLowerCase()
+    : undefined;
+  return { baseUrl, paths, moduleKind };
 }
 
 /**
@@ -623,7 +626,8 @@ async function loadWorkspacePackages(projectRoot, files) {
   const packages = new Map();
   const warnings = [];
   const failures = [];
-  const candidates = [];
+  const rootCandidates = [];
+  const memberCandidates = [];
   for (const f of files) {
     const p = toPosix(f.path);
     const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
@@ -637,23 +641,21 @@ async function loadWorkspacePackages(projectRoot, files) {
     }
     const absPath = join(projectRoot, p);
     if (!existsSync(absPath)) continue;
-    candidates.push({ key: p, absPath });
+    (dirOf(p) === '' ? rootCandidates : memberCandidates).push({ key: p, absPath });
   }
 
-  const reads = await readFilesParallel(candidates);
+  const reads = await readFilesParallel(rootCandidates);
   // Root workspace configuration is parsed before any member manifest: the
   // include globs it declares decide which member manifest failures are
   // actionable (see the matcher loop below).
   const rootPnpmManifests = [];
-  const memberManifests = [];
   let rootManifest = null;
   for (const read of reads) {
     const p = read.key;
     const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
     const isRootPackageJson = base === 'package.json' && dirOf(p) === '';
     if (!isRootPackageJson) {
-      if (base === 'package.json') memberManifests.push(read);
-      else rootPnpmManifests.push(read);
+      rootPnpmManifests.push(read);
       continue;
     }
     if (read.err) {
@@ -767,15 +769,17 @@ async function loadWorkspacePackages(projectRoot, files) {
     return { packages, warnings, failures };
   }
 
-  // Only member manifests selected by the include globs can affect
-  // resolution, so only those are parsed and only their read/parse failures
-  // are reported. An unrelated broken package.json (vendored fixtures,
-  // generated examples, ...) must not abort the incremental pipeline, which
-  // treats extraction failures as fatal (#748 review).
+  const selected = memberCandidates.filter(member => {
+    const dir = dirOf(member.key);
+    return includeGlobs.some(glob => matchWorkspaceGlob(glob, dir))
+      && !excludeGlobs.some(glob => matchWorkspaceGlob(glob, dir));
+  });
+  const memberManifests = [];
+  for (let i = 0; i < selected.length; i += 24) {
+    memberManifests.push(...await readFilesParallel(selected.slice(i, i + 24)));
+  }
   for (const member of memberManifests) {
     const dir = dirOf(member.key);
-    if (!includeGlobs.some(glob => matchWorkspaceGlob(glob, dir))) continue;
-    if (excludeGlobs.some(glob => matchWorkspaceGlob(glob, dir))) continue;
     if (member.err) {
       failures.push({
         path: member.key,
@@ -1073,23 +1077,29 @@ const WORKSPACE_REQUIRE_CONDITIONS = {
  * works.
  */
 function workspaceExportTargets(value, conditions) {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) {
-    return value.flatMap(entry => workspaceExportTargets(entry, conditions));
+  const runtime = [];
+  const fallback = [];
+  function visit(target, fallbackOnly = false) {
+    if (typeof target === 'string') {
+      (fallbackOnly ? fallback : runtime).push(target);
+      return;
+    }
+    if (Array.isArray(target)) {
+      for (const entry of target) visit(entry, fallbackOnly);
+      return;
+    }
+    if (!target || typeof target !== 'object') return;
+    const keys = Object.keys(target);
+    if (keys.includes('source')) visit(target.source, fallbackOnly);
+    for (const key of keys) {
+      if (conditions.runtime.has(key)) visit(target[key], fallbackOnly);
+    }
+    for (const key of keys) {
+      if (conditions.fallback.has(key)) visit(target[key], true);
+    }
   }
-  if (!value || typeof value !== 'object') return [];
-  const keys = Object.keys(value);
-  const out = [];
-  if (keys.includes('source')) out.push(...workspaceExportTargets(value.source, conditions));
-  for (const key of keys) {
-    if (key === 'source' || !conditions.runtime.has(key)) continue;
-    out.push(...workspaceExportTargets(value[key], conditions));
-  }
-  for (const key of keys) {
-    if (!conditions.fallback.has(key)) continue;
-    out.push(...workspaceExportTargets(value[key], conditions));
-  }
-  return out;
+  visit(value);
+  return [...runtime, ...fallback];
 }
 
 /** Whether a candidate stays inside a package directory ('' = pnpm workspace root). */
@@ -1293,8 +1303,8 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false) {
   // Without the walk-up, a root tsconfig would either swallow aliases that
   // belong to a sub-package or fail to apply sub-package-defined aliases.
   const tsConfigDir = findNearestConfigDir(importerDir, ctx.tsConfigs);
-  if (tsConfigDir !== undefined) {
-    const tsConfig = ctx.tsConfigs.get(tsConfigDir);
+  const tsConfig = tsConfigDir === undefined ? undefined : ctx.tsConfigs.get(tsConfigDir);
+  if (tsConfig) {
     const { baseUrl, paths } = tsConfig;
     if (paths && paths.size > 0) {
       for (const [alias, targets] of paths) {
@@ -1333,7 +1343,9 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false) {
   // Workspace monorepo packages: a bare specifier is not external when the
   // root manifest declares it as a workspace member. Consult the workspace
   // index before giving up; non-workspace bare specifiers still return null.
-  const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire);
+  const commonJsTs = /[.]cts$/i.test(file.path)
+    || (/[.]tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs');
+  const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire || commonJsTs);
   if (workspaceResolved) return workspaceResolved;
 
   // Bare specifier with no leading `./`, no alias match -> external package.
