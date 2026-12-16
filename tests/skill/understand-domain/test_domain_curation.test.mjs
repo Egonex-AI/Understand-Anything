@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -248,6 +248,26 @@ describe('domain curation CLI and publication', () => {
     expect(run(ua, 'recover').status).toBe(1);
     expect(snapshot(ua)).toEqual(beforeRecovery);
     expect(existsSync(join(ua, '.domain-curation-transaction/transaction.json'))).toBe(true);
+  });
+
+  it('retains a recoverable transaction after an actual filesystem publication failure', () => {
+    const { ua } = project();
+    initialize(ua);
+    const store = readStore(ua);
+    const edited = generated();
+    node(edited, 'domain:checkout').summary = 'Human content survives failed publication';
+    const state = captureGraph(store.state, edited);
+    stageTransaction(ua, store.original, state);
+    const history = join(ua, '.domain-curation-history');
+    renameSync(history, join(ua, 'saved-history'));
+    writeFileSync(history, 'Existing unrelated file');
+    expect(run(ua, 'recover').status).toBe(1);
+    expect(read(ua, 'domain-graph.json')).toEqual(state.published);
+    expect(existsSync(join(ua, '.domain-curation-transaction/transaction.json'))).toBe(true);
+    renameSync(history, join(ua, 'saved-unrelated-file'));
+    expect(run(ua, 'recover').status).toBe(0);
+    expect(readStore(ua).state).toEqual(state);
+    expect(readFileSync(join(ua, 'saved-unrelated-file'), 'utf8')).toBe('Existing unrelated file');
   });
 
   it('resolves --root and the legacy data directory from an unrelated working directory', () => {
