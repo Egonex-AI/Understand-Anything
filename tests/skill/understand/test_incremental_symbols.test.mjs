@@ -236,3 +236,125 @@ describe('incremental symbol matching', () => {
     expect(result.missing[0].status).toBe('unknown');
   });
 });
+
+describe('overload groups bound by one graph node (#822)', () => {
+  const path = 'src/Foo.cs';
+  const fileNode = { id: `file:${path}`, type: 'file', name: 'Foo.cs', filePath: path };
+  // Analyzers typically emit one file-owned node per overloaded name.
+  const fileOwned = nodes => ({
+    filePath: path,
+    nodes: [fileNode, ...nodes],
+    edges: nodes.map(item => ({ source: fileNode.id, target: item.id, type: 'contains' })),
+  });
+  const run = (lineRange, id = `function:${path}:Run`) => ({ id, type: 'function', name: 'Run', filePath: path, lineRange });
+  const csharp = (...members) => parser.analyzeFileStrict(path,
+    `public class Foo\n{\n${members.map(member => `    public void ${member}\n    {\n    }\n`).join('\n')}}\n`);
+  const overloads = () => csharp('Run(int id)', 'Run(string key)');
+  const check = (oldNodes, newNodes, after = csharp('Run(int id)', 'Run(string key)', 'Extra()')) =>
+    compareFileSymbols(fileOwned(oldNodes), fileOwned(newNodes), overloads(), after);
+
+  it('parses C# overloads as one owned source identity', () => {
+    const before = overloads();
+    expect(before.status).toBe('succeeded');
+    expect(before.symbolEvidence?.version).toBe(2);
+    expect(before.structure.functions.map(fn => fn.name)).toEqual(['Run', 'Run']);
+  });
+
+  it('preserves an unchanged node when the overloads are still declared', () => {
+    expect(check([run([3, 5])], [run([3, 5])]).missing).toEqual([]);
+  });
+
+  it('preserves a node whose line range spans every overload', () => {
+    expect(check([run([3, 9])], [run([3, 13])]).missing).toEqual([]);
+  });
+
+  it('preserves the group when only some overloads remain', () => {
+    expect(check([run([3, 5])], [run([3, 5])], csharp('Run(int id)', 'Extra()')).missing).toEqual([]);
+  });
+
+  it('preserves a single declaration when it becomes an overload group', () => {
+    const result = compareFileSymbols(fileOwned([run([3, 5])]), fileOwned([run([3, 9])]),
+      csharp('Run(int id)'), overloads());
+    expect(result.missing).toEqual([]);
+  });
+
+  it.each(['previous', 'current'])('does not ignore a competing ambiguous %s graph node', side => {
+    const evidence = parser.analyzeFileStrict(path,
+      'class Foo { public void Run(int id) {} public void Run(string key) {} }\n'
+      + 'class Bar { public void Run() {} }\n');
+    expect(evidence.status).toBe('succeeded');
+    const qualified = { ...run([1, 1], `function:${path}:Foo.Run`), name: 'Foo.Run' };
+    const ambiguous = run(undefined, 'function:unqualified');
+    const previous = fileOwned(side === 'previous' ? [qualified, ambiguous] : [qualified]);
+    const current = fileOwned(side === 'current' ? [{ ...qualified, id: 'function:renamed' }, ambiguous]
+      : [{ ...qualified, id: 'function:renamed' }]);
+    const result = compareFileSymbols(previous, current, evidence, evidence);
+    expect(result.missing).toContainEqual(expect.objectContaining({ id: qualified.id, status: 'unknown' }));
+    expect(result.replacements).toEqual([]);
+  });
+
+  it('does not bind a uniquely named old group to an ambiguous new node', () => {
+    const after = parser.analyzeFileStrict(path,
+      'class Foo { public void Run(int id) {} public void Run(string key) {} }\n'
+      + 'class Bar { public void Run() {} }\n');
+    const result = check([run(undefined)], [run(undefined)], after);
+    expect(result.missing).toEqual([expect.objectContaining({ status: 'unknown' })]);
+  });
+
+  it.each([
+    ['src/Foo.java', 'class Foo { void run(int id) {} void run(String key) {} }',
+      'class Foo { void run(int id) {} void run(String key) {} void extra() {} }', 'Foo.run'],
+    ['src/overloads.ts', 'function run(id: number): number;\nfunction run(id: string): string;\nfunction run(id: any) { return id; }',
+      'function run(id: number): number;\nfunction run(id: string): string;\nfunction run(id: any) { return id; }\nfunction extra() {}', 'run'],
+  ])('preserves an owned overload group parsed from %s', (filePath, before, after, name) => {
+    const old = { id: `function:${filePath}:${name}`, name, filePath, type: 'function' };
+    const next = { ...old, id: `${old.id}:new` };
+    const base = parser.analyzeFileStrict(filePath, before);
+    const head = parser.analyzeFileStrict(filePath, after);
+    expect(base.status).toBe('succeeded');
+    expect(head.status).toBe('succeeded');
+    const result = compareFileSymbols({ filePath, nodes: [old], edges: [] },
+      { filePath, nodes: [next], edges: [] }, base, head);
+    expect(result.missing).toEqual([]);
+    expect(result.replacements).toEqual([{ oldId: old.id, newId: next.id }]);
+  });
+
+  it('does not treat same-name methods from different classes as one overload group', () => {
+    const before = parser.analyzeFileStrict(path,
+      'class Foo { public void Run(int id) {} } class Bar { public void Run(string key) {} }');
+    const result = compareFileSymbols(fileOwned([run(undefined)]), fileOwned([run(undefined)]), before, before);
+    expect(result.missing).toEqual([expect.objectContaining({ status: 'unknown' })]);
+  });
+
+  it('does not accept a group when the current source fails strict parsing', () => {
+    const broken = parser.analyzeFileStrict(path, 'public class Foo { public void Run(');
+    expect(broken.status).toBe('failed');
+    expect(check([run(undefined)], [run(undefined)], broken).missing)
+      .toEqual([expect.objectContaining({ status: 'unknown' })]);
+  });
+
+  it('reports a replacement when the group node changes ID', () => {
+    const result = check([run([3, 5])], [run([3, 5], `function:${path}:Foo.Run`)]);
+    expect(result.missing).toEqual([]);
+    expect(result.replacements).toEqual([{ oldId: `function:${path}:Run`, newId: `function:${path}:Foo.Run` }]);
+  });
+
+  it('stays unknown when every overload was removed', () => {
+    const result = check([run([3, 5])], [], csharp('Extra()'));
+    expect(result.missing).toEqual([expect.objectContaining({ status: 'unknown' })]);
+  });
+
+  it('stays unknown when the new graph has no node for the group', () => {
+    expect(check([run([3, 5])], []).missing).toEqual([expect.objectContaining({ status: 'unknown' })]);
+  });
+
+  it('stays unknown when two new nodes compete for the group', () => {
+    const result = check([run([3, 5])], [run([3, 5], 'function:a'), run([7, 9], 'function:b')]);
+    expect(result.missing).toEqual([expect.objectContaining({ status: 'unknown' })]);
+  });
+
+  it('stays unknown when two old nodes compete for the group', () => {
+    const result = check([run([3, 5], 'function:a'), run([7, 9], 'function:b')], [run([3, 5])]);
+    expect(result.missing.map(entry => entry.status)).toEqual(['unknown', 'unknown']);
+  });
+});

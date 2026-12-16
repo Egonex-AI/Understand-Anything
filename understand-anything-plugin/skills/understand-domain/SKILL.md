@@ -153,11 +153,50 @@ The preprocessing script does NOT produce a domain graph — it produces **raw m
 
 ### Phase 5: Validate and Save
 
-1. Read the domain analysis output
-2. Validate using the standard graph validation pipeline (the schema now supports domain/flow/step types)
-3. If validation fails, log warnings but save what's valid (error tolerance)
-4. Save to `$UA_DIR/domain-graph.json`
-5. Clean up `$UA_DIR/intermediate/domain-analysis.json` and `$UA_DIR/intermediate/domain-context.json`
+1. Keep the generated candidate at `$UA_DIR/intermediate/domain-analysis.json`. The publication helper imports the core schema from `$PLUGIN_ROOT/packages/core/dist/schema.js`. If the build is absent, install the plugin's locked dependencies and build core before proceeding:
+   ```bash
+   cd "$PLUGIN_ROOT"
+   pnpm install --frozen-lockfile
+   pnpm --filter @understand-anything/core build
+   ```
+2. Publish through the bundled helper:
+   ```bash
+   node "$PLUGIN_ROOT/skills/understand-domain/domain-curation.mjs" apply \
+     --dir "$UA_DIR" --root "$PROJECT_ROOT" \
+     --input "$UA_DIR/intermediate/domain-analysis.json" \
+     --note "capture before /understand-domain"
+   ```
+   The helper validates the candidate and the current saved files using the core schema, checks hierarchy and reference integrity, captures pending manual edits, and merges them with the candidate. Only the helper writes `domain-graph.json`, `domain-graph.generated.json`, and `domain-curated.json`. Keep the live graph intact until this command succeeds.
+3. If the command fails, stop publication and keep the candidate and all existing files. Correct the reported input or reference problem before retrying. A pending transaction requires the recovery procedure below. Do not continue to cleanup or dashboard launch after failure.
+4. Report the successful result, including:
+   - `adoptedLegacy`: an existing graph had no generated baseline. Its complete contents are protected as curated analysis, including existing project metadata. The fresh generated baseline is saved separately for review.
+   - `possibleDuplicates`: generated flows or domains may describe a curated node under another ID. Keep both until a person reconciles their identities.
+   - `needsReview`: a protected code location is missing, outside the project, or beyond the current file length. Preserve the node and its `needs-review` tag.
+   - `backup`: a durable transaction record containing the exact previous and newly published files.
+5. After successful publication, clean up `$UA_DIR/intermediate/domain-analysis.json` and `$UA_DIR/intermediate/domain-context.json`.
+
+### Curated analysis (manual deep dives)
+
+Manual improvements are stored in `$UA_DIR/domain-curated.json` together with the generated baseline, the last published graph, field edits, deletions, and ownership information:
+
+- After editing `domain-graph.json`, run `node "$PLUGIN_ROOT/skills/understand-domain/domain-curation.mjs" capture --dir "$UA_DIR" --root "$PROJECT_ROOT" --note "<what changed>"`. Phase 5 also captures pending edits automatically. The first capture can adopt a graph without a baseline.
+- A capture records changes since the last published graph. Repeated captures leave generated fields under generator control. Curated fields, nested metadata, removed fields, deleted nodes, and deleted edges survive later regenerations. Restoring an edited value to the current generated baseline releases that edit.
+- List fields retain manual additions, removals, and ordering while accepting new generated items. Removal records survive a generator temporarily omitting an item.
+- Editing a flow or its step membership protects its full ordered step list and step contents. Editing an individual step protects its parent flow, domain, and connecting edges. Curated edges retain their endpoints. Generation cannot silently discard these references.
+- `node "$PLUGIN_ROOT/skills/understand-domain/domain-curation.mjs" status --dir "$UA_DIR"` reports ownership and whether the live graph matches the last publication. Repeating `apply` without a candidate is a no-op when it is already published; new generated output must use `--input`.
+- Commit `domain-graph.json`, `domain-graph.generated.json`, and `domain-curated.json` together. The baseline copy must match the baseline stored in curated state. Keep `.domain-curation-history/` while its backups are needed; the helper does not automatically delete history.
+
+### Interrupted publication
+
+The helper stages all three files in `.domain-curation-transaction/`, writes each through a synced temporary file and rename, and publishes `domain-graph.json` last. Dashboard and viewer readers consume this complete graph file and see either the previous graph or the new graph. Commands that require the full curation state refuse to run while a transaction is pending.
+
+After the original publication process has stopped, complete a pending transaction with:
+
+```bash
+node "$PLUGIN_ROOT/skills/understand-domain/domain-curation.mjs" recover --dir "$UA_DIR"
+```
+
+Recovery accepts files matching the recorded previous or next contents. If a person has edited a file since staging, recovery stops and preserves that edit and the transaction record. Preserve and reconcile the edit before retrying recovery. A successful transaction moves into `.domain-curation-history/` with its complete before and after contents. Corrupt JSON, unsupported state versions, and inconsistent baselines require repair of the saved files; they are never treated as absent curation.
 
 ### Phase 6: Launch Dashboard
 

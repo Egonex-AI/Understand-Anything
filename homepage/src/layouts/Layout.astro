@@ -28,6 +28,29 @@ const {
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>{title}</title>
+    <script is:inline>
+      // Remembers which campaign link or website brought the visitor (first-party cookie, 30 days) so that
+      // Understand Anything Cloud can record it if they sign up. Same rules as the app: the first visit is
+      // kept, except that a visit with campaign parameters replaces one that only had a referring site.
+      (function () {
+        try {
+          var m = document.cookie.match(/(?:^|; )ua_src=([^;]*)/);
+          var prev = m ? new URLSearchParams(decodeURIComponent(m[1])) : null;
+          var q = new URLSearchParams(location.search);
+          var keys = [['utm_source', 's'], ['utm_medium', 'm'], ['utm_campaign', 'c'], ['utm_content', 'ct'], ['utm_term', 't']];
+          var utm = keys.filter(function (k) { return q.get(k[0]); });
+          var ref = '';
+          try { var h = new URL(document.referrer).hostname; if (h && h !== location.hostname) ref = h; } catch (e) {}
+          if (prev && (keys.some(function (k) { return prev.get(k[1]); }) || !utm.length)) return;
+          if (!utm.length && !ref) return;
+          var v = new URLSearchParams();
+          utm.forEach(function (k) { v.set(k[1], q.get(k[0]).slice(0, 100)); });
+          if (ref) v.set('r', ref.slice(0, 100));
+          v.set('l', location.pathname.slice(0, 100));
+          document.cookie = 'ua_src=' + encodeURIComponent(v.toString()) + '; Max-Age=2592000; Path=/; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <slot />
