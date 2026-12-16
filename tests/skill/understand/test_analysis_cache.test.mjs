@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AnalysisRuntime } from '../../../understand-anything-plugin/scripts/lib/analysis-runtime.mjs';
@@ -152,11 +152,11 @@ describe('shared analysis cache', { timeout: 30_000 }, () => {
     expect(partial.status, partial.stderr).toBe(0);
     expect(JSON.parse(partial.stdout)).toEqual({ partCount: 1, parts: [outputPath], failures });
     expect(JSON.parse(readFileSync(outputPath, 'utf8')).nodes).toHaveLength(1);
-    rmSync(outputPath);
     const allFailures = [...failures, { stage: 'file-analysis', filePath: 'a.ts', message: 'Semantic analysis interrupted' }];
     writeFileSync(annotationsPath, JSON.stringify({ nodes: [], edges: [], failures: allFailures }));
     const failed = run();
     expect(failed.status, failed.stderr).toBe(0);
     expect(JSON.parse(failed.stdout)).toEqual({ partCount: 0, parts: [], failures: allFailures });
+    expect(existsSync(outputPath)).toBe(false);
   });
 });

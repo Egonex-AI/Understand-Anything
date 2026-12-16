@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { resolveUaDir } from '../../packages/core/dist/index.js';
 import { materializeAnalysis } from '../../scripts/lib/materialize-analysis.mjs';
@@ -21,12 +21,31 @@ if (extraction.runId !== undefined) {
 const result = materializeAnalysis(projectRoot, extraction, JSON.parse(readFileSync(annotationsPath, 'utf8')));
 const partCount = result.failures.length > 0 && result.nodes.length === 0 && result.edges.length === 0
   ? 0 : Math.max(1, Math.ceil(result.nodes.length / 60), Math.ceil(result.edges.length / 120));
+const directory = dirname(outputPath);
+const outputName = basename(outputPath);
+const stem = outputName.slice(0, -5);
+const receiptName = `${stem}.complete.json`;
+const partPrefix = `${stem}-part-`;
+const names = readdirSync(directory);
+const previous = [
+  ...names.filter(name => name === receiptName),
+  ...names.filter(name => name === outputName || (name.startsWith(partPrefix) && /^[1-9]\d*\.json$/.test(name.slice(partPrefix.length)))),
+];
+for (const name of previous) {
+  if (!lstatSync(join(directory, name)).isFile()) throw new Error(`Existing batch output must be a regular file: ${name}`);
+}
+const replacement = mkdtempSync(join(directory, `.${stem}-replacement-`));
 const parts = [];
 for (let index = 0; index < partCount; index++) {
   const path = partCount === 1 ? outputPath : `${outputPath.slice(0, -5)}-part-${index + 1}.json`;
-  const temporary = `${path}.pending-${process.pid}`;
-  writeFileSync(temporary, JSON.stringify({ nodes: result.nodes.slice(index * 60, (index + 1) * 60), edges: result.edges.slice(index * 120, (index + 1) * 120) }, null, 2));
-  renameSync(temporary, path);
+  writeFileSync(join(replacement, basename(path)), JSON.stringify({ nodes: result.nodes.slice(index * 60, (index + 1) * 60), edges: result.edges.slice(index * 120, (index + 1) * 120) }, null, 2), { flag: 'wx' });
   parts.push(path);
 }
+if (previous.length) {
+  const archive = join(replacement, 'previous');
+  mkdirSync(archive);
+  for (const name of previous) renameSync(join(directory, name), join(archive, name));
+}
+for (const path of parts) renameSync(join(replacement, basename(path)), path);
+if (previous.length === 0) rmdirSync(replacement);
 console.log(JSON.stringify({ partCount, parts, failures: result.failures }));

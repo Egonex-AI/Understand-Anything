@@ -348,6 +348,8 @@ node "<SKILL_DIR>/materialize-batch.mjs" "$PROJECT_ROOT" "$STRUCTURE_PATH" \
 
 The helper checks source fingerprints and prepared-run identity, validates nodes and edges, writes complete batch parts, and prints `{partCount, parts, failures}`. Use that part count for the full-analysis completion command; it is zero when every file failed and no output is produced. A non-zero helper exit stops batch completion. Nonempty failure records require the partial-completion protocol. The helper performs output splitting; do not transcribe its complete output through the model.
 
+On a retry, the helper stages all new parts, archives this batch's previous outputs and completion receipt under a hidden replacement directory, and installs the current output set. Run the completion command again after each successful materialization. Other batches retain their outputs and receipts.
+
 ## Materialized Output Format
 
 The helper produces complete GraphFragment files in this format:
