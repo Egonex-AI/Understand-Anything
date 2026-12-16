@@ -11,6 +11,21 @@ const makeNode = (overrides: Partial<GraphNode> & { id: string; name: string }):
   ...overrides,
 });
 
+describe("design metadata and exact IDs", () => {
+  it("retrieves token values and component metadata with field evidence", () => {
+    const engine = new SearchEngine([
+      makeNode({ id: "token:brand", name: "Brand", type: "token", figmaMeta: { tokenKind: "color", tokenValue: "#AC15EF" } }),
+      makeNode({ id: "component:button", name: "Button", type: "component", figmaMeta: { componentKey: "libraryPrimaryButton", prototypeTargets: ["checkoutScreen"] } }),
+    ]);
+    for (const [query, id] of [["AC15EF", "token:brand"], ["color", "token:brand"], ["libraryPrimaryButton", "component:button"], ["checkoutScreen", "component:button"]]) {
+      const [result] = engine.search(query);
+      expect(result.nodeId).toBe(id);
+      expect(result.matchedFields).toContain("figmaMeta");
+    }
+    expect(engine.search("token:brand")[0]).toMatchObject({ nodeId: "token:brand", score: 0 });
+  });
+});
+
 const sampleNodes: GraphNode[] = [
   makeNode({
     id: "auth-ctrl",
