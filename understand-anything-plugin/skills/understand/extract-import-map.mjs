@@ -459,6 +459,30 @@ function stripYamlQuotes(value) {
   return value;
 }
 
+function splitYamlFlowItems(value) {
+  const items = [];
+  let quote = null;
+  let start = 0;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (quote === '"' && ch === '\\') {
+      i++;
+    } else if (quote === "'" && ch === "'" && value[i + 1] === "'") {
+      i++;
+    } else if (quote === ch) {
+      quote = null;
+    } else if (!quote && (ch === "'" || ch === '"') && value.slice(start, i).trim() === '') {
+      quote = ch;
+    } else if (!quote && ch === ',') {
+      items.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (quote) return null;
+  items.push(value.slice(start));
+  return items;
+}
+
 /**
  * Parse the `packages` glob list out of a pnpm-workspace.yaml manifest.
  *
@@ -493,7 +517,9 @@ function parsePnpmWorkspaceGlobs(raw) {
         continue;
       }
       if (!inline.startsWith('[') || !inline.endsWith(']')) return null;
-      for (const item of inline.slice(1, -1).split(',')) {
+      const items = splitYamlFlowItems(inline.slice(1, -1));
+      if (!items) return null;
+      for (const item of items) {
         const glob = stripYamlQuotes(item.trim());
         if (glob) globs.push(glob);
       }
@@ -1167,6 +1193,26 @@ function isNodeBuiltinSpecifier(specifier) {
   return specifier.startsWith('node:') || isBuiltin(specifier);
 }
 
+/** The exact key wins; wildcard ties prefer the longer prefix, then the longer key. */
+function matchWorkspaceSubpathExport(exports, key) {
+  if (Object.prototype.hasOwnProperty.call(exports, key)) {
+    return { value: exports[key], capture: null };
+  }
+  let best = null;
+  for (const pattern of Object.keys(exports)) {
+    const star = pattern.indexOf('*');
+    if (!pattern.startsWith('./') || star < 0 || star !== pattern.lastIndexOf('*')) continue;
+    const prefix = pattern.slice(0, star);
+    const suffix = pattern.slice(star + 1);
+    if (!key.startsWith(prefix) || !key.endsWith(suffix)
+      || key.length <= prefix.length + suffix.length) continue;
+    if (best && (star < best.star || (star === best.star && pattern.length <= best.length))) continue;
+    best = { star, length: pattern.length, value: exports[pattern],
+      capture: key.slice(star, key.length - suffix.length) };
+  }
+  return best;
+}
+
 /**
  * Resolve a bare specifier against the workspace package index. Returns the
  * resolved project-relative path, or null when the specifier is external or
@@ -1190,12 +1236,14 @@ function resolveWorkspaceImport(specifier, ctx, isRequire = false) {
 
   if (pkg.exports && typeof pkg.exports === 'object' && !Array.isArray(pkg.exports)) {
     const key = './' + split.subpath;
-    if (Object.prototype.hasOwnProperty.call(pkg.exports, key)) {
+    const match = matchWorkspaceSubpathExport(pkg.exports, key);
+    if (match) {
       const conditions = isRequire
         ? WORKSPACE_REQUIRE_CONDITIONS
         : WORKSPACE_IMPORT_CONDITIONS;
-      for (const target of workspaceExportTargets(pkg.exports[key], conditions)) {
-        const probed = probeWorkspaceTarget(pkg.dir, target, ctx);
+      for (const target of workspaceExportTargets(match.value, conditions)) {
+        const expanded = match.capture === null ? target : target.replaceAll('*', () => match.capture);
+        const probed = probeWorkspaceTarget(pkg.dir, expanded, ctx);
         if (probed) return probed;
       }
     }

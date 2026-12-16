@@ -723,6 +723,47 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     expect(result.output.stats.totalEdges).toBe(2);
   });
 
+  it('keeps a quoted brace glob together in a pnpm flow sequence', () => {
+    const r = runFixture({
+      'package.json': '{"private":true}',
+      'pnpm-workspace.yaml': "packages: ['packages/{shared,utils}', \"apps/*\"]\n",
+      'packages/shared/package.json': '{"name":"@acme/shared","main":"src/index.ts"}',
+      'packages/shared/src/index.ts': 'export const shared = 1;',
+      'packages/utils/package.json': '{"name":"@acme/utils","main":"src/index.ts"}',
+      'packages/utils/src/index.ts': 'export const utils = 2;',
+      'apps/web/package.json': '{"name":"@acme/web"}',
+      'apps/web/index.ts': "import { shared } from '@acme/shared';\nimport { utils } from '@acme/utils';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['apps/web/index.ts']).toEqual([
+      'packages/shared/src/index.ts', 'packages/utils/src/index.ts',
+    ]);
+  });
+
+  it('uses the most specific wildcard exports before conventional paths', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          './*': './src/general/*.ts',
+          './features/*': { import: './src/internal/*.ts' },
+          './features/exact': './src/exact.ts',
+        },
+      }),
+      'packages/shared/src/general/features/example.ts': 'export const value = 0;',
+      'packages/shared/src/internal/example.ts': 'export const value = 1;',
+      'packages/shared/src/features/example.ts': 'export const value = 2;',
+      'packages/shared/src/internal/exact.ts': 'export const value = 3;',
+      'packages/shared/src/exact.ts': 'export const value = 4;',
+      'src/wild.ts': "import { value } from '@acme/shared/features/example';",
+      'src/exact.ts': "import { value } from '@acme/shared/features/exact';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/wild.ts']).toEqual(['packages/shared/src/internal/example.ts']);
+    expect(r.output.importMap['src/exact.ts']).toEqual(['packages/shared/src/exact.ts']);
+  });
+
   it('resolves deep imports through the matched package exports map', () => {
     // Reviewer follow-up on #589: `./sub` can point anywhere inside the
     // package, so joining the subpath onto the package directory is not
