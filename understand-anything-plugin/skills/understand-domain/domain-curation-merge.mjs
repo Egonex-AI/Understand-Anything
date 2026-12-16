@@ -190,23 +190,26 @@ export function mergeGenerated(previous, generated) {
     if (edge.type === 'flow_step' && ownedFlows.has(edge.source)) set(fresh.nodes, edge.target, state.protected.nodes[edge.target]);
   }
   const merged = applyPatch(fresh, state.patch);
-  const droppedGeneratedSteps = new Set();
+  const detachedGeneratedNodes = [];
   for (const [key, edge] of Object.entries(merged.edges)) {
     if ((edge.type === 'flow_step' && ownedFlows.has(edge.source) && !Object.hasOwn(state.protected.edges, key))
       || !Object.hasOwn(merged.nodes, edge.source) || !Object.hasOwn(merged.nodes, edge.target)) {
       if (Object.hasOwn(state.protected.edges, key)) throw new Error(`Curated edge lost an endpoint: ${key}`);
-      if (edge.type === 'flow_step') droppedGeneratedSteps.add(edge.target);
+      if (['contains_flow', 'flow_step'].includes(edge.type)) detachedGeneratedNodes.push(edge.target);
       delete merged.edges[key];
     }
   }
-  const parents = new Set(Object.values(merged.edges).filter(edge => edge.type === 'flow_step').map(edge => edge.target));
-  for (const id of droppedGeneratedSteps) {
-    if (!parents.has(id) && !Object.hasOwn(state.protected.nodes, id)) delete merged.nodes[id];
-  }
-  // 删除由人工删除节点引出的生成关系，保留人工引用并在不一致时拒绝发布。
-  for (const [key, edge] of Object.entries(merged.edges)) {
-    if (!Object.hasOwn(merged.nodes, edge.source) || !Object.hasOwn(merged.nodes, edge.target)) {
+  // 沿已删除的层级清理生成内容；人工引用必须完整保留。
+  for (const id of detachedGeneratedNodes) {
+    if (!Object.hasOwn(merged.nodes, id)) continue;
+    const parentType = merged.nodes[id].type === 'flow' ? 'contains_flow' : 'flow_step';
+    if (Object.values(merged.edges).some(edge => edge.type === parentType && edge.target === id)) continue;
+    if (Object.hasOwn(state.protected.nodes, id)) throw new Error(`Curated node lost its parent: ${id}`);
+    delete merged.nodes[id];
+    for (const [key, edge] of Object.entries(merged.edges)) {
+      if (edge.source !== id && edge.target !== id) continue;
       if (Object.hasOwn(state.protected.edges, key)) throw new Error(`Curated edge lost an endpoint: ${key}`);
+      if (['contains_flow', 'flow_step'].includes(edge.type)) detachedGeneratedNodes.push(edge.target);
       delete merged.edges[key];
     }
   }

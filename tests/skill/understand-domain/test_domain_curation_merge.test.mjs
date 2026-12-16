@@ -105,6 +105,24 @@ describe('domain curation ownership and three-way merging', () => {
     expect(validateState(state)).toBe(state);
   });
 
+  it('keeps deleted domains removed when later generations discover new descendants', () => {
+    let state = initialState(generated());
+    const edited = generated();
+    edited.nodes = [];
+    edited.edges = [];
+    state = captureGraph(state, edited);
+    const fresh = generated();
+    fresh.nodes.push({ ...node(fresh, 'flow:pay'), id: 'flow:new' });
+    fresh.nodes.push({ ...node(fresh, 'step:pay:open'), id: 'step:new' });
+    fresh.edges.push({ source: 'flow:pay', target: 'step:new', type: 'flow_step', direction: 'forward', weight: 1 });
+    fresh.edges.push({ source: 'domain:checkout', target: 'flow:new', type: 'contains_flow', direction: 'forward', weight: 1 });
+    fresh.edges.push({ source: 'flow:new', target: 'step:new', type: 'flow_step', direction: 'forward', weight: 1 });
+    state = mergeGenerated(state, fresh);
+    expect(state.published.nodes).toEqual([]);
+    expect(state.published.edges).toEqual([]);
+    expect(validateState(state)).toBe(state);
+  });
+
   it('keeps owned flow steps and discards only newly generated unreferenced steps', () => {
     let state = initialState(generated());
     const edited = generated();
