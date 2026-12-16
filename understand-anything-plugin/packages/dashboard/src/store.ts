@@ -8,6 +8,7 @@ import type {
   TourStep,
 } from "@understand-anything/core/types";
 import type { ReactFlowInstance } from "@xyflow/react";
+import { containmentChain } from "./utils/containment";
 
 export type Persona = "non-technical" | "junior" | "experienced";
 export type NavigationLevel = "overview" | "layer-detail";
@@ -110,8 +111,6 @@ interface DashboardStore {
   searchQuery: string;
   searchResults: SearchResult[];
   searchEngine: SearchEngine | null;
-  searchMode: "fuzzy" | "semantic";
-  setSearchMode: (mode: "fuzzy" | "semantic") => void;
 
   // Lens navigation
   navigationLevel: NavigationLevel;
@@ -296,7 +295,6 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   searchQuery: "",
   searchResults: [],
   searchEngine: null,
-  searchMode: "fuzzy",
 
   navigationLevel: "overview",
   activeLayerId: null,
@@ -414,7 +412,11 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   navigateToNodeInLayer: (nodeId) => {
     const { graph, selectedNodeId, nodeHistory, nodeIdToLayerId, activeLayerId } = get();
     if (!graph) return;
-    const layerId = nodeIdToLayerId.get(nodeId) ?? null;
+    // Functions and classes belong to no layer: open the layer of the file that contains them.
+    const layerId =
+      containmentChain(graph, nodeId)
+        .map((id) => nodeIdToLayerId.get(id))
+        .find((id) => id !== undefined) ?? null;
     const newHistory =
       selectedNodeId && nodeId !== selectedNodeId
         ? [...nodeHistory, selectedNodeId].slice(-MAX_HISTORY)
@@ -529,17 +531,12 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
       expandedContainers: new Set(),
       pendingFocusContainer: null,
     }),
-  setSearchMode: (mode) => set({ searchMode: mode }),
   setSearchQuery: (query) => {
     const engine = get().searchEngine;
-    const mode = get().searchMode;
     if (!engine || !query.trim()) {
       set({ searchQuery: query, searchResults: [] });
       return;
     }
-    // Currently both modes use the same fuzzy engine
-    // When embeddings are available, "semantic" mode will use SemanticSearchEngine
-    void mode;
     const searchResults = engine.search(query);
     set({ searchQuery: query, searchResults });
   },
@@ -794,4 +791,3 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
     }),
   clearLayoutIssues: () => set({ layoutIssues: [] }),
 }));
-

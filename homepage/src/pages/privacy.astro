@@ -1,0 +1,143 @@
+---
+import LegalPage from '../components/LegalPage.astro';
+
+const sections = [
+  { id: 'who', h: '1. Who we are' },
+  { id: 'collect', h: '2. Information we collect' },
+  { id: 'use', h: '3. How we use information' },
+  { id: 'share', h: '4. How we share information' },
+  { id: 'cookies', h: '5. Cookies' },
+  { id: 'choices', h: '6. Your choices and deletion' },
+  { id: 'retention', h: '7. Retention and security' },
+  { id: 'transfers', h: '8. International transfers' },
+  { id: 'us-rights', h: '9. U.S. state privacy rights' },
+  { id: 'eea', h: '10. EEA, United Kingdom and Switzerland' },
+  { id: 'children', h: '11. Children' },
+  { id: 'changes', h: '12. Changes to this Policy' },
+  { id: 'contact', h: '13. Contact' },
+];
+const contact = 'support@egonex.ai';
+---
+
+<LegalPage
+  title="Privacy Policy"
+  description="How Understand Anything Cloud collects, uses and protects information."
+  updated="December 15, 2026"
+  sections={sections}
+>
+  <h2 id="who">1. Who we are</h2>
+  <p>
+    This Privacy Policy explains how <strong>Infinite Universe, Inc.</strong>, a Delaware corporation registered at
+    8 The Green, Ste A, Dover, DE 19901, United States (“we”, “us” or “our”), handles personal information when you use
+    Understand Anything Cloud and the website at understand-anything.com (the “Service”). The open-source Understand
+    Anything plugin runs on your own machine and does not send information to us unless you publish to the Service.
+  </p>
+
+  <h2 id="collect">2. Information we collect</h2>
+  <p><strong>Information from your sign-in provider.</strong> When you sign in with GitHub or Google, we receive your
+    account identifier, username, name, email address and profile picture. If your organization uses single sign-on, we
+    receive the same details from its identity provider.</p>
+  <p><strong>Email sign-in.</strong> When you sign in with your email address, we send a one-time code to that address and
+    keep the address as your account email. Codes expire after 10 minutes and are stored only in hashed form.</p>
+  <p><strong>Workspace information.</strong> Workspace names, members and roles, the email addresses of people you invite,
+    and a record of administrative actions in the workspace.</p>
+  <p><strong>Content you publish.</strong> The knowledge graphs you publish and their details, such as project names,
+    repository links, commit identifiers, version history and visibility settings.</p>
+  <p><strong>Billing information.</strong> Payments are handled by our payment processor. We receive your plan, billing
+    status and billing contact details; we do not receive or store full card numbers.</p>
+  <p><strong>Technical information.</strong> When you use the Service, our infrastructure processes request data such as
+    your IP address, browser type and the pages and API endpoints you access, to deliver and secure the Service. We store
+    the names and last-used times of your API tokens, never the tokens themselves.</p>
+  <p><strong>Communications.</strong> Messages you send us, for example to support or sales.</p>
+
+  <h2 id="use">3. How we use information</h2>
+  <ul>
+    <li>to provide the Service: sign you in, host and display your graphs, run workspaces, the API and the MCP server;</li>
+    <li>to process subscriptions, payments and invoices;</li>
+    <li>to send service emails, such as sign-in codes, workspace invitations, billing notices and important changes;</li>
+    <li>to keep the Service secure, prevent abuse and fix problems;</li>
+    <li>to understand overall usage and improve the Service;</li>
+    <li>to meet legal obligations, such as tax and accounting requirements.</li>
+  </ul>
+  <p>We do not sell your personal information, and we do not use your graphs to train AI models.</p>
+
+  <h2 id="share">4. How we share information</h2>
+  <ul>
+    <li><strong>Within your workspace.</strong> Members of a workspace can see its projects, members and settings.</li>
+    <li><strong>Public projects.</strong> Projects you make public, and the workspace name shown with them, are visible to anyone with the link.</li>
+    <li><strong>Service providers.</strong> Providers of hosting and storage, payment processing, email delivery and sign-in, who process information on our behalf and under our instructions.</li>
+    <li><strong>Legal and safety.</strong> When required by law or necessary to protect the rights, safety and security of our users, the public or us.</li>
+    <li><strong>Business transfers.</strong> In connection with a merger, acquisition or sale of assets, subject to this Policy.</li>
+  </ul>
+
+  <h2 id="cookies">5. Cookies</h2>
+  <p>
+    We use cookies that are necessary for the Service to work: to keep you signed in, to complete sign-in securely and to
+    protect against cross-site attacks. We do not use advertising cookies or third-party analytics cookies.
+  </p>
+
+  <h2 id="choices">6. Your choices and deletion</h2>
+  <ul>
+    <li>You can change a project’s visibility and delete projects, views and workspaces you own from the Service.</li>
+    <li>You can revoke API tokens at any time. Workspace admins can remove members and cancel invitations.</li>
+    <li>
+      To access a copy of your information, correct it or delete your account, email
+      <a href={`mailto:${contact}`}>{contact}</a> from the address on your account.
+    </li>
+  </ul>
+
+  <h2 id="retention">7. Retention and security</h2>
+  <p>
+    We keep personal information while your account is active and as needed to provide the Service. When you delete a
+    project or workspace, we delete its graphs from the Service. When we delete your account, we delete your personal
+    information except records we must keep for legal, tax or security reasons. Billing records are kept as tax law
+    requires.
+  </p>
+  <p>
+    We protect information with encryption in transit and at rest, access controls and hashed credentials. No system is
+    completely secure, and we will notify you of a breach affecting your information where the law requires.
+  </p>
+
+  <h2 id="transfers">8. International transfers</h2>
+  <p>
+    We are based in the United States, and our service providers may process information in other countries. Where we
+    transfer personal information from the European Economic Area, the United Kingdom or Switzerland, we rely on
+    appropriate safeguards such as the European Commission’s Standard Contractual Clauses.
+  </p>
+
+  <h2 id="us-rights">9. U.S. state privacy rights</h2>
+  <p>
+    Depending on where you live, including California, you may have the right to know what personal information we
+    collect and how we use it, to access, correct or delete it, and to opt out of its sale or sharing. We do not sell or
+    share personal information for cross-context behavioral advertising. To exercise your rights, email
+    <a href={`mailto:${contact}`}>{contact}</a>. We will not treat you differently for exercising them.
+  </p>
+
+  <h2 id="eea">10. EEA, United Kingdom and Switzerland</h2>
+  <p>
+    We process personal information to perform our contract with you, for our legitimate interests in operating,
+    securing and improving the Service, to meet legal obligations, and with your consent where we ask for it. You have
+    the right to access, correct, delete, restrict or object to the processing of your information, to receive it in a
+    portable format and to withdraw consent. To exercise these rights, email <a href={`mailto:${contact}`}>{contact}</a>.
+    You may also complain to your local data protection authority.
+  </p>
+
+  <h2 id="children">11. Children</h2>
+  <p>
+    The Service is not directed to children under 16, and we do not knowingly collect their personal information. If you
+    believe a child has given us personal information, email <a href={`mailto:${contact}`}>{contact}</a> and we will
+    delete it.
+  </p>
+
+  <h2 id="changes">12. Changes to this Policy</h2>
+  <p>
+    We may update this Policy. We will post the new version on this page and, for material changes, tell you by email or
+    in the Service before they take effect.
+  </p>
+
+  <h2 id="contact">13. Contact</h2>
+  <p>
+    Infinite Universe, Inc.<br />8 The Green, Ste A, Dover, DE 19901, United States<br />
+    <a href={`mailto:${contact}`}>{contact}</a>
+  </p>
+</LegalPage>

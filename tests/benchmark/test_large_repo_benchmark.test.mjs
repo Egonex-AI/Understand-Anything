@@ -481,6 +481,16 @@ describe('structure output summaries', () => {
     ],
   };
 
+  it('accounts for explicit parser failures without treating them as completed results', () => {
+    const summary = benchmark.summarizeStructureOutput(batch, {
+      scriptCompleted: true, analysisStatus: 'partial', filesAnalyzed: 1,
+      filesSkipped: ['src/c.ts'], results: [{ path: 'src/a.ts' }],
+      failures: [{ stage: 'structure', filePath: 'src/b.ts', message: 'Parser failed' }],
+      analysisOutcomes: { structure: { succeeded: 1, failed: 1 }, callGraph: { succeeded: 1, failed: 1, skipped: 0 } },
+    });
+    expect(summary).toMatchObject({ complete: false, malformed: false, filesAnalyzed: 1, filesSkipped: 1, structureFailed: 1, accountedExpectedPaths: 3, missingStructurePaths: 0 });
+  });
+
   it('accepts the exact union of analyzed and skipped paths', () => {
     expect(benchmark.summarizeStructureOutput).toBeTypeOf('function');
     const output = {
@@ -1027,7 +1037,8 @@ describe('path redaction', () => {
   );
 });
 
-describe('Git metadata probes', () => {
+// 集成测试创建上千个真实文件并调用 Git，预算包含 CI 文件系统延迟。
+describe('Git metadata probes', { timeout: 30_000 }, () => {
   const cleanup = [];
 
   afterEach(async () => {
@@ -2044,7 +2055,7 @@ describe('large repository benchmark CLI', () => {
     expect(report.integrity.structureCoverage).toBe(1);
   }, 70_000);
 
-  it('degrades for an accounted skip and uses the scan content digest', async () => {
+  it('fails when a scanned source file disappears before extraction', async () => {
     const { root, subject } = makeSubject();
     cleanup.push(root);
     const reportPath = join(root, 'reports', 'degraded.json');
@@ -2068,18 +2079,11 @@ describe('large repository benchmark CLI', () => {
     );
 
     expect(removedAtStructure).toBe(true);
-    expect(result.exitCode).toBe(0);
-    expect(result.report.status).toBe('degraded');
+    expect(result.exitCode).toBe(1);
+    expect(result.report.status).toBe('failed');
     expectValidReport(result.report);
-    expect(result.report.integrity).toMatchObject({
-      structureCoverage: 1,
-      filesSkipped: 1,
-      failedBatches: 0,
-      missingStructurePaths: 0,
-      duplicateStructurePaths: 0,
-      unexpectedStructurePaths: 0,
-      malformedStructureBatches: 0,
-    });
+    expect(result.report.integrity.failedBatches).toBeGreaterThan(0);
+    expect(result.report.integrity.filesSkipped).toBe(0);
     expect(result.report.determinism.inputDigest).toBe(scan.contentDigest);
   }, 70_000);
 
