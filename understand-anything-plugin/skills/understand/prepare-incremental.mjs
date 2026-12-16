@@ -673,9 +673,19 @@ async function main() {
     analysis.newFiles.length > 0
     || deletedFiles.length > 0
     || currentChangedPaths.some(isImportResolverConfig);
+  // A Go external test's imports include the in-package `_test.go` files
+  // beside it, so a changed test file (whose package clause may have changed)
+  // re-resolves the other test files in its directory.
+  const goTestDir = path => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+  const changedGoTestDirs = new Set(
+    currentChangedPaths.filter(path => path.endsWith('_test.go')).map(goTestDir),
+  );
+  const goTestNeighbors = currentInventory.filter(
+    path => path.endsWith('_test.go') && changedGoTestDirs.has(goTestDir(path)),
+  );
   const importAnalysisPaths = importResolutionContextChanged
     ? currentInventory
-    : sorted([...currentChangedPaths, ...missingImportEntries]);
+    : sorted([...currentChangedPaths, ...missingImportEntries, ...goTestNeighbors]);
   const { importMap, failures: importFailures } = refreshImportMap({
     projectRoot,
     intermediateDir,

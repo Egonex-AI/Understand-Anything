@@ -961,6 +961,48 @@ describe('extract-import-map.mjs — Go resolver', () => {
     ]);
   });
 
+  it('links _test.go files only from an external test of the same package', () => {
+    // `go build` leaves _test.go files out of the package, so main.go only
+    // reaches util.go. `go test` builds an external test (package util_test)
+    // against util.go plus the in-package export_test.go, but not against
+    // the other external test.
+    projectRoot = setupTree({
+      'go.mod': `module example.com/app\n\ngo 1.22\n`,
+      'main.go': `package main\n\nimport "example.com/app/util"\n\nfunc main() { util.Hi() }\n`,
+      'util/util.go': `package util\n\nfunc Hi() {}\n\nfunc internal() {}\n`,
+      'util/export_test.go':
+        `// Copyright 2026 The App Authors.\n\n/* Exposes internals to util_test. */\npackage util\n\nvar Internal = internal\n`,
+      'util/util_test.go':
+        `package util_test\n\nimport (\n\t"testing"\n\n\t"example.com/app/util"\n)\n\nfunc TestHi(t *testing.T) { util.Hi(); util.Internal() }\n`,
+      'util/other_test.go':
+        `package util_test\n\nimport (\n\t"testing"\n\n\t"example.com/app/util"\n)\n\nfunc TestOther(t *testing.T) { util.Hi() }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'go.mod', language: 'config', fileCategory: 'config' },
+        { path: 'main.go', language: 'go', fileCategory: 'code' },
+        { path: 'util/util.go', language: 'go', fileCategory: 'code' },
+        { path: 'util/export_test.go', language: 'go', fileCategory: 'code' },
+        { path: 'util/util_test.go', language: 'go', fileCategory: 'code' },
+        { path: 'util/other_test.go', language: 'go', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['main.go']).toEqual(['util/util.go']);
+    expect(result.output.importMap['util/util_test.go']).toEqual([
+      'util/export_test.go',
+      'util/util.go',
+    ]);
+    expect(result.output.importMap['util/other_test.go']).toEqual([
+      'util/export_test.go',
+      'util/util.go',
+    ]);
+    expect(result.output.importMap['util/export_test.go']).toEqual([]);
+  });
+
   it('resolves per-service imports in a multi-go.mod monorepo', () => {
     // Mirrors Google's microservices-demo layout: every service ships its
     // own go.mod, so the resolver MUST dispatch per-importer to the nearest
