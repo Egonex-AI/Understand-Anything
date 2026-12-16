@@ -120,7 +120,8 @@ export function formatContextForPrompt(context: ChatContext, options: { maxToken
   if (edges.length && add("## Relationships")) {
     const names = new Map(context.relevantNodes.map((node) => [node.id, node.name]));
     for (const edge of edges) {
-      const line = `- ${names.get(edge.source)} → ${names.get(edge.target)} (${edge.type}, ${edge.direction})${edge.description ? `: ${edge.description}` : ""}`;
+      const arrow = edge.direction === "backward" ? "←" : edge.direction === "bidirectional" ? "↔" : "→";
+      const line = `- ${names.get(edge.source)} ${arrow} ${names.get(edge.target)} (${edge.type}, ${edge.direction})${edge.description ? `: ${edge.description}` : ""}`;
       if (!add(line)) break;
     }
   }

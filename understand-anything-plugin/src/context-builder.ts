@@ -97,16 +97,23 @@ function expandChatContext(
   }
   const candidates = new Map<string, { score: number; reasons: Set<string> }>();
   for (const edge of graph.edges) {
-    for (const [seed, neighbor, relation] of [
-      [edge.source, edge.target, "from"], [edge.target, edge.source, "to"],
-    ]) {
+    for (const [seed, neighbor] of [
+      [edge.source, edge.target], [edge.target, edge.source],
+    ] as const) {
       if (!seedRelevance.has(seed) || seedRelevance.has(neighbor) || !nodeMap.has(neighbor)) continue;
       const contribution = seedRelevance.get(seed)! * EDGE_WEIGHTS[edge.type] * (edge.weight ?? 0.5)
         / Math.sqrt(Math.max(1, degree.get(neighbor) ?? 0));
       if (contribution <= 0) continue;
       const candidate = candidates.get(neighbor) ?? { score: 0, reasons: new Set<string>() };
       candidate.score += contribution;
-      candidate.reasons.add(`${edge.type} ${relation} ${nodeMap.get(seed)!.name}`);
+      const seedName = nodeMap.get(seed)!.name;
+      const direction = edge.direction ?? "forward";
+      const flowsFromSeed = (seed === edge.source && direction !== "backward")
+        || (seed === edge.target && direction !== "forward");
+      const flowsToSeed = (seed === edge.target && direction !== "backward")
+        || (seed === edge.source && direction !== "forward");
+      if (flowsFromSeed) candidate.reasons.add(`${edge.type} from ${seedName}`);
+      if (flowsToSeed) candidate.reasons.add(`${edge.type} to ${seedName}`);
       candidates.set(neighbor, candidate);
     }
   }

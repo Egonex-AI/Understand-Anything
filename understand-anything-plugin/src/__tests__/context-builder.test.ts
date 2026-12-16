@@ -277,6 +277,30 @@ describe("ranked graph expansion", () => {
     graph.edges[1].weight = 1;
     expect((await buildChatContextWithProvider(graph, "q", { retrieve })).relevantNodes.map((node) => node.id)).toEqual(["seed", "a", "z"]);
   });
+
+  it("derives neighbor relationship labels and arrows from edge.direction", async () => {
+    const graph: KnowledgeGraph = {
+      ...sampleGraph,
+      nodes: [
+        makeNode({ id: "a", name: "ServiceA" }),
+        makeNode({ id: "b", name: "CallerB" }),
+        makeNode({ id: "c", name: "PeerC" }),
+      ],
+      edges: [
+        { source: "a", target: "b", type: "calls", direction: "backward", weight: 1 },
+        { source: "a", target: "c", type: "calls", direction: "bidirectional", weight: 1 },
+      ],
+    };
+    const fromA = await buildChatContextWithProvider(graph, "q", { retrieve: () => ["a"] });
+    expect(fromA.nodeReasons?.b).toBe("neighbor: calls to ServiceA");
+    expect(fromA.nodeReasons?.c).toBe("neighbor: calls from ServiceA; calls to ServiceA");
+    const formattedA = formatContextForPrompt(fromA);
+    expect(formattedA).toContain("ServiceA ← CallerB (calls, backward)");
+    expect(formattedA).toContain("ServiceA ↔ PeerC (calls, bidirectional)");
+
+    const fromB = await buildChatContextWithProvider(graph, "q", { retrieve: () => ["b"] });
+    expect(fromB.nodeReasons?.a).toBe("neighbor: calls from CallerB");
+  });
 });
 
 describe("source snippets and prompt budgets", () => {

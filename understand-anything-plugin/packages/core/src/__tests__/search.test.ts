@@ -112,11 +112,25 @@ describe("SearchEngine", () => {
     const descriptor = Object.getOwnPropertyDescriptor(Intl, "Segmenter")!;
     Object.defineProperty(Intl, "Segmenter", { value: undefined, configurable: true });
     try {
-      const engine = new SearchEngine([makeNode({ id: "auth", name: "认证", summary: "权限校验中间件处理登录失败" })]);
+      const engine = new SearchEngine([
+        makeNode({ id: "auth", name: "认证", summary: "权限校验中间件处理登录失败" }),
+        makeNode({ id: "dest", name: "目的地", summary: "配置消息投递目的地" }),
+      ]);
       expect(engine.search("登录失败后会发生什么")[0].nodeId).toBe("auth");
+      expect(engine.search("目的地")[0]).toMatchObject({ nodeId: "dest", score: 0 });
     } finally {
       Object.defineProperty(Intl, "Segmenter", descriptor);
     }
+  });
+
+  it("preserves Chinese words containing stop-word characters as substrings", () => {
+    const engine = new SearchEngine([
+      makeNode({ id: "dest", name: "目的地", summary: "路由转发目的地配置" }),
+      makeNode({ id: "gen", name: "事件发生器", summary: "定时派发领域事件" }),
+    ]);
+    expect(engine.search("目的地")[0]).toMatchObject({ nodeId: "dest", score: 0 });
+    expect(engine.search("如何配置用户的目的地")[0].nodeId).toBe("dest");
+    expect(engine.search("事件发生器")[0]).toMatchObject({ nodeId: "gen", score: 0 });
   });
 
   it("prioritizes exact filenames and symbols with dashboard-compatible scores", () => {
