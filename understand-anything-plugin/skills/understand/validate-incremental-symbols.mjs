@@ -1,4 +1,4 @@
-/** Shared merge/finalize gate. Reports evidence; never restores old graph data. */
+/** Shared merge/finalize gate with validated inbound-edge reconciliation. */
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,6 +46,22 @@ export function symbolKind(node) {
   if (node.type === 'class') return 'class';
   if (['function', 'func', 'method'].includes(node.type)) return 'callable';
   return null;
+}
+
+const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
+
+function wholeFileNode(node) {
+  return wholeFileTypes.has(node.type) && node.id === `${node.type}:${normalizePath(node.filePath)}`;
+}
+
+function nonSymbolBinding(node, current) {
+  const exact = current.find(candidate => candidate.id === node.id
+    && candidate.type === node.type && candidate.name === node.name);
+  if (exact) return exact.id;
+  // 文件类别可以改变；只有同一路径的唯一整文件节点可以承接旧引用。
+  if (!wholeFileNode(node)) return null;
+  const candidates = current.filter(wholeFileNode);
+  return candidates.length === 1 ? candidates[0].id : null;
 }
 
 function qualifiedName(name) {
@@ -408,6 +424,13 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
         const deleted = new Set(report.files.flatMap(file => file.missing.map(node => node.id)));
         const baselineBindings = new Map(baseline.files.flatMap(file => file.nodes.filter(symbolKind))
           .map(node => [node.id, failedPaths.has(node.filePath) || deleted.has(node.id) ? null : replacements.get(node.id) ?? node.id]));
+        const inboundBindings = new Map(baselineBindings);
+        for (const previous of baseline.files) {
+          const current = fileGraph(previous.filePath).nodes;
+          for (const node of previous.nodes.filter(node => !symbolKind(node))) {
+            inboundBindings.set(node.id, failedPaths.has(previous.filePath) ? null : nonSymbolBinding(node, current));
+          }
+        }
         const currentBindings = new Map();
         // These descriptors belong to the initial CURRENT analysis, not the
         // old published graph. Both sides therefore map against HEAD source.
@@ -434,6 +457,7 @@ export async function validateIncrementalSymbols(projectRoot, { graph, intermedi
         }
         const endpoint = (id, saved, inbound) => {
           if (saved && currentBindings.has(id)) return currentBindings.get(id);
+          if (inbound && inboundBindings.has(id)) return inboundBindings.get(id);
           // An old inbound edge names an old symbol ID, which the current
           // analysis may have reused for a different symbol.
           if (!saved && !inbound && ids.has(id)) return id;

@@ -847,6 +847,85 @@ describe('edges from unchanged files into reanalyzed files', { timeout: 30_000 }
     expect(graph.edges.filter(edge => edge.type === 'documents')).toEqual([restated]);
   });
 
+  it('retargets whole-file inbound edges when analysis changes the file node category', () => {
+    const f = inboundFixture(parseSource, [['function:src/a.ts:parse', 'parse']]);
+    writeProjectFile(f.root, 'src/a.ts', `${parseSource}export function format() { return ''; }\n`);
+    commit(f.root, 'extend service');
+    prepare(f.root, f.baseCommit);
+    const service = { ...f.fileNode, id: 'service:src/a.ts', type: 'service' };
+    const parse = f.symbol('function:src/a.ts:parse', 'parse', 'src/a.ts');
+    f.write('batch-1.json', { nodes: [service, parse], edges: [f.edge(service.id, parse.id, 'contains')] });
+    run(python, [mergeScript, f.root], f.root);
+    expect(f.read('assembled-graph.json').edges).toContainEqual(f.edge('document:README.md', service.id, 'documents'));
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(f.published().edges).toContainEqual(f.edge('document:README.md', service.id, 'documents'));
+    expect(f.published().edges.some(edge => edge.target === f.fileNode.id)).toBe(false);
+  });
+
+  it('does not guess among competing whole-file replacements', () => {
+    const f = inboundFixture(parseSource, [['function:src/a.ts:parse', 'parse']]);
+    writeProjectFile(f.root, 'src/a.ts', `${parseSource}export function format() { return ''; }\n`);
+    commit(f.root, 'extend service');
+    prepare(f.root, f.baseCommit);
+    const service = { ...f.fileNode, id: 'service:src/a.ts', type: 'service' };
+    const resource = { ...f.fileNode, id: 'resource:src/a.ts', type: 'resource' };
+    const parse = f.symbol('function:src/a.ts:parse', 'parse', 'src/a.ts');
+    f.write('batch-1.json', { nodes: [service, resource, parse], edges: [f.edge(service.id, parse.id, 'contains')] });
+    run(python, [mergeScript, f.root], f.root);
+    expect(f.read('incremental-symbol-report.json').droppedInboundEdges).toContainEqual({
+      source: 'document:README.md', target: f.fileNode.id, type: 'documents',
+    });
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(f.published().edges.some(edge => edge.type === 'documents')).toBe(false);
+    expect(f.published().edges).toContainEqual(f.edge(f.runNode.id, parse.id, 'calls'));
+  });
+
+  it('keeps saved inbound edges through a directed symbol retry and repeated validation', () => {
+    const f = inboundFixture(parseSource, [['function:src/a.ts:parse', 'parse']]);
+    writeProjectFile(f.root, 'src/a.ts', `${parseSource}export function format() { return ''; }\n`);
+    commit(f.root, 'extend parser');
+    prepare(f.root, f.baseCommit);
+    const baseline = f.read('incremental-symbol-baseline.json');
+    prepare(f.root, f.baseCommit);
+    expect(f.read('incremental-symbol-baseline.json')).toEqual(baseline);
+    f.write('batch-1.json', { nodes: [f.fileNode], edges: [] });
+    expect(spawnSync(python, [mergeScript, f.root], { encoding: 'utf8' }).status).not.toBe(0);
+    run(process.execPath, [retryScript, f.root], f.root);
+    const parse = f.symbol('function:src/a.ts:parse', 'parse', 'src/a.ts');
+    for (const batch of f.read('incremental-symbol-retry.json').batches) {
+      f.write(`batch-${batch.batchIndex}.json`, { nodes: [f.fileNode, parse], edges: [f.edge(f.fileNode.id, parse.id, 'contains')] });
+    }
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [join(skillDir, 'validate-incremental-symbols.mjs'), f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(f.published().edges.filter(edge => edge.source === f.runNode.id && edge.type === 'calls'))
+      .toEqual([f.edge(f.runNode.id, parse.id, 'calls')]);
+    expect(f.published().edges.filter(edge => edge.type === 'documents'))
+      .toEqual([f.edge('document:README.md', f.fileNode.id, 'documents')]);
+  });
+
+  it('does not restore old inbound edges from sources that are also reanalyzed', () => {
+    const f = inboundFixture(parseSource, [['function:src/a.ts:parse', 'parse']]);
+    writeProjectFile(f.root, 'src/a.ts', `${parseSource}export function format() { return ''; }\n`);
+    writeProjectFile(f.root, 'src/b.ts', 'export function run(text: string) { return text; }\nexport function extra() {}\n');
+    commit(f.root, 'remove old caller dependency');
+    const { plan } = prepare(f.root, f.baseCommit);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(f.read('incremental-symbol-baseline.json').files.find(file => file.filePath === 'src/a.ts').inboundEdges)
+      .toEqual([f.edge('document:README.md', f.fileNode.id, 'documents')]);
+    const parse = f.symbol('function:src/a.ts:parse', 'parse', 'src/a.ts');
+    const sourceFile = f.published().nodes.find(node => node.id === 'file:src/b.ts');
+    f.write('batch-1.json', {
+      nodes: [f.fileNode, parse, sourceFile, f.runNode],
+      edges: [f.edge(f.fileNode.id, parse.id, 'contains'), f.edge(sourceFile.id, f.runNode.id, 'contains')],
+    });
+    if (plan.rerunArchitecture) f.write('layers.json', { layers: f.published().layers });
+    if (plan.rerunTour) f.write('tour.json', []);
+    run(python, [mergeScript, f.root], f.root);
+    run(process.execPath, [finalizeScript, f.root], f.root);
+    expect(f.published().edges.some(edge => edge.source === f.runNode.id && edge.type === 'calls')).toBe(false);
+  });
+
   it('follows an accepted replacement when the old target ID now names another symbol', () => {
     const classSource = 'export class Parser { parse(text: string) { return text.trim(); } }\n';
     const f = inboundFixture(classSource, [['function:src/a.ts:parse', 'Parser.parse']]);
