@@ -1,4 +1,6 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -35,6 +37,37 @@ function fixture({ legacy = false, subproject = false } = {}) {
 }
 
 describe("chat query CLI", { timeout: 30_000 }, () => {
+  it("reuses a live session while observing source edits and graph replacement", async () => {
+    const { project, graph, save } = fixture();
+    const child = spawn(process.execPath, [script, "--project", project, "--session"], { stdio: ["pipe", "pipe", "pipe"] });
+    const exit = once(child, "exit");
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const request = async (query) => {
+      child.stdin.write(JSON.stringify(query) + "\n");
+      const line = await lines.next();
+      expect(line.done, stderr).toBe(false);
+      return JSON.parse(line.value);
+    };
+    try {
+      const first = await request({ id: 1, query: "validateJWT" });
+      expect(first.id).toBe(1);
+      expect(first.text).toContain("verified-session");
+      writeFileSync(join(project, "auth.ts"), "export const replacement = true;\n");
+      const dirty = await request({ id: 2, query: "validateJWT" });
+      expect(dirty.text).toContain("Graph freshness: dirty");
+      expect(dirty.text).not.toContain("verified-session");
+      graph.nodes[0].name = "validateOTP";
+      save();
+      const replaced = await request({ id: 3, mode: "explain", query: "auth" });
+      expect(replaced.text).toContain("Deep Dive: validateOTP");
+      child.stdin.end();
+      expect((await exit)[0], stderr).toBe(0);
+    } finally {
+      if (child.exitCode === null) child.kill();
+    }
+  });
   it.each([false, true])("queries a fresh project with source snippets (legacy=%s)", (legacy) => {
     const { project, run } = fixture({ legacy });
     const result = run(["--project", project, "--limit", "1", "--max-tokens", "500", "--", "validate jwt"]);
