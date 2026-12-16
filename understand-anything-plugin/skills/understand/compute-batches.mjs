@@ -145,12 +145,15 @@ async function extractExports(projectRoot, codeFiles) {
  * boundary intent across the merge-small pass; Group E (catch-all parent-dir
  * grouping) is `mergeable=true` so its tiny singletons can be pooled.
  */
+function dirOf(p) {
+  return p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+}
+
 function buildNonCodeBatches(nonCodeFiles) {
   const byPath = new Map(nonCodeFiles.map(f => [f.path, f]));
   const consumed = new Set();
   const groups = [];
 
-  const dirOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
   const baseOf = p => p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
 
   // Hoist the path list once (it was re-materialized via [...byPath.keys()]
@@ -305,6 +308,23 @@ function runLouvain(codeFiles, importMap) {
     for (const tgt of [...targets].sort(comparePaths)) {
       if (!g.hasNode(tgt) || src === tgt || g.hasEdge(src, tgt)) continue;
       g.addEdge(src, tgt);
+    }
+  }
+  // A Go test sits in its package's directory but has no import edge to it
+  // (an in-package test can't import its own package), so link each
+  // `_test.go` file to the package files beside it to keep tests in the same
+  // batch as the code they exercise.
+  const goPackageFilesByDir = new Map();
+  for (const path of sortedCodePaths) {
+    if (!path.endsWith('.go') || path.endsWith('_test.go')) continue;
+    const dir = dirOf(path);
+    if (!goPackageFilesByDir.has(dir)) goPackageFilesByDir.set(dir, []);
+    goPackageFilesByDir.get(dir).push(path);
+  }
+  for (const path of sortedCodePaths) {
+    if (!path.endsWith('_test.go')) continue;
+    for (const packageFile of goPackageFilesByDir.get(dirOf(path)) ?? []) {
+      if (!g.hasEdge(path, packageFile)) g.addEdge(path, packageFile);
     }
   }
   const cs = louvain(g, { randomWalk: false });  // { nodeId: communityId }
