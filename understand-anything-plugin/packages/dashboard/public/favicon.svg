@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#0a0a0a"/>
-  <text x="16" y="23" font-family="Georgia, serif" font-size="20" fill="#d4a574" text-anchor="middle" font-weight="bold">U</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2d6b0"/><stop offset="1" stop-color="#cf9b68"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="#100e0c"/><path d="M20 21v12a12 12 0 0 0 24 0V21" fill="none" stroke="url(#g)" stroke-width="5.6" stroke-linecap="round"/><circle cx="20" cy="18.5" r="5.6" fill="#100e0c" stroke="#f2d6b0" stroke-width="3.8"/><circle cx="44" cy="18.5" r="5.6" fill="#100e0c" stroke="#f2d6b0" stroke-width="3.8"/><circle cx="32" cy="45" r="6.6" fill="#f2d6b0"/></svg>

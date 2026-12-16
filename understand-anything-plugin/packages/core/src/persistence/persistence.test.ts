@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { writeFileSync } from "node:fs";
-import { saveGraph, loadGraph, saveMeta, loadMeta, saveFingerprints, loadFingerprints, saveConfig, loadConfig, resolveUaDirName } from "./index.js";
+import { saveGraph, loadGraph, saveDomainGraph, loadDomainGraph, GraphValidationError, saveMeta, loadMeta, saveFingerprints, loadFingerprints, saveConfig, loadConfig, resolveUaDirName } from "./index.js";
 import { mkdirSync } from "node:fs";
 import type { KnowledgeGraph, AnalysisMeta } from "../types.js";
 import type { FingerprintStore } from "../fingerprint.js";
@@ -76,6 +76,30 @@ describe("persistence", () => {
   };
 
   describe("saveGraph / loadGraph", () => {
+    it.each([
+      ["knowledge", saveGraph, loadGraph],
+      ["domain", saveDomainGraph, loadDomainGraph],
+    ] as const)("rejects %s graph data loss with its diagnostic", (_label, save, load) => {
+      const input = structuredClone(sampleGraph);
+      input.edges.push({ ...input.edges[0], target: "absent" });
+      save(tempDir, input);
+      expect(() => load(tempDir)).toThrow(GraphValidationError);
+      expect(() => load(tempDir)).toThrow('target "absent" does not exist');
+    });
+
+    it("preserves design semantics through repeated save and load", () => {
+      const input: KnowledgeGraph = {
+        ...sampleGraph, kind: "design",
+        nodes: [{ ...sampleGraph.nodes[0], type: "page" }],
+        edges: [{ ...sampleGraph.edges[0], type: "instance_of" }],
+      };
+      saveGraph(tempDir, input);
+      const loaded = loadGraph(tempDir)!;
+      expect(loaded).toEqual(input);
+      saveGraph(tempDir, loaded);
+      expect(loadGraph(tempDir)).toEqual(input);
+    });
+
     it("should write knowledge-graph.json to .ua/", () => {
       saveGraph(tempDir, sampleGraph);
 

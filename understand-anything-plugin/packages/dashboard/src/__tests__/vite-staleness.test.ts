@@ -8,7 +8,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDashboardDataMiddleware } from "../../vite.config";
+import { createDashboardDataMiddleware, createDataEndpointsMiddleware } from "../../vite.config";
 import { isDashboardFreshnessReport } from "../freshness";
 
 interface HttpResult {
@@ -69,10 +69,13 @@ function writeGraph(
 
 async function startDashboardServer(accessToken: string): Promise<string> {
   const middleware = createDashboardDataMiddleware(accessToken);
+  const dataMiddleware = createDataEndpointsMiddleware(accessToken);
   const server = createServer((req, res) => {
     middleware(req, res, () => {
-      res.statusCode = 404;
-      res.end();
+      dataMiddleware(req, res, () => {
+        res.statusCode = 404;
+        res.end();
+      });
     });
   });
   servers.push(server);
@@ -152,6 +155,17 @@ describe(
   "dashboard graph freshness endpoint",
   { timeout: 15_000 },
   () => {
+    it("blocks graph, metadata and freshness while publication is incomplete", async () => {
+      writeGraph("knowledge-graph.json", baselineCommit);
+      writeProjectFile(".understand-anything/publication.json", "{}");
+      const url = await startDashboardServer("test-token");
+      for (const endpoint of ["knowledge-graph.json", "meta.json", "staleness.json"]) {
+        const response = await requestJson(url, `/${endpoint}?token=test-token`);
+        expect(response.status).toBe(503);
+        expect(response.body).toEqual({ error: expect.stringContaining("publication is incomplete") });
+      }
+    });
+
     it("rejects an unauthorized request before serving freshness data", async () => {
       writeGraph("knowledge-graph.json", baselineCommit);
       const baseUrl = await startDashboardServer("test-token");
