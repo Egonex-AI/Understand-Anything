@@ -75,6 +75,12 @@ COMPLEXITY_MAP: dict[str, str] = {
 
 VALID_COMPLEXITY = {"simple", "moderate", "complex"}
 
+# 与 full-analysis-contract.mjs 的整文件身份契约一致。
+CANONICAL_WHOLE_FILE_NODE_TYPES = frozenset({
+    "file", "config", "document", "service", "pipeline", "schema", "resource",
+    "table", "endpoint",
+})
+
 
 # ── tested_by linker configuration ────────────────────────────────────────
 
@@ -122,16 +128,22 @@ _EXACT_TEST_STEMS: dict[str, frozenset[str]] = {
 
 # Mirrors packages/core/src/schema.ts so the dashboard validator has nothing
 # left to auto-correct for the `direction` field on merged graphs.
-_DIRECTION_ALIASES: dict[str, str] = {"both": "bidirectional", "mutual": "bidirectional"}
+_DIRECTION_ALIASES: dict[str, str] = {
+    "to": "forward", "outbound": "forward",
+    "from": "backward", "inbound": "backward",
+    "both": "bidirectional", "mutual": "bidirectional",
+}
 _VALID_DIRECTIONS: frozenset[str] = frozenset({"forward", "backward", "bidirectional"})
 
 
 def normalize_direction(value: Any) -> str:
     """Canonicalize an edge `direction` value to one of the schema enum members."""
-    candidate = value.lower() if isinstance(value, str) else ""
+    if not isinstance(value, str) or not value:
+        return "forward"
+    candidate = value.lower()
     candidate = _DIRECTION_ALIASES.get(candidate, candidate)
     if candidate not in _VALID_DIRECTIONS:
-        return "forward"
+        raise ValueError(f"Invalid edge direction: {value!r}")
     return candidate
 
 
@@ -835,6 +847,10 @@ def merge_and_normalize(
         all_nodes.extend(batch.get("nodes", []))
         all_edges.extend(batch.get("edges", []))
 
+    # 先验证所有方向，避免非法关系在 tested_by 或悬空边清理中被隐藏。
+    for edge in all_edges:
+        edge["direction"] = normalize_direction(edge.get("direction"))
+
     total_input_nodes = len(all_nodes)
     total_input_edges = len(all_edges)
 
@@ -899,14 +915,44 @@ def merge_and_normalize(
             duplicate_count += 1
         nodes_by_id[nid] = node
 
-    # ── Step 5b: Deterministic tested_by linker ──────────────────────
-    # See module-level "Deterministic tested_by linker" section above.
+    node_ids = set(nodes_by_id.keys())
+    # 仅凭完整 filePath 和整文件类型修复前缀，不推断符号或领域实体身份。
+    ids_by_path: dict[str, list[str]] = {}
+    for nid, node in nodes_by_id.items():
+        node_type = node.get("type")
+        file_path = node.get("filePath")
+        if (
+            node_type in CANONICAL_WHOLE_FILE_NODE_TYPES
+            and isinstance(file_path, str)
+            and file_path
+            and nid == f"{node_type}:{file_path}"
+        ):
+            ids_by_path.setdefault(file_path, []).append(nid)
+
+    def resolve_prefix(nid: str) -> str | None:
+        if nid in node_ids:
+            return nid
+        prefix, separator, file_path = nid.partition(":")
+        if not separator or prefix not in CANONICAL_WHOLE_FILE_NODE_TYPES:
+            return None
+        candidates = ids_by_path.get(file_path, [])
+        return candidates[0] if len(candidates) == 1 else None
+
+    prefix_resolved = 0
+    for edge in all_edges:
+        for endpoint in ("source", "target"):
+            original = edge.get(endpoint, "")
+            resolved = resolve_prefix(original)
+            if resolved is not None and resolved != original:
+                edge[endpoint] = resolved
+                prefix_resolved += 1
+
+    # 先解析跨批次身份，再验证测试关系，避免有效测试边提前被删除。
     tested_by_added, tested_by_dropped, tested_by_tagged, tested_by_swapped = link_tests(
         nodes_by_id, all_edges
     )
 
     # ── Step 6: Deduplicate edges, drop dangling ─────────────────────
-    node_ids = set(nodes_by_id.keys())
     # Direction is part of the dedup key so a `forward` edge does not silently
     # overwrite a `bidirectional` one (or vice versa); they're different
     # semantic relationships that the dashboard renders distinctly.
@@ -919,7 +965,6 @@ def merge_and_normalize(
         direction = normalize_direction(edge.get("direction"))
         edge["direction"] = direction
         key = (src, tgt, etype, direction)
-
         if src not in node_ids or tgt not in node_ids:
             # Preserve normalized CURRENT analyzer evidence before unresolved
             # endpoints are discarded. Never collect edges from batch-existing.
@@ -960,6 +1005,8 @@ def merge_and_normalize(
             fixed_lines.append(f"  {count:>4} × complexity {pattern}")
     if edges_rewritten:
         fixed_lines.append(f"  {edges_rewritten:>4} × edge references rewritten after ID normalization")
+    if prefix_resolved:
+        fixed_lines.append(f"  {prefix_resolved:>4} × edge endpoints resolved to correct node-type prefix")
     if duplicate_count:
         fixed_lines.append(f"  {duplicate_count:>4} × duplicate node IDs removed (kept last)")
     if tested_by_swapped:
@@ -973,6 +1020,7 @@ def merge_and_normalize(
             sum(id_fix_patterns.values())
             + sum(complexity_fix_patterns.values())
             + edges_rewritten
+            + prefix_resolved
             + duplicate_count
             + tested_by_swapped
             + tested_by_dropped

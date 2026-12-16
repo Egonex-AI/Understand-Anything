@@ -4,7 +4,9 @@ import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -1235,12 +1237,24 @@ class NormalizeDirectionTests(unittest.TestCase):
         self.assertEqual(mbg.normalize_direction("BIDIRECTIONAL"), "bidirectional")
 
     def test_aliases_are_mapped(self) -> None:
-        self.assertEqual(mbg.normalize_direction("both"), "bidirectional")
-        self.assertEqual(mbg.normalize_direction("Mutual"), "bidirectional")
+        for alias, canonical in {
+            "to": "forward", "outbound": "forward",
+            "from": "backward", "inbound": "backward",
+            "both": "bidirectional", "mutual": "bidirectional",
+        }.items():
+            for value in (alias, alias.upper()):
+                with self.subTest(value=value):
+                    self.assertEqual(mbg.normalize_direction(value), canonical)
 
-    def test_unknown_values_fall_back_to_forward(self) -> None:
-        self.assertEqual(mbg.normalize_direction("sideways"), "forward")
-        self.assertEqual(mbg.normalize_direction(42), "forward")
+    def test_unknown_nonempty_strings_stop_merge(self) -> None:
+        for value in ("sideways", " ", "unknown"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Invalid edge direction"):
+                mbg.normalize_direction(value)
+
+    def test_non_string_values_default_to_forward(self) -> None:
+        for value in (42, True, [], {}):
+            with self.subTest(value=value):
+                self.assertEqual(mbg.normalize_direction(value), "forward")
 
 
 class MergeEdgeDirectionTests(unittest.TestCase):
@@ -1287,6 +1301,73 @@ class MergeEdgeDirectionTests(unittest.TestCase):
         self.assertEqual(len(edges), 1)
         self.assertEqual(edges[0]["direction"], "bidirectional")
         self.assertEqual(edges[0]["weight"], 0.9)
+
+    def test_backward_aliases_deduplicate_after_prefix_resolution(self) -> None:
+        edges = [
+            {"source": "file:src/a.ts", "target": "file:src/b.ts", "type": "depends_on", "direction": "forward", "weight": 0.4},
+            {"source": "config:src/a.ts", "target": "file:src/b.ts", "type": "depends_on", "direction": "from", "weight": 0.9, "description": "strong backward"},
+            {"source": "file:src/a.ts", "target": "document:src/b.ts", "type": "depends_on", "direction": "INBOUND", "weight": 0.3},
+            {"source": "file:src/a.ts", "target": "file:src/b.ts", "type": "depends_on", "direction": "backward", "weight": 0.7},
+        ]
+        batch = self._two_node_batch(edges[0])
+        batch["edges"] = edges
+        assembled, _ = mbg.merge_and_normalize([batch])
+        self.assertEqual(len(assembled["edges"]), 2)
+        backward = next(edge for edge in assembled["edges"] if edge["direction"] == "backward")
+        self.assertEqual(backward["source"], "file:src/a.ts")
+        self.assertEqual(backward["target"], "file:src/b.ts")
+        self.assertEqual(backward["weight"], 0.9)
+        self.assertEqual(backward["description"], "strong backward")
+
+    def test_cli_preserves_three_canonical_directions_between_the_same_nodes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ua-batch-directions-") as directory:
+            root = Path(directory)
+            intermediate = root / ".ua" / "intermediate"
+            intermediate.mkdir(parents=True)
+            edges = [
+                {"source": "file:src/a.ts", "target": "file:src/b.ts",
+                 "type": "depends_on", "direction": direction, "weight": 0.7}
+                for direction in ("forward", "backward", "bidirectional")
+            ]
+            batch = self._two_node_batch(edges[0])
+            batch["edges"] = edges
+            (intermediate / "batch-1.json").write_text(json.dumps(batch), encoding="utf-8")
+            record_expected_batch(intermediate, "batch-1.json", batch["nodes"])
+            result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            assembled = json.loads((intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+            self.assertEqual(assembled["edges"], edges)
+
+    def test_invalid_directions_fail_before_dangling_or_test_edges_are_removed(self) -> None:
+        for edge_type in ("depends_on", "tested_by"):
+            batch = self._two_node_batch({
+                "source": "file:src/a.ts", "target": "file:missing.ts",
+                "type": edge_type, "direction": "sideways",
+            })
+            with self.subTest(edge_type=edge_type), self.assertRaisesRegex(ValueError, "Invalid edge direction"):
+                mbg.merge_and_normalize([batch])
+
+    def test_cli_rejects_invalid_direction_without_overwriting_outputs(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ua-batch-direction-") as directory:
+            root = Path(directory)
+            intermediate = root / ".ua" / "intermediate"
+            intermediate.mkdir(parents=True)
+            published = root / ".ua" / "knowledge-graph.json"
+            assembled_path = intermediate / "assembled-graph.json"
+            original = json.dumps({"nodes": [_file_node("old.ts")], "edges": []}).encode()
+            for path in (published, assembled_path):
+                path.write_bytes(original)
+            batch = self._two_node_batch({
+                "source": "file:src/a.ts", "target": "file:src/b.ts",
+                "type": "depends_on", "direction": "sideways",
+            })
+            (intermediate / "batch-1.json").write_text(json.dumps(batch), encoding="utf-8")
+            record_expected_batch(intermediate, "batch-1.json", batch["nodes"])
+            result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Invalid edge direction", result.stderr)
+            for path in (published, assembled_path):
+                self.assertEqual(path.read_bytes(), original)
 
 
 # ── Multi-part batch handling ─────────────────────────────────────────────
@@ -1647,6 +1728,205 @@ class TestUaDirResolution(unittest.TestCase):
             (self.tmp / ".understand-anything" / "intermediate" / "assembled-graph.json").is_file()
         )
         self.assertFalse((self.tmp / ".ua" / "intermediate" / "assembled-graph.json").exists())
+
+
+
+class PrefixResolutionTests(unittest.TestCase):
+    """Cross-batch endpoints whose node-type prefix was guessed wrong.
+
+    A file-analyzer that emits an edge into another batch has to guess the
+    target's node-type prefix; `neighborMap` only resolves code imports, so
+    doc->pipeline and config->code references have no ground truth. Without
+    resolution those edges are dropped silently.
+    """
+
+    @staticmethod
+    def _node(node_id: str, node_type: str, path: str) -> dict[str, Any]:
+        return {
+            "id": node_id,
+            "type": node_type,
+            "name": path.rsplit("/", 1)[-1],
+            "filePath": path,
+            "summary": "",
+            "tags": [],
+            "complexity": "simple",
+        }
+
+    def _merge(self, edges: list[dict[str, Any]]):
+        owner = {
+            "nodes": [
+                self._node("pipeline:wf/a.md", "pipeline", "wf/a.md"),
+                self._node("file:src/x.ts", "file", "src/x.ts"),
+                self._node("file:amb/y.ts", "file", "amb/y.ts"),
+                self._node("config:amb/y.ts", "config", "amb/y.ts"),
+            ],
+            "edges": [],
+        }
+        citer = {
+            "nodes": [self._node("document:docs/d.md", "document", "docs/d.md")],
+            "edges": edges,
+        }
+        return mbg.merge_and_normalize([owner, citer])
+
+    @staticmethod
+    def _edge(target: str, etype: str = "documents") -> dict[str, Any]:
+        return {
+            "source": "document:docs/d.md",
+            "target": target,
+            "type": etype,
+            "direction": "forward",
+            "weight": 0.5,
+        }
+
+    def test_document_prefix_resolves_to_pipeline(self) -> None:
+        assembled, _ = self._merge([self._edge("document:wf/a.md")])
+        targets = [e["target"] for e in assembled["edges"]]
+        self.assertIn("pipeline:wf/a.md", targets)
+
+    def test_config_prefix_resolves_to_file(self) -> None:
+        assembled, _ = self._merge([self._edge("config:src/x.ts", "related")])
+        targets = [e["target"] for e in assembled["edges"]]
+        self.assertIn("file:src/x.ts", targets)
+
+    def test_missing_target_still_dropped(self) -> None:
+        assembled, report = self._merge([self._edge("document:ghost/nope.md")])
+        self.assertEqual(assembled["edges"], [])
+        self.assertIn("ghost/nope.md", "\n".join(report))
+
+    def test_ambiguous_body_still_dropped(self) -> None:
+        """Two nodes share the body `amb/y.ts` — resolution must not guess."""
+        assembled, report = self._merge([self._edge("document:amb/y.ts", "related")])
+        self.assertEqual(assembled["edges"], [])
+        self.assertIn("amb/y.ts", "\n".join(report))
+
+    def test_resolution_reported_as_a_fix(self) -> None:
+        _assembled, report = self._merge(
+            [self._edge("document:wf/a.md"), self._edge("config:src/x.ts", "related")]
+        )
+        self.assertIn(
+            "edge endpoints resolved to correct node-type prefix", "\n".join(report)
+        )
+
+    def test_already_valid_endpoints_untouched(self) -> None:
+        """Edges that resolve today must take an unchanged path."""
+        assembled, _ = self._merge([self._edge("pipeline:wf/a.md")])
+        self.assertEqual(len(assembled["edges"]), 1)
+        self.assertEqual(assembled["edges"][0]["target"], "pipeline:wf/a.md")
+
+    def test_symbol_and_semantic_prefixes_are_not_interchangeable(self) -> None:
+        for target in (
+            "function:src/x.ts", "class:src/x.ts",
+            "domain:src/x.ts", "concept:src/x.ts", "src/x.ts",
+        ):
+            with self.subTest(target=target):
+                assembled, _ = self._merge([self._edge(target, "related")])
+                self.assertEqual(assembled["edges"], [])
+
+    def test_sql_and_api_whole_file_prefixes_resolve(self) -> None:
+        for node_type, path in (("table", "db/schema.sql"), ("endpoint", "api/openapi.yaml")):
+            with self.subTest(node_type=node_type):
+                assembled, _ = mbg.merge_and_normalize([{
+                    "nodes": [_whole_file_node("document", "docs/d.md"), _whole_file_node(node_type, path)],
+                    "edges": [self._edge(f"file:{path}")],
+                }])
+                self.assertEqual(assembled["edges"], [self._edge(f"{node_type}:{path}")])
+
+    def test_sql_and_api_child_identities_are_not_whole_file_candidates(self) -> None:
+        for node_type, path, name in (("table", "db/schema.sql", "users"), ("endpoint", "api/openapi.yaml", "listUsers")):
+            with self.subTest(node_type=node_type):
+                child = self._node(f"{node_type}:{path}:{name}", node_type, path)
+                assembled, _ = mbg.merge_and_normalize([{
+                    "nodes": [_whole_file_node("document", "docs/d.md"), child],
+                    "edges": [self._edge(f"file:{path}:{name}")],
+                }])
+                self.assertEqual(assembled["edges"], [])
+
+    def test_candidates_require_whole_file_identity_and_matching_path(self) -> None:
+        for candidate in (
+            self._node("function:src/x.ts", "function", "src/x.ts"),
+            self._node("pipeline:src/x.ts", "pipeline", "different.ts"),
+            self._node("pipeline:src/x.ts", "pipeline", ""),
+            self._node("pipeline:src/x.ts", "concept", "src/x.ts"),
+        ):
+            with self.subTest(candidate=candidate):
+                source = self._node("document:docs/d.md", "document", "docs/d.md")
+                assembled, _ = mbg.merge_and_normalize([{
+                    "nodes": [source, candidate],
+                    "edges": [self._edge("config:src/x.ts")],
+                }])
+                self.assertEqual(assembled["edges"], [])
+
+    def test_resolved_edges_deduplicate_by_weight_and_keep_directions(self) -> None:
+        edges = [
+            self._edge("pipeline:wf/a.md"),
+            {**self._edge("document:wf/a.md"), "weight": 0.9, "description": "stronger"},
+            {**self._edge("config:wf/a.md"), "direction": "both", "weight": 0.3},
+        ]
+        assembled, _ = self._merge(edges)
+        self.assertEqual(len(assembled["edges"]), 2)
+        by_direction = {edge["direction"]: edge for edge in assembled["edges"]}
+        self.assertEqual(by_direction["forward"]["weight"], 0.9)
+        self.assertEqual(by_direction["forward"]["description"], "stronger")
+        self.assertEqual(by_direction["bidirectional"]["weight"], 0.3)
+        self.assertTrue(all(edge["target"] == "pipeline:wf/a.md" for edge in assembled["edges"]))
+
+    def test_resolves_both_endpoints_before_test_linking(self) -> None:
+        assembled, _ = mbg.merge_and_normalize([{
+            "nodes": [_file_node("src/a.ts"), _file_node("tests/unrelated.test.ts")],
+            "edges": [{
+                "source": "config:tests/unrelated.test.ts", "target": "document:src/a.ts",
+                "type": "tested_by", "weight": 0.8,
+            }],
+        }])
+        self.assertEqual(len(assembled["edges"]), 1)
+        edge = assembled["edges"][0]
+        self.assertEqual((edge["source"], edge["target"]), ("file:src/a.ts", "file:tests/unrelated.test.ts"))
+        self.assertEqual(edge["weight"], 0.8)
+
+    def test_preserves_partly_resolved_current_evidence_only(self) -> None:
+        baseline = self._edge("function:src/x.ts:old", "calls")
+        current = {**self._edge("function:src/x.ts:missing", "calls"), "source": "config:docs/d.md"}
+        candidates = []
+        assembled, _ = mbg.merge_and_normalize([
+            {"nodes": [_whole_file_node("document", "docs/d.md")], "edges": [baseline]},
+            {"nodes": [], "edges": [current]},
+        ], current_edge_ids={id(current)}, dangling_candidates=candidates)
+        self.assertEqual(assembled["edges"], [])
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["source"], "document:docs/d.md")
+        self.assertEqual(candidates[0]["target"], "function:src/x.ts:missing")
+
+    def test_cli_preserves_resolved_relations_in_full_and_incremental_modes(self) -> None:
+        for incremental, owner_type, owner_path in (
+            (False, "pipeline", "wf/a.md"), (True, "pipeline", "wf/a.md"),
+            (False, "table", "db/schema.sql"), (False, "endpoint", "api/openapi.yaml"),
+        ):
+            with self.subTest(incremental=incremental, owner_type=owner_type), tempfile.TemporaryDirectory(prefix="ua-prefix-cli-") as directory:
+                root = Path(directory)
+                intermediate = root / ".ua" / "intermediate"
+                intermediate.mkdir(parents=True)
+                owner_name = "batch-existing.json" if incremental else "batch-1.json"
+                owner = {"nodes": [_whole_file_node(owner_type, owner_path)], "edges": []}
+                current = {"nodes": [_whole_file_node("document", "docs/d.md")], "edges": [self._edge(f"file:{owner_path}")]}
+                for name, batch in ((owner_name, owner), ("batch-2.json", current)):
+                    (intermediate / name).write_text(json.dumps(batch), encoding="utf-8")
+                    record_expected_batch(intermediate, name, batch["nodes"])
+                if incremental:
+                    source = root / "docs" / "d.md"
+                    source.parent.mkdir()
+                    source.write_text("# Documentation\n", encoding="utf-8")
+                    subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+                    subprocess.run(["git", "-C", str(root), "add", "docs/d.md"], check=True, capture_output=True)
+                    subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture"], check=True, capture_output=True)
+                    commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+                    plan = {"action": "PARTIAL_UPDATE", "baseCommit": commit, "headCommit": commit, "filesToReanalyze": ["docs/d.md"]}
+                    (intermediate / "incremental-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+                    baseline = {"version": 1, "baseCommit": commit, "headCommit": commit, "files": [{"filePath": "docs/d.md", "nodes": current["nodes"], "edges": []}]}
+                    (intermediate / "incremental-symbol-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+                result = subprocess.run([sys.executable, str(_MODULE_PATH), str(root)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                assembled = json.loads((intermediate / "assembled-graph.json").read_text(encoding="utf-8"))
+                self.assertEqual(assembled["edges"], [self._edge(f"{owner_type}:{owner_path}")])
 
 
 class TestIncrementalEdgeCandidates(unittest.TestCase):
