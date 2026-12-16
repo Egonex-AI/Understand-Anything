@@ -723,6 +723,40 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     expect(result.output.stats.totalEdges).toBe(2);
   });
 
+  it('reads multiline pnpm flow sequences with comments and quoted commas', () => {
+    const r = runFixture({
+      'package.json': '{"private":true}',
+      'pnpm-workspace.yaml': "packages: [\n  'packages/{shared,utils}', # libraries\n  'apps/*',\n]\ncatalog: {}\n",
+      'packages/shared/package.json': '{"name":"@acme/shared","main":"index.js"}',
+      'packages/shared/index.js': 'export const value = 1;',
+      'packages/utils/package.json': '{"name":"@acme/utils","main":"index.js"}',
+      'packages/utils/index.js': 'export const value = 2;',
+      'apps/web/package.json': '{"name":"@acme/web"}',
+      'apps/web/index.ts': "import '@acme/shared'; import '@acme/utils';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['apps/web/index.ts']).toEqual([
+      'packages/shared/index.js', 'packages/utils/index.js',
+    ]);
+  });
+
+  it('normalizes a trailing slash in a legacy package main before probing', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"shared","main":"./lib/"}',
+      'packages/shared/lib/index.js': 'module.exports = 1;',
+      'packages/shared/src/index.js': 'module.exports = 2;',
+      'packages/other/package.json': '{"name":"other","main":"./lib/"}',
+      'packages/other/lib.js': 'module.exports = 3;',
+      'packages/other/lib/index.js': 'module.exports = 4;',
+      'src/index.cjs': "require('shared');",
+      'src/other.cjs': "require('other');",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.cjs']).toEqual(['packages/shared/lib/index.js']);
+    expect(r.output.importMap['src/other.cjs']).toEqual(['packages/other/lib.js']);
+  });
+
   it('accepts a BOM in both root and member workspace package manifests', () => {
     const r = runFixture({
       'package.json': '\uFEFF{"workspaces":["packages/*"]}',

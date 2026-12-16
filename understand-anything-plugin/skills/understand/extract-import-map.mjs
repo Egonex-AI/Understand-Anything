@@ -506,7 +506,9 @@ function splitYamlFlowItems(value) {
 function parsePnpmWorkspaceGlobs(raw) {
   const globs = [];
   let inPackages = false;
-  for (const rawLine of raw.split('\n')) {
+  const lines = raw.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
     const line = rawLine.trimEnd();
     // YAML comments start at `#`. Workspace globs never contain `#`, so a
     // plain strip is enough here.
@@ -514,12 +516,18 @@ function parsePnpmWorkspaceGlobs(raw) {
     if (!inPackages) {
       const match = /^packages:\s*(.*)$/.exec(text);
       if (!match) continue;
-      const inline = match[1].trim();
+      let inline = match[1].trim();
       if (inline === '') {
         inPackages = true;
         continue;
       }
-      if (!inline.startsWith('[') || !inline.endsWith(']')) return null;
+      if (!inline.startsWith('[')) return null;
+      while (!inline.endsWith(']') && i + 1 < lines.length) {
+        const next = lines[++i].replace(/(^|\s)#.*$/, '');
+        if (/^\S/.test(next) && !next.startsWith(']')) return null;
+        inline += ' ' + next.trim();
+      }
+      if (!inline.endsWith(']')) return null;
       const items = splitYamlFlowItems(inline.slice(1, -1));
       if (!items) return null;
       for (const item of items) {
@@ -1123,12 +1131,13 @@ function isWorkspaceTargetContained(dir, candidate) {
  * Returns null when the target escapes the package directory or is not a
  * scanned file (e.g. `main: "dist/index.js"` in a build-output-only tree).
  */
-function probeWorkspaceTarget(dir, target, ctx) {
+function probeWorkspaceTarget(dir, target, ctx, legacyEntry = false) {
   if (typeof target !== 'string' || target.length === 0) return null;
   const candidate = posix.normalize(posix.join(dir, target));
   // Defensive: exports/main targets must stay inside the package directory.
   if (!isWorkspaceTargetContained(dir, candidate)) return null;
-  return probeWithExtensions(candidate, ctx.fileSet);
+  const probe = legacyEntry ? candidate.replace(/\/+$/, '') : candidate;
+  return probeWithExtensions(probe, ctx.fileSet);
 }
 
 /**
@@ -1177,7 +1186,7 @@ function resolveWorkspaceEntry(pkg, ctx, isRequire) {
   }
   const entryFields = isRequire ? ['source', 'main', 'module'] : ['source', 'module', 'main'];
   for (const field of entryFields) {
-    const probed = probeWorkspaceTarget(pkg.dir, pkg[field], ctx);
+    const probed = probeWorkspaceTarget(pkg.dir, pkg[field], ctx, true);
     if (probed) return probed;
   }
   for (const fallback of ['src/index', 'index']) {
