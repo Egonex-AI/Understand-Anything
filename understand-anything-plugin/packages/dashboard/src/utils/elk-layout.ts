@@ -212,6 +212,7 @@ export function repairElkInput(
 }
 
 const elk = new ELK();
+const layoutCache = new Map<string, ElkLayoutResult>();
 
 export interface ElkLayoutOptions {
   strict?: boolean;
@@ -226,10 +227,22 @@ export async function applyElkLayout(
   input: ElkInput,
   opts: ElkLayoutOptions = {},
 ): Promise<ElkLayoutResult> {
-  const { input: repaired, issues } = repairElkInput(input, opts);
+  const key = JSON.stringify([input, opts.strict ?? false]);
+  const cached = layoutCache.get(key);
+  if (cached) {
+    layoutCache.delete(key);
+    layoutCache.set(key, cached);
+    return structuredClone(cached);
+  }
+  const { input: repaired, issues } = repairElkInput(structuredClone(input), opts);
   try {
     const positioned = (await elk.layout(repaired as never)) as ElkInput;
-    return { positioned, issues };
+    const result = { positioned, issues };
+    if (key.length <= 2_000_000) {
+      layoutCache.set(key, structuredClone(result));
+      if (layoutCache.size > 8) layoutCache.delete(layoutCache.keys().next().value!);
+    }
+    return result;
   } catch (err) {
     const fatal: GraphIssue = {
       level: "fatal",

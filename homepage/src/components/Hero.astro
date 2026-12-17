@@ -1,447 +1,167 @@
 ---
-const githubUrl = 'https://github.com/Egonex-AI/Understand-Anything';
-const egonexUrl = 'https://egonex.ai';
+const base = import.meta.env.BASE_URL;
+const demoUrl = `${base.endsWith('/') ? base : base + '/'}demo/index.html`;
+const structural = ['Hierarchical drill-down', 'Fuzzy search', 'Filter by type', '26+ file types'];
+const meaning = ['Domain mapping', 'Business flows', 'Process steps', 'AI-generated tours'];
 ---
 
 <section class="hero">
-  <div class="hero-bg">
-    <img src="/images/hero.jpg" alt="" class="hero-bg-img" loading="eager" />
-    <div class="hero-overlay"></div>
+  <div class="container hero-copy">
+    <span class="label reveal">Open source · Free forever</span>
+    <h1 class="reveal reveal-d1">Graphs that teach<br />the codebase.</h1>
+    <p class="lede reveal reveal-d2">
+      Other tools show you a hairball. Understand Anything turns any repository into an interactive
+      knowledge graph — structure, business logic and guided tours — that people and agents can learn from.
+    </p>
+    <div class="ctas reveal reveal-d2">
+      <a class="btn btn-primary" href="#install">Get started</a>
+      <a class="btn btn-outline" href={demoUrl} target="_blank" rel="noopener">Open the demo full screen</a>
+    </div>
+    <p class="trend reveal reveal-d3"><span>#1</span> Repository of the Day on GitHub Trending</p>
   </div>
 
-  <div class="hero-content">
-    <span class="hero-badge anim anim-1">AI-Powered Code Understanding</span>
-
-    <h1 class="hero-title anim anim-2">
-      <span class="hero-grad">Understand</span> Anything
-    </h1>
-
-    <p class="hero-bridge anim anim-3">
-      <a href={egonexUrl} target="_blank" rel="noopener noreferrer">Understand Anyone.</a>
-    </p>
-
-    <p class="hero-belief anim anim-4">
-      AI should help people, not replace them.
-    </p>
-
-    <p class="hero-tagline anim anim-4">
-      Other tools show you a <span class="hero-problem">hairball</span>.
-      We <span class="hero-value">teach</span> you the codebase.
-    </p>
-
-    <div class="hero-pillars anim anim-5">
-      <span class="pillar">Structure & Dependencies</span>
-      <span class="pillar-dot">&middot;</span>
-      <span class="pillar">Business Logic</span>
-      <span class="pillar-dot">&middot;</span>
-      <span class="pillar">Guided Tours</span>
+  <div class="container demo-wrap" id="live-demo">
+    <div class="window demo reveal reveal-d2">
+      <div class="window-bar"><i></i><i></i><i></i><span>Live demo · the real dashboard, exploring Google's microservices-demo</span></div>
+      <div class="frame">
+        <iframe src={`${demoUrl}?onboard=off`} title="Understand Anything — live demo"></iframe>
+      </div>
     </div>
 
-    <div class="hero-actions anim anim-6">
-      <a href="#install" class="hero-cta">Get Started</a>
-      <a href="/demo/" class="hero-demo">Live Demo &rarr;</a>
-      <a href={githubUrl} target="_blank" rel="noopener noreferrer" class="hero-secondary">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="vertical-align:-2px;margin-right:4px;"><path d="M12 .587l3.668 7.568L24 9.306l-6 5.986 1.416 8.421L12 19.897l-7.416 3.816L6 15.292 0 9.306l8.332-1.151z"/></svg>
-        Star on GitHub
-      </a>
+    <div class="tags reveal">
+      {structural.map((t) => <span class="pill">{t}</span>)}
+      {meaning.map((t) => <span class="pill gold">{t}</span>)}
     </div>
 
-    <a href="https://trendshift.io/repositories/23482" target="_blank" rel="noopener noreferrer" class="hero-trendshift anim anim-6">
-      <img src="https://trendshift.io/api/badge/repositories/23482" alt="Understand Anything | Trendshift" width="250" height="55" loading="lazy" />
-    </a>
-
-    <a href={egonexUrl} target="_blank" rel="noopener noreferrer" class="hero-company anim anim-6">
-      <span class="hero-company-label">Company</span>
-      <span class="hero-company-divider">&middot;</span>
-      <span class="hero-company-site">egonex.ai</span>
-      <span class="hero-company-arrow">&rarr;</span>
-    </a>
+    <p class="works reveal">
+      Works with <b>Claude Code</b><i>·</i><b>Codex</b><i>·</i><b>Gemini CLI</b><i>·</i><b>OpenCode</b><i>·</i>and more
+    </p>
   </div>
 </section>
 
 <style>
   .hero {
+    padding: 72px 0 40px;
     position: relative;
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
     overflow: hidden;
-    padding: 2rem;
   }
 
-  .hero-bg {
+  .hero::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: -260px;
+    width: 1100px;
+    height: 700px;
+    transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgba(212, 165, 116, 0.16), transparent 70%);
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  .hero-copy {
+    text-align: center;
+    max-width: 900px;
+  }
+
+  h1 {
+    font-size: clamp(3rem, 8.4vw, 6.2rem);
+    line-height: 0.98;
+    letter-spacing: -0.02em;
+    margin-top: 22px;
+  }
+
+  .lede {
+    max-width: 660px;
+    margin: 26px auto 0;
+    font-size: clamp(1.02rem, 1.6vw, 1.18rem);
+    color: var(--text-secondary);
+  }
+
+  .ctas {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 34px;
+  }
+
+  .trend {
+    margin-top: 22px;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+
+  .trend span {
+    color: var(--accent);
+    margin-right: 6px;
+  }
+
+  .demo-wrap {
+    max-width: 1320px;
+    margin-top: 64px;
+    scroll-margin-top: 88px;
+  }
+
+  .frame {
+    position: relative;
+    aspect-ratio: 16 / 9.2;
+    background: var(--root);
+  }
+
+  .frame iframe {
     position: absolute;
     inset: 0;
-    z-index: 0;
-  }
-
-  .hero-bg-img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    opacity: 0.2;
+    border: 0;
   }
 
-  .hero-overlay {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      to bottom,
-      rgba(10, 10, 10, 0.4) 0%,
-      rgba(10, 10, 10, 0.75) 55%,
-      var(--bg) 100%
-    );
-  }
-
-  .hero-content {
-    position: relative;
-    z-index: 1;
-    width: min(100%, 900px);
-    max-width: 900px;
+  .tags {
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0;
-  }
-
-  /* Badge */
-  .hero-badge {
-    display: inline-block;
-    font-family: var(--font-code);
-    font-size: 0.8rem;
-    letter-spacing: 0.08em;
-    color: #d4a574;
-    border: 1px solid rgba(212, 165, 116, 0.3);
-    padding: 0.4rem 1.2rem;
-    border-radius: 100px;
-    margin-bottom: 2.5rem;
-  }
-
-  /* Headline */
-  .hero-title {
-    font-family: var(--font-heading);
-    font-size: clamp(2.75rem, 9vw, 7rem);
-    color: #e8e2d8;
-    line-height: 1.05;
-    letter-spacing: -0.025em;
-    margin-bottom: 2rem;
-    white-space: nowrap;
-    max-width: 100%;
-  }
-
-  .hero-grad {
-    display: inline-block;
-    background: linear-gradient(135deg, #c9867a, #b8865c, #d4a574);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-    text-shadow: none;
-  }
-
-  .hero-bridge {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    color: #e8e2d8;
-    font-family: var(--font-heading);
-    font-size: 1.8rem;
-    line-height: 1.25;
-    margin: -0.4rem 0 0.8rem;
-  }
-
-  .hero-bridge a {
-    color: #d4a574;
-    text-decoration: none;
-    transition: color 0.2s ease, text-shadow 0.2s ease;
-  }
-
-  .hero-bridge a:hover {
-    color: #e8c99e;
-    text-decoration: none;
-    text-shadow: 0 0 20px rgba(212, 165, 116, 0.18);
-  }
-
-  .hero-belief {
-    color: #a9a196;
-    font-size: 1.08rem;
-    line-height: 1.6;
-    margin: 0 0 0.75rem;
-  }
-
-  /* Tagline */
-  .hero-tagline {
-    font-size: 1.08rem;
-    color: #8a8578;
-    line-height: 1.6;
-    max-width: 900px;
-    white-space: nowrap;
-    margin-bottom: 1.5rem;
-  }
-
-  .hero-problem {
-    color: #c9867a;
-    font-style: italic;
-  }
-
-  .hero-value {
-    color: #d4a574;
-    font-weight: 600;
-  }
-
-  /* Pillars */
-  .hero-pillars {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 3rem;
     flex-wrap: wrap;
     justify-content: center;
+    gap: 8px;
+    margin-top: 28px;
   }
 
-  .pillar {
+  .works {
+    margin-top: 24px;
+    text-align: center;
     font-size: 0.9rem;
-    color: #e8e2d8;
-    font-weight: 600;
-    letter-spacing: 0.01em;
+    color: var(--text-muted);
   }
 
-  .pillar-dot {
-    color: #d4a574;
-    font-size: 1.2rem;
-    line-height: 1;
+  .works b {
+    color: var(--text-secondary);
+    font-weight: 400;
   }
 
-  /* CTAs */
-  .hero-actions {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 1.5rem;
-    flex-wrap: wrap;
+  .works i {
+    font-style: normal;
+    margin: 0 10px;
+    color: var(--line-strong);
   }
 
-  .hero-cta {
-    background: #d4a574;
-    color: #0a0a0a;
-    padding: 0.85rem 2.5rem;
-    border-radius: 8px;
-    font-weight: 600;
-    font-size: 1.05rem;
-    text-decoration: none;
-    transition: box-shadow 0.3s ease, transform 0.2s ease;
-  }
-
-  .hero-cta:hover {
-    text-decoration: none;
-    box-shadow: 0 0 30px rgba(212, 165, 116, 0.15), 0 0 60px rgba(212, 165, 116, 0.08);
-    transform: translateY(-2px);
-  }
-
-  .hero-demo {
-    border: 1.5px solid #d4a574;
-    color: #d4a574;
-    padding: 0.85rem 2.5rem;
-    border-radius: 8px;
-    font-weight: 600;
-    font-size: 1.05rem;
-    text-decoration: none;
-    transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.2s ease;
-  }
-
-  .hero-demo:hover {
-    background: rgba(212, 165, 116, 0.1);
-    box-shadow: 0 0 20px rgba(212, 165, 116, 0.15);
-    transform: translateY(-2px);
-    text-decoration: none;
-  }
-
-  .hero-secondary {
-    color: #8a8578;
-    font-size: 0.95rem;
-    text-decoration: none;
-    transition: color 0.2s;
-  }
-
-  .hero-secondary:hover {
-    color: #d4a574;
-    text-decoration: none;
-  }
-
-  /* Trendshift badge */
-  .hero-trendshift {
-    margin-top: 1.75rem;
-    display: inline-block;
-    line-height: 0;
-    transition: transform 0.2s ease, filter 0.2s ease;
-  }
-
-  .hero-trendshift img {
-    display: block;
-    width: 250px;
-    height: 55px;
-  }
-
-  .hero-trendshift:hover {
-    transform: translateY(-2px);
-    filter: drop-shadow(0 0 14px rgba(212, 165, 116, 0.25));
-  }
-
-  .hero-company {
-    margin-top: 1.25rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.45rem 1.1rem;
-    border: 1px solid rgba(212, 165, 116, 0.3);
-    border-radius: 100px;
-    background: rgba(212, 165, 116, 0.04);
-    text-decoration: none;
-    transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease,
-      background-color 0.25s ease;
-  }
-
-  .hero-company:hover {
-    border-color: rgba(212, 165, 116, 0.55);
-    background: rgba(212, 165, 116, 0.08);
-    box-shadow: 0 0 24px rgba(212, 165, 116, 0.15);
-    transform: translateY(-1px);
-    text-decoration: none;
-  }
-
-  .hero-company-label {
-    font-family: var(--font-code);
-    font-size: 0.7rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #d4a574;
-  }
-
-  .hero-company-divider {
-    color: rgba(212, 165, 116, 0.45);
-    font-size: 0.85rem;
-    line-height: 1;
-  }
-
-  .hero-company-site {
-    font-family: var(--font-code);
-    font-size: 0.82rem;
-    color: #e8e2d8;
-  }
-
-  .hero-company-arrow {
-    color: #d4a574;
-    font-size: 0.95rem;
-    line-height: 1;
-    transition: transform 0.2s ease;
-  }
-
-  .hero-company:hover .hero-company-arrow {
-    transform: translateX(3px);
-  }
-
-  /* Staggered entrance */
-  @keyframes heroIn {
-    from {
-      opacity: 0;
-      transform: translateY(24px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
+  @media (max-width: 720px) {
+    .frame {
+      aspect-ratio: 3 / 4;
     }
   }
 
-  .anim {
-    opacity: 0;
-    animation: heroIn 0.8s ease-out forwards;
-  }
+  @media (max-width: 680px) {
+    .hero {
+      padding-top: 48px;
+    }
 
-  .anim-1 { animation-delay: 0.1s; }
-  .anim-2 { animation-delay: 0.3s; }
-  .anim-3 { animation-delay: 0.55s; }
-  .anim-4 { animation-delay: 0.75s; }
-  .anim-5 { animation-delay: 0.95s; }
-  .anim-6 { animation-delay: 1.1s; }
+    .demo-wrap {
+      margin-top: 44px;
+    }
 
-  /* Responsive */
-  @media (max-width: 900px) {
-    .hero-bridge {
-      max-width: 26ch;
+    h1 br {
+      display: none;
     }
-    .hero-belief {
-      max-width: 34ch;
-    }
-    .hero-tagline {
-      white-space: normal;
-      max-width: 36ch;
-      margin-left: auto;
-      margin-right: auto;
-    }
-  }
-
-  @media (max-width: 768px) {
-    .hero { padding: 5rem 1.5rem 3rem; min-height: auto; }
-    .hero-content { gap: 0; }
-    .hero-pillars { gap: 0.5rem; margin-bottom: 2.25rem; }
-    .pillar { font-size: 0.8rem; }
-    .hero-badge {
-      font-size: 0.72rem;
-      padding: 0.35rem 1rem;
-      margin-bottom: 1.75rem;
-    }
-    .hero-title { margin-bottom: 1.5rem; }
-    .hero-bridge {
-      font-size: 1.35rem;
-      margin-top: -0.25rem;
-    }
-    .hero-belief,
-    .hero-tagline {
-      font-size: 0.98rem;
-    }
-  }
-
-  @media (max-width: 640px) {
-    .hero-title {
-      white-space: normal;
-      line-height: 1.02;
-      letter-spacing: -0.03em;
-      text-wrap: balance;
-    }
-    /* Stack the two words on dedicated lines for editorial drama */
-    .hero-title .hero-grad { display: block; }
-  }
-
-  @media (max-width: 540px) {
-    .hero-actions {
-      flex-direction: column;
-      gap: 0.75rem;
-      width: 100%;
-      max-width: 320px;
-    }
-    .hero-cta,
-    .hero-demo {
-      width: 100%;
-      text-align: center;
-      padding: 0.85rem 1.5rem;
-      justify-content: center;
-    }
-    .hero-pillars { flex-direction: column; gap: 0.4rem; }
-    .pillar-dot { display: none; }
-    .hero-company {
-      flex-direction: column;
-      gap: 0.25rem;
-      padding: 0.6rem 1.25rem;
-      max-width: 100%;
-    }
-    .hero-company-divider { display: none; }
-    .hero-company-site { font-size: 0.78rem; }
-  }
-
-  @media (max-width: 480px) {
-    .hero { padding: 4rem 1.25rem 2.25rem; }
   }
 </style>

@@ -98,20 +98,6 @@
       "complexity": "moderate"
     },
     {
-      "id": "file:packages/core/src/embedding-search.ts",
-      "type": "file",
-      "name": "embedding-search.ts",
-      "filePath": "packages/core/src/embedding-search.ts",
-      "summary": "Implements vector-embedding-based semantic search over graph nodes using cosine similarity, with score inversion to match Fuse.js convention.",
-      "tags": [
-        "semantic-search",
-        "embeddings",
-        "cosine-similarity",
-        "utility"
-      ],
-      "complexity": "moderate"
-    },
-    {
       "id": "function:packages/core/src/schema.ts:validateGraph",
       "type": "function",
       "name": "validateGraph",
@@ -145,40 +131,6 @@
         "utility"
       ],
       "complexity": "moderate"
-    },
-    {
-      "id": "class:packages/core/src/embedding-search.ts:SemanticSearchEngine",
-      "type": "class",
-      "name": "SemanticSearchEngine",
-      "filePath": "packages/core/src/embedding-search.ts",
-      "lineRange": [
-        37,
-        83
-      ],
-      "summary": "Vector search engine using pre-computed embeddings and cosine similarity with optional type and threshold filters.",
-      "tags": [
-        "semantic-search",
-        "embeddings",
-        "vector-search"
-      ],
-      "complexity": "moderate"
-    },
-    {
-      "id": "function:packages/core/src/embedding-search.ts:cosineSimilarity",
-      "type": "function",
-      "name": "cosineSimilarity",
-      "filePath": "packages/core/src/embedding-search.ts",
-      "lineRange": [
-        14,
-        30
-      ],
-      "summary": "Computes the cosine similarity between two numeric vectors in a single pass.",
-      "tags": [
-        "math",
-        "cosine-similarity",
-        "utility"
-      ],
-      "complexity": "simple"
     },
     {
       "id": "function:packages/core/src/staleness.ts:getChangedFiles",
@@ -813,7 +765,7 @@
         18,
         21
       ],
-      "summary": "Writes a KnowledgeGraph as JSON to .understand-anything/knowledge-graph.json.",
+      "summary": "Writes a KnowledgeGraph as JSON to the data directory's knowledge-graph.json (.ua/, or legacy .understand-anything/ when present).",
       "tags": [
         "persistence",
         "write",
@@ -848,7 +800,7 @@
         45,
         48
       ],
-      "summary": "Writes AnalysisMeta to .understand-anything/meta.json.",
+      "summary": "Writes AnalysisMeta to the data directory's meta.json (.ua/, or legacy .understand-anything/ when present).",
       "tags": [
         "persistence",
         "write",
@@ -1634,13 +1586,6 @@
     },
     {
       "source": "file:packages/core/src/index.ts",
-      "target": "file:packages/core/src/embedding-search.ts",
-      "type": "imports",
-      "direction": "forward",
-      "weight": 0.7
-    },
-    {
-      "source": "file:packages/core/src/index.ts",
       "target": "file:packages/core/src/persistence/index.ts",
       "type": "imports",
       "direction": "forward",
@@ -1724,20 +1669,6 @@
       "weight": 0.7
     },
     {
-      "source": "file:packages/core/src/embedding-search.ts",
-      "target": "file:packages/core/src/types.ts",
-      "type": "imports",
-      "direction": "forward",
-      "weight": 0.7
-    },
-    {
-      "source": "file:packages/core/src/embedding-search.ts",
-      "target": "file:packages/core/src/search.ts",
-      "type": "imports",
-      "direction": "forward",
-      "weight": 0.7
-    },
-    {
       "source": "file:packages/core/src/schema.ts",
       "target": "function:packages/core/src/schema.ts:validateGraph",
       "type": "contains",
@@ -1747,20 +1678,6 @@
     {
       "source": "file:packages/core/src/search.ts",
       "target": "class:packages/core/src/search.ts:SearchEngine",
-      "type": "contains",
-      "direction": "forward",
-      "weight": 1
-    },
-    {
-      "source": "file:packages/core/src/embedding-search.ts",
-      "target": "class:packages/core/src/embedding-search.ts:SemanticSearchEngine",
-      "type": "contains",
-      "direction": "forward",
-      "weight": 1
-    },
-    {
-      "source": "file:packages/core/src/embedding-search.ts",
-      "target": "function:packages/core/src/embedding-search.ts:cosineSimilarity",
       "type": "contains",
       "direction": "forward",
       "weight": 1
@@ -1792,20 +1709,6 @@
       "type": "calls",
       "direction": "forward",
       "weight": 0.8
-    },
-    {
-      "source": "class:packages/core/src/embedding-search.ts:SemanticSearchEngine",
-      "target": "function:packages/core/src/embedding-search.ts:cosineSimilarity",
-      "type": "calls",
-      "direction": "forward",
-      "weight": 0.8
-    },
-    {
-      "source": "class:packages/core/src/embedding-search.ts:SemanticSearchEngine",
-      "target": "class:packages/core/src/search.ts:SearchEngine",
-      "type": "similar_to",
-      "direction": "bidirectional",
-      "weight": 0.6
     },
     {
       "source": "file:packages/core/src/schema.ts",
@@ -2922,10 +2825,9 @@
     {
       "id": "layer:search",
       "name": "Search & Core Services Layer",
-      "description": "Cross-cutting core services including fuzzy search, semantic search, staleness detection, and barrel entry point",
+      "description": "Cross-cutting core services including fuzzy search, staleness detection, and barrel entry point",
       "nodeIds": [
         "file:packages/core/src/search.ts",
-        "file:packages/core/src/embedding-search.ts",
         "file:packages/core/src/staleness.ts",
         "file:packages/core/src/index.ts"
       ]
@@ -3039,13 +2941,12 @@
     },
     {
       "order": 8,
-      "title": "Search: Fuzzy and Semantic Modes",
-      "description": "SearchEngine wraps Fuse.js for weighted fuzzy matching. SemanticSearchEngine uses cosine similarity over embeddings. Both return results in the same shape (lower score = better match), so the dashboard can toggle between modes seamlessly.",
+      "title": "Fuzzy Search",
+      "description": "SearchEngine wraps Fuse.js for weighted fuzzy matching across node names, summaries, and tags. Results use a lower score for a better match.",
       "nodeIds": [
-        "file:packages/core/src/search.ts",
-        "file:packages/core/src/embedding-search.ts"
+        "file:packages/core/src/search.ts"
       ],
-      "languageLesson": "Both engines adopt score = 0 (perfect) to 1 (no match). SemanticSearchEngine translates cosine similarity via score = 1 - similarity."
+      "languageLesson": "Fuse.js scores range from 0 for a perfect match to 1 for no match. Weighted fields determine how names, summaries, and tags contribute to ranking."
     },
     {
       "order": 9,

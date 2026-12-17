@@ -15,7 +15,11 @@ import PersonaSelector from "./components/PersonaSelector";
 import ProjectOverview from "./components/ProjectOverview";
 import FileExplorer from "./components/FileExplorer";
 import WarningBanner from "./components/WarningBanner";
+import AnalysisBanner from "./components/AnalysisBanner";
+import StalenessBanner from "./components/StalenessBanner";
 import TokenGate from "./components/TokenGate";
+import CloudBar from "./components/CloudBar";
+import { CLOUD, CLOUD_TOKEN, cloudDataUrl } from "./cloud";
 import MobileLayout from "./components/MobileLayout";
 import { useIsMobile } from "./hooks/useIsMobile";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
@@ -24,6 +28,12 @@ import { ThemeProvider } from "./themes/index.ts";
 import { ThemePicker } from "./components/ThemePicker.tsx";
 import type { ThemeConfig } from "./themes/index.ts";
 import { I18nProvider, useI18n } from "./contexts/I18nContext.tsx";
+import {
+  requestFreshnessReport,
+  shouldRequestFreshness,
+  startFreshnessRefresh,
+  type DashboardFreshnessReport,
+} from "./freshness";
 
 // Lazy-load heavy / optional components so they ship in separate chunks.
 const CodeViewer = lazy(() => import("./components/CodeViewer"));
@@ -43,11 +53,14 @@ function shouldShowOnboarding(): boolean {
   if (typeof window === "undefined") return false;
   const params = new URLSearchParams(window.location.search);
   if (params.get("onboard") === "force") return true;
+  // Embeds (the homepage hero) open straight onto the graph.
+  if (params.get("onboard") === "off") return false;
   return window.localStorage.getItem(ONBOARDING_DISMISSED_KEY) !== "1";
 }
 
 /** Resolve data file URL — in demo mode, use env var URLs; otherwise use local paths with token. */
 function dataUrl(fileName: string, token: string | null): string {
+  if (CLOUD) return cloudDataUrl(CLOUD, fileName);
   if (DEMO_MODE) {
     const envMap: Record<string, string | undefined> = {
       "knowledge-graph.json": import.meta.env.VITE_GRAPH_URL,
@@ -55,6 +68,7 @@ function dataUrl(fileName: string, token: string | null): string {
       "meta.json": import.meta.env.VITE_META_URL,
       "diff-overlay.json": import.meta.env.VITE_DIFF_OVERLAY_URL,
       "config.json": import.meta.env.VITE_CONFIG_URL,
+      "staleness.json": import.meta.env.VITE_STALENESS_URL,
     };
     const url = envMap[fileName];
     if (url) return url;
@@ -70,6 +84,7 @@ function dataUrl(fileName: string, token: string | null): string {
  * If found in the URL, persist to sessionStorage and strip the param from the address bar.
  */
 function resolveInitialToken(): string | null {
+  if (CLOUD) return CLOUD_TOKEN;
   if (DEMO_MODE) return "__demo__";
   const params = new URLSearchParams(window.location.search);
   const urlToken = params.get("token");
@@ -94,6 +109,11 @@ function App() {
     setAccessToken(token);
   }, []);
 
+  // Cloud mode: the hosting server handles access control
+  if (CLOUD) {
+    return <Dashboard accessToken={CLOUD_TOKEN} />;
+  }
+
   // In demo mode, skip token gate entirely
   if (DEMO_MODE) {
     return <Dashboard accessToken="__demo__" />;
@@ -113,6 +133,8 @@ function Dashboard({ accessToken }: { accessToken: string }) {
   const setDiffOverlay = useDashboardStore((s) => s.setDiffOverlay);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [graphIssues, setGraphIssues] = useState<GraphIssue[]>([]);
+  const [graphFreshness, setGraphFreshness] =
+    useState<DashboardFreshnessReport | null>(null);
   const [metaTheme, setMetaTheme] = useState<ThemeConfig | null>(null);
   const [outputLanguage, setOutputLanguage] = useState<string | undefined>();
 
@@ -133,7 +155,26 @@ function Dashboard({ accessToken }: { accessToken: string }) {
 
   useEffect(() => {
     fetch(dataUrl("knowledge-graph.json", accessToken))
-      .then((res) => res.json())
+      .then(async (res) => {
+        // Guard res.ok before parsing (matching the meta.json/config.json/
+        // diff-overlay.json/domain-graph.json fetches in this file). Without
+        // this, a serving/config failure returns a 404 JSON error body that
+        // gets parsed and handed to validateGraph, which fails project-metadata
+        // validation and surfaces the misleading "Invalid knowledge graph:
+        // Missing or invalid project metadata" instead of the real cause
+        // (graph file not found / GRAPH_DIR unset). See issues #288, #406.
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const body = await res.json();
+            if (body?.error) detail = body.error;
+          } catch {
+            /* non-JSON error body; keep the status code */
+          }
+          throw new Error(detail);
+        }
+        return res.json();
+      })
       .then((data: unknown) => {
         const result = validateGraph(data);
         if (result.success && result.data) {
@@ -163,6 +204,29 @@ function Dashboard({ accessToken }: { accessToken: string }) {
         setLoadError(`Failed to load knowledge graph: ${err instanceof Error ? err.message : String(err)}`);
       });
   }, [setGraph]);
+
+  useEffect(() => {
+    if (
+      CLOUD ||
+      !shouldRequestFreshness(
+        DEMO_MODE,
+        import.meta.env.VITE_STALENESS_URL,
+      )
+    ) {
+      setGraphFreshness(null);
+      return;
+    }
+
+    return startFreshnessRefresh({
+      target: window,
+      load: (signal) =>
+        requestFreshnessReport(
+          dataUrl("staleness.json", accessToken),
+          signal,
+        ),
+      onResult: setGraphFreshness,
+    });
+  }, [accessToken]);
 
   useEffect(() => {
     fetch(dataUrl("diff-overlay.json", accessToken))
@@ -213,7 +277,9 @@ function Dashboard({ accessToken }: { accessToken: string }) {
           accessToken={accessToken}
           loadError={loadError}
           graphIssues={graphIssues}
+          graphFreshness={graphFreshness}
         />
+        {CLOUD && <CloudBar cloud={CLOUD} />}
       </ThemeProvider>
     </I18nProvider>
   );
@@ -223,10 +289,12 @@ function DashboardContent({
   accessToken,
   loadError,
   graphIssues,
+  graphFreshness,
 }: {
   accessToken: string;
   loadError: string | null;
   graphIssues: GraphIssue[];
+  graphFreshness: DashboardFreshnessReport | null;
 }) {
   const graph = useDashboardStore((s) => s.graph);
   const selectedNodeId = useDashboardStore((s) => s.selectedNodeId);
@@ -435,6 +503,7 @@ function DashboardContent({
         setShowKeyboardHelp={setShowKeyboardHelp}
         loadError={loadError}
         allIssues={allIssues}
+        graphFreshness={graphFreshness}
         shortcuts={shortcuts}
       />
     );
@@ -620,6 +689,10 @@ function DashboardContent({
 
       {/* Search */}
       <SearchBar />
+
+      {/* Graph freshness warning banner */}
+      {!loadError && <StalenessBanner freshness={graphFreshness} />}
+      {!loadError && <AnalysisBanner analysis={graph?.analysis} />}
 
       {/* Validation warning banner */}
       {allIssues.length > 0 && !loadError && (

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { MarkdownParser } from "../plugins/parsers/markdown-parser.js";
 import { YAMLConfigParser } from "../plugins/parsers/yaml-parser.js";
-import { JSONConfigParser, stripJsoncSyntax } from "../plugins/parsers/json-parser.js";
+import { JSONConfigParser } from "../plugins/parsers/json-parser.js";
 import { TOMLParser } from "../plugins/parsers/toml-parser.js";
 import { EnvParser } from "../plugins/parsers/env-parser.js";
 import { DockerfileParser } from "../plugins/parsers/dockerfile-parser.js";
@@ -149,10 +149,9 @@ describe("JSONConfigParser", () => {
     expect(refs).toHaveLength(0);
   });
 
-  it("handles invalid JSON gracefully", () => {
+  it("rejects invalid JSON with its source filename", () => {
     const content = "not json at all";
-    const result = parser.analyzeFile("broken.json", content);
-    expect(result.sections).toHaveLength(0);
+    expect(() => parser.analyzeFile("broken.json", content)).toThrow(/broken.json: .* at offset/);
   });
 
   it("declares json plus the JSON-flavored special formats as supported languages", () => {
@@ -180,33 +179,43 @@ describe("JSONConfigParser", () => {
     const result = parser.analyzeFile("config.jsonc", content);
     expect(result.sections!.map((s) => s.name)).toEqual(["url", "note"]);
   });
-});
 
-describe("stripJsoncSyntax", () => {
-  it("strips line comments", () => {
-    expect(stripJsoncSyntax('{"a": 1} // tail')).toBe('{"a": 1} ');
+  it("uses top-level keys to calculate non-inverted section ranges", () => {
+    const content = [
+      "{",
+      '  "description": "mentions target",',
+      '  /* "target" before the nested key */',
+      '  "nested": {',
+      '    "target": 1',
+      "  },",
+      '  "\\u0074arget": 2,',
+      '  "last": { "target": 3 }',
+      "}",
+    ].join("\n") + "\n";
+
+    const result = parser.analyzeFile("config.jsonc", content);
+    expect(result.sections).toEqual([
+      { name: "description", level: 1, lineRange: [2, 2] },
+      { name: "nested", level: 1, lineRange: [4, 6] },
+      { name: "target", level: 1, lineRange: [7, 7] },
+      { name: "last", level: 1, lineRange: [8, 8] },
+    ]);
   });
 
-  it("strips block comments", () => {
-    expect(stripJsoncSyntax('{/* x */ "a": 1}')).toBe('{ "a": 1}');
+  it("keeps valid ranges for minified JSON", () => {
+    const result = parser.analyzeFile("minified.json", '{"a":1,"b":{"c":2},"d":[3,4]}');
+    expect(result.sections!.map((section) => section.lineRange)).toEqual([
+      [1, 1],
+      [1, 1],
+      [1, 1],
+    ]);
   });
 
-  it("strips trailing commas before } and ]", () => {
-    expect(stripJsoncSyntax('{"a": 1,}')).toBe('{"a": 1}');
-    expect(stripJsoncSyntax('[1, 2,]')).toBe('[1, 2]');
-  });
-
-  it("does not strip // inside strings", () => {
-    expect(stripJsoncSyntax('{"u": "http://x"}')).toBe('{"u": "http://x"}');
-  });
-
-  it("handles escaped quotes inside strings", () => {
-    expect(stripJsoncSyntax('{"q": "say \\"hi\\""}')).toBe('{"q": "say \\"hi\\""}');
-  });
-
-  it("leaves plain JSON unchanged", () => {
-    const plain = '{"a": 1, "b": [2, 3]}';
-    expect(stripJsoncSyntax(plain)).toBe(plain);
+  it("handles JSONC with CR line endings", () => {
+    const result = parser.analyzeFile("config.jsonc", '{\r// comment\r"a": 1\r}');
+    expect(result.sections).toEqual([
+      { name: "a", level: 1, lineRange: [3, 3] },
+    ]);
   });
 });
 
@@ -567,6 +576,20 @@ describe("MakefileParser edge cases", () => {
     expect(targetNames).toContain("build");
     expect(targetNames).toContain("test");
   });
+
+  it("does not report a variable whose value contains a colon as a target", () => {
+    const content = [
+      "SRC = main.c util.c",
+      "OBJ = $(SRC:.c=.o)",
+      "URL = https://example.com/releases",
+      "export PATH = /usr/local/bin:$(PATH)",
+      "",
+      "build: $(OBJ)",
+      "\t$(CC) -o app $(OBJ)",
+    ].join("\n");
+    const result = parser.analyzeFile("Makefile", content);
+    expect(result.steps!.map(s => s.name)).toEqual(["build"]);
+  });
 });
 
 describe("ShellParser edge cases", () => {
@@ -656,6 +679,15 @@ describe("EnvParser edge cases", () => {
 });
 
 describe("registerAllParsers", () => {
+  it.each(["openapi", "swagger"])("routes %s documents by file format", name => {
+    const registry = new PluginRegistry();
+    registerAllParsers(registry);
+    expect(registry.getPluginForFile(`${name}.yaml`)?.name).toBe("yaml-config-parser");
+    expect(registry.analyzeFile(`${name}.yaml`, "openapi: 3.1.0\npaths: {}\n")?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
+    expect(registry.getPluginForFile(`${name}.json`)?.name).toBe("json-config-parser");
+    expect(registry.analyzeFile(`${name}.json`, '{"openapi":"3.1.0","paths":{}}')?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
+  });
+
   it("registers all 12 parsers with a PluginRegistry", () => {
     const registry = new PluginRegistry();
     registerAllParsers(registry);
