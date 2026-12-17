@@ -769,6 +769,36 @@ namespace App.Services
 describe("CSharpExtractor - modern type declarations", () => {
   const extractor = new CSharpExtractor();
 
+  it("discovers conditional interface signatures and nested types without mixing owners", () => {
+    const { tree, parser, root } = parse(`public interface IRoot {
+#if FIRST
+    void First();
+    string Value { get; }
+#elif SECOND
+    void Second();
+#else
+    void Third();
+#endif
+#region Nested
+    public interface INested {
+#if NESTED
+        void Child();
+#endif
+    }
+    public class Worker { public void Run() { Work(); } }
+#endregion
+}`);
+    const result = extractor.extractStructure(root);
+    expect(result.classes.find(cls => cls.name === "IRoot")?.methods).toEqual(["First", "Second", "Third"]);
+    expect(result.classes.find(cls => cls.name === "IRoot")?.properties).toEqual(["Value"]);
+    expect(result.classes.find(cls => cls.name === "INested")?.methods).toEqual(["Child"]);
+    expect(result.classes.find(cls => cls.name === "Worker")?.methods).toEqual(["Run"]);
+    expect(result.functions.map(fn => fn.name)).toEqual(["Run"]);
+    expect(extractor.extractCallGraph(root)).toEqual([{ caller: "Run", callee: "Work", lineNumber: 16 }]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("extracts a public struct as a class node with its methods", () => {
     const { tree, parser, root } = parse(`namespace App {
     public struct Vec {

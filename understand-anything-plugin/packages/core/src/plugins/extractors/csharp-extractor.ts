@@ -303,23 +303,7 @@ export class CSharpExtractor implements LanguageExtractor {
 
     const body = node.childForFieldName("body");
     if (body) {
-      // Interface body contains method_declaration nodes (signatures without bodies)
-      const methodNodes = findChildren(body, "method_declaration");
-      for (const methodNode of methodNodes) {
-        const methNameNode = methodNode.childForFieldName("name");
-        if (methNameNode) {
-          methods.push(methNameNode.text);
-        }
-      }
-
-      // Interface can contain property_declaration nodes
-      const propNodes = findChildren(body, "property_declaration");
-      for (const propNode of propNodes) {
-        const propNameNode = propNode.childForFieldName("name");
-        if (propNameNode) {
-          properties.push(propNameNode.text);
-        }
-      }
+      this.extractClassBodyMembers(body, methods, properties, functions, classes, exports, true);
     }
 
     classes.push({
@@ -351,6 +335,7 @@ export class CSharpExtractor implements LanguageExtractor {
     functions: StructuralAnalysis["functions"],
     classes: StructuralAnalysis["classes"],
     exports: StructuralAnalysis["exports"],
+    signaturesOnly = false,
   ): void {
     for (let i = 0; i < body.childCount; i++) {
       const child = body.child(i);
@@ -358,7 +343,12 @@ export class CSharpExtractor implements LanguageExtractor {
 
       switch (child.type) {
         case "method_declaration":
-          this.extractMethod(child, methods, functions, exports);
+          if (signaturesOnly) {
+            const name = child.childForFieldName("name");
+            if (name) methods.push(name.text);
+          } else {
+            this.extractMethod(child, methods, functions, exports);
+          }
           break;
 
         case "constructor_declaration":
@@ -387,7 +377,7 @@ export class CSharpExtractor implements LanguageExtractor {
         case "preproc_elif":
         case "preproc_else":
         case "preproc_region":
-          this.extractClassBodyMembers(child, methods, properties, functions, classes, exports);
+          this.extractClassBodyMembers(child, methods, properties, functions, classes, exports, signaturesOnly);
           break;
       }
     }
