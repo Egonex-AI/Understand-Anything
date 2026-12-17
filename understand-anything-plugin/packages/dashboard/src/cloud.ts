@@ -14,6 +14,16 @@ export interface CloudConfig {
   isPublic: boolean;
   manageUrl: string | null;
   homeUrl: string;
+  /** Team notes on nodes: where to read and write them, and what this viewer may do. Absent when notes are off. */
+  notes?: CloudNotesConfig | null;
+}
+
+export interface CloudNotesConfig {
+  url: string;
+  postUrl: string;
+  canWrite: boolean;
+  me: string | null;
+  canModerate: boolean;
 }
 
 declare global {

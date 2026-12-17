@@ -318,6 +318,15 @@ export const zhTW = {
     sourceNotUploaded: "原始碼不會上傳到 Understand Anything Cloud，請在程式碼倉庫中查看該檔案。",
     viewSource: "在程式碼倉庫中查看原始碼",
     madeWith: "由 Understand Anything 產生",
+    teamNotes: "團隊註記",
+    notePlaceholder: "補充團隊對這裡的了解",
+    addNote: "新增註記",
+    saveNote: "儲存",
+    cancelNote: "取消",
+    editNote: "編輯",
+    deleteNote: "刪除",
+    notesPublic: "公開地圖上的註記，拿到連結的人都看得到。",
+    noteFailed: "註記沒有儲存成功，請再試一次。",
   },
 };
 
