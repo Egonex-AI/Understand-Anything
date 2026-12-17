@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { testTimeouts } from './understand-anything-plugin/vitest.shared';
 
 // Single-config aggregation for the whole monorepo. Picks up:
 //   - tests/**                                          — relocated skill tests (out-of-plugin so they
@@ -11,6 +12,7 @@ import { defineConfig } from 'vitest/config';
 // files are excluded here to avoid double-counting.
 export default defineConfig({
   test: {
+    ...testTimeouts,
     include: [
       'tests/**/*.test.{js,mjs,ts}',
       'understand-anything-plugin/src/**/*.test.{js,mjs,ts}',

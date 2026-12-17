@@ -1,15 +1,13 @@
+<p align="center">
+  <img src="../assets/logo.svg" width="88" height="88" alt="Understand Anything logo" />
+</p>
+
 <h1 align="center">Understand Anything</h1>
 
 <p align="center">
   <strong>Herhangi bir kod tabanını, bilgi tabanını veya dokümantasyonu keşfedebileceğin, arayabileceğin ve hakkında sorular sorabileceğin interaktif bir bilgi grafiğine dönüştür.</strong>
   <br />
   <em>Claude Code, Codex, Cursor, Copilot, Gemini CLI ve daha fazlasıyla çalışır.</em>
-</p>
-
-<p align="center">
-  <strong>Understand Anything. <a href="https://egonex.ai">Understand Anyone.</a></strong>
-  <br />
-  <em>Yapay zekâ insanların yerini almamalı, onlara yardım etmeli.</em>
 </p>
 
 <p align="center">
@@ -22,7 +20,7 @@
 
 <p align="center">
   <a href="#-hızlı-başlangıç"><img src="https://img.shields.io/badge/Hızlı_Başlangıç-blue" alt="Hızlı Başlangıç" /></a>
-  <a href="https://github.com/Egonex-AI/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/Lisans-MIT-yellow" alt="Lisans: MIT" /></a>
+  <a href="https://github.com/KnowifyLab/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/Lisans-MIT-yellow" alt="Lisans: MIT" /></a>
   <a href="https://docs.anthropic.com/en/docs/claude-code"><img src="https://img.shields.io/badge/Claude_Code-8A2BE2" alt="Claude Code" /></a>
   <a href="#codex"><img src="https://img.shields.io/badge/Codex-000000" alt="Codex" /></a>
   <a href="#vs-code--github-copilot"><img src="https://img.shields.io/badge/Copilot-24292e" alt="Copilot" /></a>
@@ -33,12 +31,14 @@
   <a href="#trae"><img src="https://img.shields.io/badge/Trae-7e22ce" alt="Trae" /></a>
   <a href="https://understand-anything.com"><img src="https://img.shields.io/badge/Ana_Sayfa-d4a574" alt="Ana Sayfa" /></a>
   <a href="https://understand-anything.com/demo/"><img src="https://img.shields.io/badge/Canlı_Demo-00c853" alt="Canlı Demo" /></a>
-  <a href="https://egonex.ai"><img src="https://img.shields.io/badge/Understand_Anyone-egonex.ai-d4a574" alt="Understand Anyone" /></a>
 </p>
 
 <p align="center">
   <img src="../assets/hero.png" alt="Understand Anything — Herhangi bir kod tabanını interaktif bir bilgi grafiğine dönüştür" width="800" />
 </p>
+
+> [!TIP]
+> **Yeni: Understand Anything Cloud.** `/understand-publish` ile grafı bir bağlantıyla paylaşın veya tüm ekibiniz için tek bir özel harita tutun. Herkese açık graflar ücretsizdir. [Planları gör →](https://understand-anything.com/pricing)
 
 ---
 
@@ -74,8 +74,8 @@ Alan görünümüne geçin ve kodunuzun gerçek iş süreçleriyle nasıl eşle�
       <p>Bağımlılığa göre sıralanmış, mimarinin otomatik oluşturulmuş gözden geçirmeleri. Kod tabanını doğru sırayla öğren.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 Bulanık ve Anlamsal Arama</h3>
-      <p>İsme veya anlamına göre her şeyi bul. "Kimlik doğrulamayı hangi parçalar yönetiyor?" ara ve grafik boyunca ilgili sonuçları al.</p>
+      <h3>🔍 Bulanık Arama</h3>
+      <p>Grafik düğümlerini ad, açıklama ve etiketlere göre ara. İlgili dosya ve işlevleri bulmak için "auth" yaz.</p>
     </td>
   </tr>
   <tr>
@@ -107,9 +107,11 @@ Alan görünümüne geçin ve kodunuzun gerçek iş süreçleriyle nasıl eşle�
 ### 1. Eklentiyi yükle
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
+
+> **Güncelleme:** `/plugin` komutunu çalıştırın ve **Installed → understand-anything → Update now** seçeneğini seçin. Yeni sürümleri otomatik almak için **Marketplaces → understand-anything** bölümünü açıp otomatik güncellemeyi etkinleştirin. Understand Anything ayrıca günde en fazla bir kez GitHub'da yeni sürüm olup olmadığını kontrol eder ve varsa size bildirir. Proje verisi gönderilmez; kapatmak için `UA_NO_UPDATE_CHECK=1` ayarlayın.
 
 > **Yerel model mi kullanıyorsunuz?** Gizlilik veya kurumsal kurulumlar için platformunuzu [Ollama](https://docs.ollama.com/integrations) gibi yerel bir model sağlayıcısına yönlendirin — model sağlayıcısını değiştirmek için entegrasyon kılavuzunu izleyin.
 
@@ -174,6 +176,9 @@ Kod tabanın bir grafik olarak görselleştirilmiş, mimari katmana göre renkle
 
 # Devasa monorepo'larda analizi bir alt dizinle sınırla
 /understand src/frontend
+
+# Grafı bir bağlantıyla veya ekibinizle paylaşın (Understand Anything Cloud)
+/understand-publish
 ```
 
 ---
@@ -185,7 +190,7 @@ Understand-Anything birden fazla AI kodlama platformunda çalışır.
 ### Claude Code (Yerli)
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
 
@@ -193,14 +198,14 @@ Understand-Anything birden fazla AI kodlama platformunda çalışır.
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash
 # veya platformu doğrudan geçirerek soruyu atla:
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s codex
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s codex
 ```
 
 **Windows (PowerShell):**
 ```powershell
-iwr -useb https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.ps1 | iex
+iwr -useb https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.ps1 | iex
 ```
 
 Kurulum betiği depoyu `~/.understand-anything/repo` dizinine klonlar ve seçilen platform için uygun sembolik bağlantıları oluşturur. Sonrasında CLI/IDE'ni yeniden başlat.
@@ -215,12 +220,12 @@ Kurulum betiği depoyu `~/.understand-anything/repo` dizinine klonlar ve seçile
 
 Bu depo klonlandığında Cursor, eklentiyi `.cursor-plugin/plugin.json` aracılığıyla otomatik olarak keşfeder. Manuel kurulum gerekmez — sadece klonla ve Cursor'da aç.
 
-Otomatik keşif çalışmazsa manuel kur: **Cursor Settings → Plugins**'i aç, arama alanına `https://github.com/Egonex-AI/Understand-Anything` yapıştır ve oradan ekle.
+Otomatik keşif çalışmazsa manuel kur: **Cursor Settings → Plugins**'i aç, arama alanına `https://github.com/KnowifyLab/Understand-Anything` yapıştır ve oradan ekle.
 
 ### VS Code + GitHub Copilot
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything@understand-anything
 ```
 
@@ -231,13 +236,13 @@ Tüm projelerde kullanmak için kişisel beceri olarak kurmak istersen yukarıda
 ### Copilot CLI
 
 ```bash
-copilot plugin install Egonex-AI/Understand-Anything:understand-anything-plugin
+copilot plugin install KnowifyLab/Understand-Anything:understand-anything-plugin
 ```
 
 ### Kiro CLI / IDE
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s kiro
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s kiro
 ```
 
 Kurulumdan sonra:
@@ -293,12 +298,16 @@ git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
 
+### Understand Anything Cloud'da yayınlayın
+
+`/understand-publish`, grafı [understand-anything.com](https://understand-anything.com) adresine yükler ve etkileşimli kontrol panelinin tamamını açan bir bağlantı verir; commit edilecek bir şey ya da ekip arkadaşlarınızın kuracağı bir şey yoktur. Herkese açık graflar ücretsizdir. Pro ve Team planları grafları gizli tutar, ortak bir ekip çalışma alanı ve birden çok depoyu birleştiren görünümler ekler, grafı MCP üzerinden ajanlarınıza sunar. Ayrıntılar [docs/cloud.md](../docs/cloud.md) dosyasında; planlar [understand-anything.com/pricing](https://understand-anything.com/pricing) adresinde.
+
 ### Dashboard'u Claude Code olmadan görüntüleyin
 
 Graf bir kez üretilip commit'lendikten sonra, ekipteki herkes onu tek bir komutla açabilir — Claude Code yok, LLM yok, API anahtarı yok. Yalnızca Node.js (>= 18) gerekir:
 
 ```bash
-npx https://github.com/Egonex-AI/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
+npx https://github.com/KnowifyLab/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
 ```
 
 Terminal, tokenlı bir URL (`http://127.0.0.1:5173/?token=…`) yazdırır ve tam etkileşimli dashboard'u tarayıcınızda açar. Proje dizini (varsayılan: geçerli dizin), commit'lenmiş veri dizinini (`.ua/` veya eski `.understand-anything/`) içermelidir. Her şey yerel diskten salt okunur olarak sunulur — LLM çağrısı yapılmaz, hiçbir veri makinenizden çıkmaz.
@@ -369,11 +378,11 @@ Büyük değişiklikler için lütfen önce bir issue aç ki yaklaşımı tartı
 
 ## Star Geçmişi
 
-<a href="https://www.star-history.com/?repos=Egonex-AI%2FUnderstand-Anything&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=KnowifyLab%2FUnderstand-Anything&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&legend=top-left" />
-   <img alt="Star Geçmişi Grafiği" src="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&legend=top-left" />
+   <img alt="Star Geçmişi Grafiği" src="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&legend=top-left" />
  </picture>
 </a>
 

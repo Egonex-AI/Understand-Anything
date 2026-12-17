@@ -123,9 +123,14 @@ async function main() {
   atomicWriteJson(join(intermediateDir, 'batch-0.json'), retained);
   // Force another merge and regenerate any architecture/tour based on the
   // incomplete candidate. Keep the failure report for inspection.
-  for (const name of ['assembled-graph.json', 'layers.json', 'tour.json']) {
+  for (const name of ['assembled-graph.json', 'layers.json', 'tour.json', 'code-lessons.json', 'code-lessons.normalized.json']) {
     if (existsSync(join(intermediateDir, name))) unlinkSync(join(intermediateDir, name));
   }
+  const preparation = spawnSync(process.execPath, [join(skillDir, 'prepare-structure.mjs'), projectRoot], {
+    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+  if (preparation.stderr) process.stderr.write(preparation.stderr);
+  if (preparation.status !== 0) throw new Error(`Retry structure preparation failed: ${preparation.error ?? preparation.status}`);
   process.stdout.write(`Prepared symbol retry 1/1 for ${paths.size} file(s); dispatch batches from ${retryPath}\n`);
 }
 
