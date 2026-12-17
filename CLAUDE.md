@@ -62,10 +62,6 @@ An open-source tool combining LLM intelligence + static analysis to produce inte
 - **Skills**: Devin's agent shell has no plugin-root variable, so the plugin-root resolution blocks in `skills/understand*/SKILL.md` also try `$DEVIN_PLUGIN_ROOT` and two levels above `<SKILL_DIR>`. Keep those candidates when you edit the blocks.
 - **Consumption**: the `packages/mcp` MCP server (see its README) serves the status/search/explain/diff/onboard/dashboard tools. Don't duplicate those as skills.
 
-## Antigravity Integration
-- **Manifest**: `understand-anything-plugin/.antigravity-plugin/plugin.json` (with `assets/logo.svg`) declares the native plugin; keep its `version` synced with the other manifests.
-- **Installer & Skills**: `install.sh` / `install.ps1` install `per-skill` into `~/.gemini/config/skills/` (and clean up/migrate legacy `~/.gemini/antigravity/skills/understand-anything` folder symlinks); the plugin-root resolution blocks in `skills/understand*/SKILL.md` append `~/.gemini/config/skills/<skill>` and `~/.gemini/config/plugins/understand-anything` as trailing fallbacks.
-
 ## Viewer Package
 `packages/viewer` serves a committed graph without Claude Code, via `npx <release-asset-url>`. Update it when (a) the dashboard UI changes — the tarball embeds the built `dist/` — or (b) the `vite.config.ts` dev-server middleware changes, which `bin/viewer.mjs` deliberately mirrors. On every release, repack (`pack:release` script) and re-upload the tarball to the GitHub release as `understand-anything-viewer.tgz` — exactly that name, the READMEs' `releases/latest/download/` URL depends on it.
 
