@@ -69,6 +69,7 @@ describe("LanguageRegistry", () => {
       expect(registry.getByExtension(".scala")?.id).toBe("scala");
       expect(registry.getByExtension(".cs")?.id).toBe("csharp");
       expect(registry.getByExtension(".cpp")?.id).toBe("cpp");
+      expect(registry.getByExtension(".hh")?.id).toBe("cpp");
       expect(registry.getByExtension(".c")?.id).toBe("c");
       expect(registry.getByExtension(".h")?.id).toBe("c");
       expect(registry.getByExtension(".lua")?.id).toBe("lua");

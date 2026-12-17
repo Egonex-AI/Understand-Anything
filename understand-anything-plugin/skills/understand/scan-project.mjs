@@ -147,6 +147,7 @@ const LANGUAGE_BY_EXT = Object.freeze({
   '.cc': 'cpp',
   '.cxx': 'cpp',
   '.hpp': 'cpp',
+  '.hh': 'cpp',
   '.hxx': 'cpp',
   // Vue / Svelte (no tree-sitter extractor, but project-scanner contract
   // lists them as code languages — downstream import map will return [])

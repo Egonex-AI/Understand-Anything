@@ -133,7 +133,7 @@ function detectLanguage(filePath) {
   const ext = path.extname(filePath).slice(1).toLowerCase();
   const byExt = {
     bash: "bash", c: "c", cc: "cpp", cpp: "cpp", cs: "csharp", css: "css",
-    go: "go", h: "c", hpp: "cpp", html: "markup", java: "java",
+    go: "go", h: "c", hh: "cpp", hpp: "cpp", html: "markup", java: "java",
     js: "javascript", jsx: "jsx", json: "json", md: "markdown",
     mjs: "javascript", py: "python", rb: "ruby", rs: "rust", sh: "bash",
     ts: "typescript", tsx: "tsx", txt: "text", yaml: "yaml", yml: "yaml",
