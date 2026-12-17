@@ -31,6 +31,32 @@ function parse(code: string) {
 describe("CppExtractor", () => {
   const extractor = new CppExtractor();
 
+  it("traverses combined linkage, template and conditional member wrappers", () => {
+    const { tree, parser, root } = parse(`#ifndef LIB_H
+#define LIB_H
+extern "C" {
+#include "other.h"
+void c_api() { helper(); }
+}
+template<class T> struct Box {
+#if ENABLED
+  template<class U> void first(U value) { consume(value); }
+#elif OTHER
+  void second();
+#else
+  void third() {}
+#endif
+};
+#endif`);
+    const result = extractor.extractStructure(root);
+    expect(result.classes.map(cls => cls.name)).toEqual(["Box"]);
+    expect(result.classes[0].methods).toEqual(["first", "second", "third"]);
+    expect(result.functions.map(fn => fn.name)).toEqual(["c_api", "first", "third"]);
+    expect(result.imports.map(entry => entry.source)).toEqual(["other.h"]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("has correct languageIds", () => {
     expect(extractor.languageIds).toEqual(["cpp", "c"]);
   });
