@@ -65,8 +65,9 @@ function parserVersion(config) {
     fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/${config.treeSitter.wasmFile}`);
     if (id === 'typescript') fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/tree-sitter-tsx.wasm`);
   }
-  if (Object.hasOwn(BLOCK_GRAMMARS, id)) {
-    const specifier = BLOCK_GRAMMARS[id];
+  const blockLanguage = id === 'jenkinsfile' ? 'shell' : id;
+  if (Object.hasOwn(BLOCK_GRAMMARS, blockLanguage)) {
+    const specifier = BLOCK_GRAMMARS[blockLanguage];
     hash.update(specifier).update(readFileSync(require.resolve(specifier)));
   }
   const result = hash.digest('hex');

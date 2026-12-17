@@ -119,6 +119,7 @@ export {
   TerraformParser,
   MakefileParser,
   ShellParser,
+  initializeBlockGrammars,
   registerAllParsers,
 } from "./plugins/parsers/index.js";
 export {
