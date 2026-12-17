@@ -855,6 +855,8 @@ async function main() {
   const output = {
     scriptCompleted: true,
     contentDigest,
+    excludePatterns,
+    excludeAnalysisData,
     files: fileEntries,
     totalFiles: fileEntries.length,
     filteredByIgnore,
