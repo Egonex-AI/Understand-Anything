@@ -165,6 +165,9 @@ export class TypeScriptExtractor implements LanguageExtractor {
           const parent = node.parent;
           if (parent && parent.type === "variable_declarator") {
             name = parent.childForFieldName("name")?.text;
+          } else if (node.type === "generator_function" && parent?.type === "export_statement"
+            && parent.children.some(child => child.type === "default")) {
+            name = "default";
           }
         }
         if (name) {
@@ -245,11 +248,13 @@ export class TypeScriptExtractor implements LanguageExtractor {
   private extractFunction(
     node: TreeSitterNode,
     functions: StructuralAnalysis["functions"],
+    anonymousName?: string,
   ): void {
     const nameNode =
       node.childForFieldName("name") ??
       node.children.find((c) => c.type === "identifier");
-    if (!nameNode) return;
+    const name = nameNode?.text ?? anonymousName;
+    if (!name) return;
 
     const params = extractParams(
       node.childForFieldName("parameters") ??
@@ -261,7 +266,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
     const returnType = extractReturnType(node);
 
     functions.push({
-      name: nameNode.text,
+      name,
       lineRange: [
         node.startPosition.row + 1,
         node.endPosition.row + 1,
@@ -404,8 +409,11 @@ export class TypeScriptExtractor implements LanguageExtractor {
 
       switch (child.type) {
         case "function_declaration":
-        case "generator_function_declaration": {
-          this.extractFunction(child, functions);
+        case "generator_function_declaration":
+        case "generator_function": {
+          const defaultGenerator = child.type === "generator_function"
+            && node.children.some(c => c.type === "default");
+          this.extractFunction(child, functions, defaultGenerator ? "default" : undefined);
           const nameNode =
             child.childForFieldName("name") ??
             child.children.find((c) => c.type === "identifier");
