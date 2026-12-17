@@ -2,12 +2,14 @@
 
 Understand Anything is free and open source, and everything runs locally. Understand Anything Cloud is an optional hosted service on [understand-anything.com](https://understand-anything.com) for sharing graphs:
 
-- **Share with a link.** Publish a graph publicly and anyone can explore it in the browser. Public graphs are free.
+- **Share with a link.** Publish a graph publicly and anyone can explore it in the browser, no account needed.
 - **Private and team graphs.** Keep graphs private (Pro), or share them with your team in a team workspace with member roles (Team).
 - **Multi-repo views.** Combine the graphs of several repositories into one view to see how services connect (Team).
 - **Always up to date.** Update the graph on every push with GitHub Actions.
 - **MCP for AI agents.** Give Claude Code, Cursor or any MCP client access to every graph in your workspaces, with no local analysis.
 - **Enterprise.** Single sign-on (OpenID Connect), audit log and self-hosting.
+
+Uploading graphs needs the Pro plan (personal workspace) or the Team plan (team workspaces).
 
 The command uploads the graph files in `.understand-anything/` (or `.ua/`). The hosted viewer links each file to your repository.
 
@@ -16,8 +18,8 @@ The command uploads the graph files in `.understand-anything/` (or `.ua/`). The 
 After analyzing a project with `/understand`:
 
 ```bash
-/understand-publish            # private (Pro or Team plan)
-/understand-publish --public   # anyone with the link can view (free)
+/understand-publish            # private to the workspace
+/understand-publish --public   # anyone with the link can view
 ```
 
 The first run signs you in: the command prints a link and a short code to confirm in the browser. Other options:
@@ -104,9 +106,10 @@ The server offers `list_projects`, `project_overview`, `search_graph` and `expla
 | | Free | Pro | Team | Enterprise |
 | --- | --- | --- | --- | --- |
 | Price | $0 | $5 / month, or $48 / year | $10 per member / month, or $96 per member / year | Custom |
-| Public graphs | ✓ | ✓ | ✓ | ✓ |
+| Open-source plugin, runs locally | ✓ | ✓ | ✓ | ✓ |
+| Upload graphs, public share links | | ✓ | ✓ | ✓ |
 | Private graphs | | ✓ | ✓ | ✓ |
 | Team workspace, roles | | | ✓ | ✓ |
 | Multi-repo views | | | ✓ | ✓ |
-| GitHub Actions, MCP | ✓ | ✓ | ✓ | ✓ |
+| GitHub Actions, MCP | | ✓ | ✓ | ✓ |
 | SSO, audit log, self-hosting | | | | ✓ |
