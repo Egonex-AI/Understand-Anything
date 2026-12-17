@@ -138,6 +138,29 @@ interface Prototype {
   funcDecl: TreeSitterNode;
 }
 
+function signatureText(node: TreeSitterNode, declarator = false): string {
+  if (node.type === "comment" || declarator && ["identifier", "field_identifier"].includes(node.type)) return "";
+  if (!node.childCount) return node.text;
+  const binding = node.childForFieldName("declarator");
+  const defaultValue = node.childForFieldName("default_value");
+  return node.children.filter(child => child.id !== defaultValue?.id && child.type !== "=")
+    .map(child => signatureText(child, declarator || child.id === binding?.id)).join("");
+}
+
+function prototypeKey(funcDecl: TreeSitterNode): string {
+  const info = extractFuncDeclName(funcDecl)!;
+  const scopes: string[] = [];
+  for (let parent = funcDecl.parent; parent; parent = parent.parent) {
+    if (["namespace_definition", "class_specifier", "struct_specifier", "union_specifier"].includes(parent.type)) {
+      scopes.unshift(parent.childForFieldName("name")?.text ?? `anonymous:${parent.id}`);
+    }
+  }
+  const params = funcDecl.childForFieldName("parameters");
+  const qualifiers = funcDecl.namedChildren.filter(child => ["type_qualifier", "ref_qualifier"].includes(child.type));
+  return JSON.stringify([scopes, info.qualifier, info.name, params ? signatureText(params) : "",
+    qualifiers.map(node => node.text)]);
+}
+
 /**
  * C/C++ extractor for tree-sitter structural analysis and call graph extraction.
  *
@@ -169,7 +192,7 @@ export class CppExtractor implements LanguageExtractor {
     const prototypes: Prototype[] = [];
 
     this.walkTopLevel(rootNode, functions, classes, imports, exports, methodsByClass, prototypes);
-    this.addPrototypes(prototypes, functions, exports, methodsByClass);
+    this.addPrototypes(rootNode, prototypes, functions, exports, methodsByClass);
 
     // Attach out-of-class methods to their corresponding classes
     for (const cls of classes) {
@@ -316,19 +339,25 @@ export class CppExtractor implements LanguageExtractor {
    * repeated across #if branches yields one entry.
    */
   private addPrototypes(
+    rootNode: TreeSitterNode,
     prototypes: Prototype[],
     functions: StructuralAnalysis["functions"],
     exports: StructuralAnalysis["exports"],
     methodsByClass: Map<string, string[]>,
   ): void {
-    const seen = new Set(functions.map((fn) => `${fn.owner}::${fn.name}`));
+    const seen = new Set<string>();
+    for (const definition of rootNode.descendantsOfType("function_definition")) {
+      const declarator = definition.childForFieldName("declarator");
+      const functionDeclarator = declarator && findFunctionDeclarator(declarator);
+      if (functionDeclarator && extractFuncDeclName(functionDeclarator)) seen.add(prototypeKey(functionDeclarator));
+    }
 
     for (const { node, funcDecl } of prototypes) {
       const info = extractFuncDeclName(funcDecl);
       if (!info) continue;
 
       const owner = info.qualifier ?? "";
-      const key = `${owner}::${info.name}`;
+      const key = prototypeKey(funcDecl);
       if (seen.has(key)) continue;
       seen.add(key);
 

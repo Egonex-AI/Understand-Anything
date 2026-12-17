@@ -663,14 +663,30 @@ int helper(void) {
       expect(exports.map(e => e.name)).toEqual(["main", "helper"]);
     });
 
-    it("keeps one entry for a prototype repeated across #if branches", () => {
+    it("preserves different signatures across conditional branches", () => {
       const { functions } = names(`#ifdef A
 int shared(int a);
 #else
 int shared(long a);
 #endif
 `);
-      expect(functions.map(f => f.name)).toEqual(["shared"]);
+      expect(functions.map(f => f.name)).toEqual(["shared", "shared"]);
+    });
+
+    it("deduplicates matching signatures without dropping overloads or other namespaces", () => {
+      const { functions } = names(`int run(int value);
+int run(double value);
+int run(int input) { return input; }
+namespace Other { int run(int value); }
+int run(double renamed);
+int run(int *value);
+`);
+      expect(functions.map(fn => fn.lineRange)).toEqual([[3, 3], [2, 2], [4, 4], [6, 6]]);
+    });
+
+    it("retains a free prototype beside an inline method with the same signature", () => {
+      const { functions } = names('struct Worker { int run(int value) { return value; } };\nint run(int value);');
+      expect(functions.map(fn => [fn.name, fn.owner])).toEqual([["run", "Worker"], ["run", ""]]);
     });
 
     it("reads declarations inside include guards and extern C blocks", () => {
