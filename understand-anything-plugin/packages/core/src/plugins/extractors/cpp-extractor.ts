@@ -2,6 +2,16 @@ import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
 import { findChild, findChildren } from "./base-extractor.js";
 
+const DECLARATION_WRAPPERS = new Set(["preproc_ifdef", "preproc_if", "preproc_else", "preproc_elif",
+  "preproc_elifdef", "template_declaration", "linkage_specification", "declaration_list"]);
+
+function* declarationChildren(node: TreeSitterNode): Generator<TreeSitterNode> {
+  for (const child of node.namedChildren) {
+    if (DECLARATION_WRAPPERS.has(child.type)) yield* declarationChildren(child);
+    else yield child;
+  }
+}
+
 /**
  * Recursively unwrap nested declarators (pointer_declarator, reference_declarator,
  * array_declarator) to find the leaf identifier name.
@@ -209,9 +219,7 @@ export class CppExtractor implements LanguageExtractor {
     exports: StructuralAnalysis["exports"],
     methodsByClass: Map<string, string[]>,
   ): void {
-    for (let i = 0; i < parentNode.childCount; i++) {
-      const node = parentNode.child(i);
-      if (!node) continue;
+    for (const node of declarationChildren(parentNode)) {
 
       switch (node.type) {
         case "preproc_include":
@@ -235,37 +243,6 @@ export class CppExtractor implements LanguageExtractor {
           const body = findChild(node, "declaration_list");
           if (body) {
             this.walkTopLevel(body, functions, classes, imports, exports, methodsByClass);
-          }
-          break;
-        }
-
-        case "preproc_ifdef":
-        case "preproc_if":
-        case "preproc_else":
-        case "preproc_elif": {
-          // Include guards (`#ifndef __X_H__ … #endif`) and other preprocessor
-          // conditionals wrap their contents in a preproc_* node. tree-sitter nests the
-          // guarded declarations as children of this node, so recurse into it — otherwise
-          // every header that uses an include guard yields zero symbols.
-          this.walkTopLevel(node, functions, classes, imports, exports, methodsByClass);
-          break;
-        }
-
-        case "template_declaration": {
-          // `template <...> class/struct/void foo(...)` parses as a template_declaration
-          // wrapping the underlying entity. Unwrap and dispatch to the existing extractors
-          // so templated classes, structs, and functions are captured (not skipped).
-          const tClass = findChild(node, "class_specifier");
-          if (tClass) {
-            this.extractClassOrStruct(tClass, "class", classes, functions, exports);
-          }
-          const tStruct = findChild(node, "struct_specifier");
-          if (tStruct) {
-            this.extractClassOrStruct(tStruct, "struct", classes, functions, exports);
-          }
-          const tFunc = findChild(node, "function_definition");
-          if (tFunc) {
-            this.extractFunctionDef(tFunc, functions, exports, methodsByClass);
           }
           break;
         }
@@ -364,9 +341,7 @@ export class CppExtractor implements LanguageExtractor {
       // Default access: public for struct, private for class
       let currentAccess = kind === "struct" ? "public" : "private";
 
-      for (let j = 0; j < body.childCount; j++) {
-        const member = body.child(j);
-        if (!member) continue;
+      for (const member of declarationChildren(body)) {
 
         if (member.type === "access_specifier") {
           // Update current access level
@@ -377,21 +352,8 @@ export class CppExtractor implements LanguageExtractor {
           continue;
         }
 
-        // Unwrap templated members: `template <...> void f();` (declaration) and
-        // `template <...> void f() { … }` (definition) parse as a template_declaration
-        // wrapping a field_declaration/declaration or a function_definition. Without this,
-        // template methods (e.g. variadic `logf`) are silently dropped from the class.
-        let em = member;
-        if (member.type === "template_declaration") {
-          const inner =
-            findChild(member, "function_definition") ||
-            findChild(member, "field_declaration") ||
-            findChild(member, "declaration");
-          if (inner) em = inner;
-        }
-
-        if (em.type === "field_declaration" || em.type === "declaration") {
-          const declNode = em.childForFieldName("declarator");
+        if (member.type === "field_declaration" || member.type === "declaration") {
+          const declNode = member.childForFieldName("declarator");
           if (declNode && declNode.type === "function_declarator") {
             // Method declaration (no body)
             const info = extractFuncDeclName(declNode);
@@ -400,7 +362,7 @@ export class CppExtractor implements LanguageExtractor {
               if (currentAccess === "public") {
                 exports.push({
                   name: info.name,
-                  lineNumber: em.startPosition.row + 1,
+                  lineNumber: member.startPosition.row + 1,
                 });
               }
             }
@@ -413,9 +375,9 @@ export class CppExtractor implements LanguageExtractor {
           }
         }
 
-        if (em.type === "function_definition") {
+        if (member.type === "function_definition") {
           // Inline method definition
-          const funcDecl = em.childForFieldName("declarator");
+          const funcDecl = member.childForFieldName("declarator");
           if (funcDecl && funcDecl.type === "function_declarator") {
             const info = extractFuncDeclName(funcDecl);
             if (info) {
@@ -427,17 +389,17 @@ export class CppExtractor implements LanguageExtractor {
                 name: info.name,
                 owner: className,
                 lineRange: [
-                  em.startPosition.row + 1,
-                  em.endPosition.row + 1,
+                  member.startPosition.row + 1,
+                  member.endPosition.row + 1,
                 ],
                 params: extractParams(paramsNode),
-                returnType: extractReturnType(em),
+                returnType: extractReturnType(member),
               });
 
               if (currentAccess === "public") {
                 exports.push({
                   name: info.name,
-                  lineNumber: em.startPosition.row + 1,
+                  lineNumber: member.startPosition.row + 1,
                 });
               }
             }
