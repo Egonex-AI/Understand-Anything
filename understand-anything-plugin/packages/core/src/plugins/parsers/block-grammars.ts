@@ -1,8 +1,7 @@
 import { createRequire } from "node:module";
-import { Language, Parser, type Node, type Tree } from "web-tree-sitter";
+import type { Language, Node, Parser as ParserInstance, Tree } from "web-tree-sitter";
 
 const require = createRequire(import.meta.url);
-await Parser.init();
 
 export const BLOCK_GRAMMARS = {
   shell: "tree-sitter-bash/tree-sitter-bash.wasm",
@@ -11,12 +10,24 @@ export const BLOCK_GRAMMARS = {
 } as const;
 
 const languages = new Map<keyof typeof BLOCK_GRAMMARS, Language>();
-for (const [name, specifier] of Object.entries(BLOCK_GRAMMARS)) {
-  languages.set(name as keyof typeof BLOCK_GRAMMARS, await Language.load(require.resolve(specifier)));
+let Parser: typeof ParserInstance;
+let initialization: Promise<void> | undefined;
+
+export function initializeBlockGrammars(): Promise<void> {
+  initialization ??= (async () => {
+    const module = await import("web-tree-sitter");
+    Parser = module.Parser;
+    await Parser.init();
+    for (const [name, specifier] of Object.entries(BLOCK_GRAMMARS)) {
+      languages.set(name as keyof typeof BLOCK_GRAMMARS, await module.Language.load(require.resolve(specifier)));
+    }
+  })();
+  return initialization;
 }
 
 /** 每次分析独立持有解析器和语法树，调用者负责释放语法树。 */
 export function parseBlocks(language: keyof typeof BLOCK_GRAMMARS, content: string): Tree {
+  if (!languages.has(language)) throw new Error(`Initialize block grammars before parsing ${language}`);
   const parser = new Parser();
   parser.setLanguage(languages.get(language)!);
   try {

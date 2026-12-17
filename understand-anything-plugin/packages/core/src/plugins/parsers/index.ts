@@ -24,11 +24,13 @@ import { ProtobufParser } from "./protobuf-parser.js";
 import { TerraformParser } from "./terraform-parser.js";
 import { MakefileParser } from "./makefile-parser.js";
 import { ShellParser } from "./shell-parser.js";
+import { initializeBlockGrammars } from "./block-grammars.js";
 
 /**
  * Register all built-in non-code parsers with a PluginRegistry.
  */
-export function registerAllParsers(registry: PluginRegistry): void {
+export async function registerAllParsers(registry: PluginRegistry): Promise<void> {
+  await initializeBlockGrammars();
   registry.register(new MarkdownParser());
   registry.register(new YAMLConfigParser());
   registry.register(new JSONConfigParser());

@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
+import { initializeBlockGrammars } from "../plugins/parsers/block-grammars.js";
+
+beforeAll(initializeBlockGrammars);
 import { MarkdownParser } from "../plugins/parsers/markdown-parser.js";
 import { YAMLConfigParser } from "../plugins/parsers/yaml-parser.js";
 import { JSONConfigParser } from "../plugins/parsers/json-parser.js";
@@ -632,18 +635,18 @@ describe("EnvParser edge cases", () => {
 });
 
 describe("registerAllParsers", () => {
-  it.each(["openapi", "swagger"])("routes %s documents by file format", name => {
+  it.each(["openapi", "swagger"])("routes %s documents by file format", async name => {
     const registry = new PluginRegistry();
-    registerAllParsers(registry);
+    await registerAllParsers(registry);
     expect(registry.getPluginForFile(`${name}.yaml`)?.name).toBe("yaml-config-parser");
     expect(registry.analyzeFile(`${name}.yaml`, "openapi: 3.1.0\npaths: {}\n")?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
     expect(registry.getPluginForFile(`${name}.json`)?.name).toBe("json-config-parser");
     expect(registry.analyzeFile(`${name}.json`, '{"openapi":"3.1.0","paths":{}}')?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
   });
 
-  it("registers all 12 parsers with a PluginRegistry", () => {
+  it("registers all 12 parsers with a PluginRegistry", async () => {
     const registry = new PluginRegistry();
-    registerAllParsers(registry);
+    await registerAllParsers(registry);
     expect(registry.getPlugins()).toHaveLength(12);
     expect(registry.getSupportedLanguages()).toContain("markdown");
     expect(registry.getSupportedLanguages()).toContain("yaml");

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { initializeBlockGrammars } from "./block-grammars.js";
+
+beforeAll(initializeBlockGrammars);
 import { GraphQLParser } from "./graphql-parser.js";
 import { ProtobufParser } from "./protobuf-parser.js";
 import { ShellParser } from "./shell-parser.js";

@@ -84,7 +84,7 @@ async function registryFor(config) {
         await parser.init();
         registry.register(parser);
       }
-      registerAllParsers(registry);
+      await registerAllParsers(registry);
       return registry;
     })());
   }
