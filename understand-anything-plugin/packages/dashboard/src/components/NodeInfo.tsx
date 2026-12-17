@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useDashboardStore } from "../store";
 import { useI18n } from "../contexts/I18nContext";
 import { CLOUD, cloudSourceUrl } from "../cloud";
+import TeamNotes from "./TeamNotes";
 import type { NodeType, EdgeType, KnowledgeGraph, GraphNode } from "@understand-anything/core/types";
 
 // Badge color classes keyed by NodeType — must be kept in sync with core NodeType union.
@@ -405,6 +406,8 @@ export default function NodeInfo() {
       <p className="text-sm text-text-secondary mb-4 leading-relaxed">
         {node.summary}
       </p>
+
+      <TeamNotes nodeId={node.id} />
 
       {node.filePath && (
         <div className="text-xs text-text-secondary mb-4 rounded-lg border border-border-subtle bg-elevated/60 p-3">

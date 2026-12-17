@@ -318,6 +318,15 @@ export const zh = {
     sourceNotUploaded: "源码不会上传到 Understand Anything Cloud，请在代码仓库中查看该文件。",
     viewSource: "在代码仓库中查看源码",
     madeWith: "由 Understand Anything 生成",
+    teamNotes: "团队批注",
+    notePlaceholder: "补充团队对这里的了解",
+    addNote: "添加批注",
+    saveNote: "保存",
+    cancelNote: "取消",
+    editNote: "编辑",
+    deleteNote: "删除",
+    notesPublic: "公开地图上的批注，拿到链接的人都能看到。",
+    noteFailed: "批注没有保存成功，请重试。",
   },
 };
 

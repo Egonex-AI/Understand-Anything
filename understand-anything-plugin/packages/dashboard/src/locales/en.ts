@@ -318,6 +318,15 @@ export const en = {
     sourceNotUploaded: "Source code is not uploaded to Understand Anything Cloud. Open the file in its repository instead.",
     viewSource: "View source in repository",
     madeWith: "Made with Understand Anything",
+    teamNotes: "Team notes",
+    notePlaceholder: "Add what your team knows about this",
+    addNote: "Add note",
+    saveNote: "Save",
+    cancelNote: "Cancel",
+    editNote: "Edit",
+    deleteNote: "Delete",
+    notesPublic: "Notes on a public map are visible to anyone with the link.",
+    noteFailed: "The note could not be saved. Try again.",
   },
 };
 

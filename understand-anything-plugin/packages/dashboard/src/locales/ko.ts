@@ -318,6 +318,15 @@ edgeLabels: {
     sourceNotUploaded: "소스 코드는 Understand Anything Cloud에 업로드되지 않습니다. 저장소에서 파일을 확인하세요.",
     viewSource: "저장소에서 소스 보기",
     madeWith: "Understand Anything으로 제작",
+    teamNotes: "팀 메모",
+    notePlaceholder: "이 부분에 대해 팀이 알고 있는 내용을 추가하세요",
+    addNote: "메모 추가",
+    saveNote: "저장",
+    cancelNote: "취소",
+    editNote: "편집",
+    deleteNote: "삭제",
+    notesPublic: "공개 맵의 메모는 링크가 있는 누구나 볼 수 있습니다.",
+    noteFailed: "메모를 저장하지 못했습니다. 다시 시도하세요.",
   },
 };
 

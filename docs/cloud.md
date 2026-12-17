@@ -7,6 +7,7 @@ Understand Anything is free and open source, and everything runs locally. Unders
 - **Private and team graphs.** Keep graphs private (Pro), or share them with your team in a team workspace with member roles (Team).
 - **Multi-repo views.** Combine the graphs of several repositories into one view to see how services connect (Team).
 - **Always up to date.** On every push, GitHub Actions updates the graph incrementally, re-analyzing only the files that changed.
+- **Team notes.** Add what your team knows to any file, function or class on the map. Notes stay when the graph is updated, and agents connected over MCP get them with the node.
 - **Pull request comments.** Each pull request gets a comment with the layers it changes and the files that depend on them, linked to the map with the changes highlighted.
 - **MCP for AI agents.** Give Claude Code, Cursor or any MCP client access to every graph in your workspaces, with no local analysis.
 - **Enterprise.** Single sign-on (OpenID Connect), audit log and self-hosting.
@@ -161,4 +162,5 @@ The server offers `list_projects`, `project_overview`, `search_graph` and `expla
 | Multi-repo views | | | ✓ | ✓ |
 | GitHub Actions, MCP | | ✓ | ✓ | ✓ |
 | Pull request comments | | ✓ | ✓ | ✓ |
+| Notes on the map | | ✓ | ✓ | ✓ |
 | SSO, audit log, self-hosting | | | | ✓ |

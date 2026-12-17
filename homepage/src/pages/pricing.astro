@@ -41,7 +41,7 @@ const plans = [
     note: 'Billed monthly',
     cta: { label: 'Start a team', href: '/app/upgrade?plan=team&interval=month', hrefYear: '/app/upgrade?plan=team&interval=year', style: 'btn-primary' },
     highlight: true,
-    features: ['Everything in Pro', 'One analysis per repository, shared with every member', 'Shared team workspace', 'Admin and member roles, invite links', 'Multi-repo views across services', "Hosted MCP for your team's agents"],
+    features: ['Everything in Pro', 'One analysis per repository, shared with every member', 'Team notes on any part of the map', 'Shared team workspace', 'Admin and member roles, invite links', 'Multi-repo views across services', "Hosted MCP for your team's agents"],
   },
   {
     id: 'enterprise',
@@ -76,6 +76,7 @@ const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
     group: 'Collaboration',
     rows: [
       ['One analysis shared with every member', false, false, true, true],
+      ['Notes on the map, kept across updates', false, true, true, true],
       ['Shared team workspace', false, false, true, true],
       ['Admin and member roles, invite links', false, false, true, true],
       ['Multi-repo views', false, false, true, true],
