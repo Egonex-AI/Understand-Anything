@@ -1303,6 +1303,100 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
     expect(readFileSync(graphPath, 'utf-8')).toBe(graphBefore);
     expect(readFileSync(metaPath, 'utf-8')).toBe(metaBefore);
   });
+
+  it('keeps inbound edges from untouched files until merge reconciles their targets', () => {
+    const { root, baseCommit } = setupRepository({
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 2;\n',
+      'docs/guide.md': '# Guide\n\nOld body.\n',
+    });
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const graph = JSON.parse(readFileSync(graphPath, 'utf-8'));
+    graph.nodes.push({
+      id: 'document:docs/guide.md',
+      type: 'document',
+      name: 'guide.md',
+      filePath: 'docs/guide.md',
+      summary: 'Guide',
+      tags: ['docs'],
+      complexity: 'simple',
+    });
+    graph.edges.push(
+      // Inbound from an untouched file into the re-analyzed file.
+      { source: 'file:src/b.ts', target: 'file:src/a.ts', type: 'related', direction: 'forward', weight: 1 },
+      // Documents edge between two untouched files, kept as a control.
+      { source: 'document:docs/guide.md', target: 'file:src/b.ts', type: 'documents', direction: 'forward', weight: 1 },
+    );
+    writeFileSync(graphPath, JSON.stringify(graph));
+
+    writeProjectFile(root, 'src/a.ts', 'export const a = 1;\nexport function added() { return 2; }\n');
+    commit(root, 'change a');
+
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    const retained = JSON.parse(
+      readFileSync(join(root, '.ua', 'intermediate', 'batch-existing.json'), 'utf-8'),
+    );
+    expect(retained.nodes.map(node => node.filePath)).not.toContain('src/a.ts');
+    expect(retained.edges).toContainEqual(
+      expect.objectContaining({ source: 'file:src/b.ts', target: 'file:src/a.ts', type: 'related' }),
+    );
+
+    writeFileSync(
+      join(root, '.ua', 'intermediate', 'batch-0.json'),
+      JSON.stringify({
+        nodes: [{
+          id: 'file:src/a.ts',
+          type: 'file',
+          name: 'a.ts',
+          filePath: 'src/a.ts',
+          summary: 'a',
+          tags: ['fixture'],
+          complexity: 'simple',
+        }],
+        edges: [],
+      }),
+      'utf-8',
+    );
+    run(python, [mergeScript, root], root);
+    const assembled = JSON.parse(
+      readFileSync(join(root, '.ua', 'intermediate', 'assembled-graph.json'), 'utf-8'),
+    );
+    expect(assembled.edges).toContainEqual(
+      expect.objectContaining({ source: 'file:src/b.ts', target: 'file:src/a.ts', type: 'related' }),
+    );
+  });
+
+  it('drops inbound edges of a deleted file and outgoing edges of a replaced file', () => {
+    const { root, baseCommit } = setupRepository({
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 2;\n',
+      'src/c.ts': 'export const c = 3;\n',
+      'src/d.ts': 'export const d = 4;\n',
+      'src/e.ts': 'export const e = 5;\n',
+      'src/f.ts': 'export const f = 6;\n',
+      'src/g.ts': 'export const g = 7;\n',
+    });
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const graph = JSON.parse(readFileSync(graphPath, 'utf-8'));
+    graph.edges.push(
+      { source: 'file:src/b.ts', target: 'file:src/c.ts', type: 'related', direction: 'forward', weight: 1 },
+      { source: 'file:src/c.ts', target: 'file:src/b.ts', type: 'calls', direction: 'forward', weight: 1 },
+    );
+    writeFileSync(graphPath, JSON.stringify(graph));
+
+    unlinkSync(join(root, 'src/b.ts'));
+    writeProjectFile(root, 'src/a.ts', 'export const a = 1;\nexport function added() { return 2; }\n');
+    commit(root, 'delete b and change a');
+
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.deletedFiles).toEqual(['src/b.ts']);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    const retained = JSON.parse(
+      readFileSync(join(root, '.ua', 'intermediate', 'batch-existing.json'), 'utf-8'),
+    );
+    expect(retained.edges).toEqual([]);
+  });
 });
 
 describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {

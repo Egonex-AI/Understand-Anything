@@ -421,12 +421,19 @@ function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentS
   return importMap;
 }
 
-function pruneExistingGraph(graph, pathsToReplace, importPathsToRefresh = new Set()) {
+function pruneExistingGraph(
+  graph,
+  pathsToReplace,
+  importPathsToRefresh = new Set(),
+  deletedPaths = new Set(),
+) {
   const removedNodeIds = new Set();
+  const pathByNodeId = new Map();
   const refreshedImportSourceIds = new Set();
   const nodes = [];
   for (const node of graph?.nodes ?? []) {
     const path = normalizeRelativePath(node?.filePath);
+    if (path) pathByNodeId.set(node.id, path);
     if (path && pathsToReplace.has(path)) removedNodeIds.add(node.id);
     else {
       nodes.push(node);
@@ -441,14 +448,28 @@ function pruneExistingGraph(graph, pathsToReplace, importPathsToRefresh = new Se
     }
   }
   const retainedIds = new Set(nodes.map(node => node.id));
-  const edges = (graph?.edges ?? []).filter(
-    edge =>
-      !removedNodeIds.has(edge.source)
-      && !removedNodeIds.has(edge.target)
-      && !(edge.type === 'imports' && refreshedImportSourceIds.has(edge.source))
-      && retainedIds.has(edge.source)
-      && retainedIds.has(edge.target),
-  );
+  const edges = [];
+  for (const edge of graph?.edges ?? []) {
+    // Outgoing edges of a replaced node belong to the analyzer that is about to
+    // run again, so they never survive pruning.
+    if (removedNodeIds.has(edge.source)) continue;
+    if (edge.type === 'imports' && refreshedImportSourceIds.has(edge.source)) continue;
+    if (!retainedIds.has(edge.source)) continue;
+    if (retainedIds.has(edge.target)) {
+      edges.push(edge);
+      continue;
+    }
+    // The target belongs to a replaced file. An edge from an untouched file is
+    // still evidence that has to survive until merge can reconcile it against
+    // the replacement nodes; dropping it here made every incremental update
+    // lose `related`, `documents` and `calls` edges around the re-analyzed
+    // files. A deleted target file has no replacement, so its inbound edges go.
+    const targetPath = pathByNodeId.get(edge.target);
+    if (targetPath && deletedPaths.has(targetPath)) continue;
+    const sourcePath = pathByNodeId.get(edge.source);
+    if (sourcePath && pathsToReplace.has(sourcePath)) continue;
+    edges.push(edge);
+  }
   return { nodes, edges };
 }
 
@@ -714,7 +735,12 @@ async function main() {
     const pathsToReplace = new Set([...filesToReanalyze, ...deletedFiles]);
     atomicWriteJson(
       join(intermediateDir, 'batch-existing.json'),
-      pruneExistingGraph(baselineGraph, pathsToReplace, new Set(importAnalysisPaths)),
+      pruneExistingGraph(
+        baselineGraph,
+        pathsToReplace,
+        new Set(importAnalysisPaths),
+        new Set(deletedFiles),
+      ),
     );
   }
   atomicWriteJson(join(intermediateDir, 'incremental-plan.json'), plan);
