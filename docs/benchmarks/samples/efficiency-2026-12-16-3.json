@@ -1,0 +1,125 @@
+{
+  "source": "/Users/yuxianglin/Desktop/opensource/Understand-Anything",
+  "sourceCommit": "c5268627d325b496b381e3ee2488a3e6a0416008",
+  "sourceDirty": true,
+  "environment": {
+    "node": "v24.21.0",
+    "platform": "darwin",
+    "architecture": "arm64",
+    "cpu": "Apple M4"
+  },
+  "dataset": {
+    "files": 389,
+    "bytes": 3192583,
+    "nodes": 1514,
+    "edges": 2504,
+    "layers": 57,
+    "unresolvedCalls": 11797,
+    "description": "File declarations, containment, and uniquely resolved same-file calls from real source. No LLM summaries.",
+    "complexity": "Derived from declaration/file line counts; no semantic evaluation."
+  },
+  "parsing": {
+    "coldMs": 1451.79475,
+    "warmMs": 44.14166599999999,
+    "speedup": 32.88944168985376,
+    "coldCache": {
+      "hits": 0,
+      "misses": 389,
+      "parsed": 389
+    },
+    "warmCache": {
+      "hits": 389,
+      "misses": 0,
+      "parsed": 0
+    },
+    "outputsEqual": true
+  },
+  "queries": {
+    "graphIndexBuildMs": 1.918999999999869,
+    "targets": [
+      "eslint.config.mjs",
+      "understand-anything-plugin/packages/core/src/__tests__/domain-persistence.test.ts",
+      "understand-anything-plugin/packages/core/src/jsonc.ts",
+      "understand-anything-plugin/packages/core/src/languages/frameworks/flask.ts",
+      "understand-anything-plugin/packages/core/src/plugins/parsers/json-parser.ts",
+      "understand-anything-plugin/packages/dashboard/src/components/ExportMenu.tsx",
+      "understand-anything-plugin/packages/dashboard/src/utils/__tests__/containers.test.ts",
+      "understand-anything-plugin/skills/understand/complete-batch.mjs"
+    ],
+    "workloads": {
+      "explain": {
+        "previous": {
+          "samplesMs": [
+            17.05895312499996,
+            16.741599000000008,
+            16.77981762500002
+          ],
+          "medianMs": 16.77981762500002
+        },
+        "optimized": {
+          "samplesMs": [
+            0.013161500000023807,
+            0.004145875000006072,
+            0.0034271250000301734
+          ],
+          "medianMs": 0.004145875000006072
+        },
+        "speedup": 4047.3525190642376,
+        "outputsEqual": true
+      },
+      "diff": {
+        "previous": {
+          "samplesMs": [
+            0.24659374999998818,
+            0.2324427499999615,
+            0.22867700000000468
+          ],
+          "medianMs": 0.2324427499999615
+        },
+        "optimized": {
+          "samplesMs": [
+            0.007161500000052001,
+            0.003958374999967873,
+            0.003802124999992884
+          ],
+          "medianMs": 0.003958374999967873
+        },
+        "speedup": 58.721760824037155,
+        "outputsEqual": true
+      },
+      "search-with-cached-bm25": {
+        "previous": {
+          "samplesMs": [
+            18.500557249999986,
+            18.324046875000022,
+            20.40681774999996
+          ],
+          "medianMs": 18.500557249999986
+        },
+        "optimized": {
+          "samplesMs": [
+            19.51607287500002,
+            22.243515624999986,
+            22.135895875000017
+          ],
+          "medianMs": 22.135895875000017
+        },
+        "speedup": 0.8357717868963355,
+        "outputsEqual": true
+      }
+    }
+  },
+  "cli": {
+    "requests": 8,
+    "independentMs": 1741.9265419999997,
+    "sessionMs": 340.86474999999973,
+    "speedup": 5.110315871617705,
+    "outputsEqual": true,
+    "freshness": "Both paths use an isolated non-Git query project and omit source snippets."
+  },
+  "peakRssBytes": 302825472,
+  "model": {
+    "invoked": false,
+    "note": "This benchmark measures deterministic parsing and query execution. LLM latency, token usage, and semantic quality require a model-backed analysis run."
+  }
+}

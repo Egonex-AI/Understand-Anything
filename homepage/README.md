@@ -14,8 +14,7 @@ homepage/
 ```
 
 The homepage is published as a static Astro site. Public messaging should use
-the Egonex organization identity and link company/product traffic to
-`https://egonex.ai` where relevant.
+the KnowifyLab organization identity.
 
 ## Commands
 

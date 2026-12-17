@@ -8,7 +8,7 @@ function makeAnalysis(overrides: Partial<ChangeAnalysis> = {}): ChangeAnalysis {
     newFiles: [],
     deletedFiles: [],
     structurallyChangedFiles: [],
-    cosmeticOnlyFiles: [],
+    contentChangedFiles: [],
     unchangedFiles: [],
     ...overrides,
   };
@@ -28,22 +28,23 @@ describe("classifyUpdate", () => {
     expect(decision.rerunTour).toBe(false);
   });
 
-  it("returns SKIP when all changes are cosmetic", () => {
+  it("reanalyzes content changes even when every signature is unchanged", () => {
     const analysis = makeAnalysis({
-      cosmeticOnlyFiles: ["src/a.ts", "src/b.ts"],
+      contentChangedFiles: ["src/a.ts", "src/b.ts"],
     });
 
     const decision = classifyUpdate(analysis, 50);
 
-    expect(decision.action).toBe("SKIP");
-    expect(decision.reason).toContain("cosmetic-only");
+    expect(decision.action).toBe("PARTIAL_UPDATE");
+    expect(decision.filesToReanalyze).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(decision.reason).toContain("content changes");
   });
 
   it("returns PARTIAL_UPDATE for a few structural changes", () => {
     const analysis = makeAnalysis({
       structurallyChangedFiles: ["src/a.ts", "src/b.ts"],
       newFiles: ["src/c.ts"],
-      cosmeticOnlyFiles: ["src/d.ts"],
+      contentChangedFiles: ["src/d.ts"],
     });
 
     // src/ already exists in the project, so adding src/c.ts is not a directory change
@@ -51,7 +52,7 @@ describe("classifyUpdate", () => {
     const decision = classifyUpdate(analysis, 50, allKnownFiles);
 
     expect(decision.action).toBe("PARTIAL_UPDATE");
-    expect(decision.filesToReanalyze).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
+    expect(decision.filesToReanalyze).toEqual(["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"]);
     expect(decision.rerunArchitecture).toBe(false);
     expect(decision.rerunTour).toBe(false);
   });
