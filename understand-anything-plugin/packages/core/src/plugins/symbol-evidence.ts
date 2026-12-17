@@ -120,9 +120,10 @@ export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis,
     if (FUNCTION_NODES.has(node.type) && !objectMethod) {
       const valueFunction = ["arrow_function", "function_expression", "generator_function", "lambda"].includes(node.type);
       const name = valueFunction ? identifier(node.parent?.childForFieldName("name")) : declaredName;
-      // The extractor reports the whole declaration, which starts before a
-      // value function wrapped onto the line after `=`.
-      const extracted = valueFunction && node.parent?.type === "variable_declarator" ? node.parent.parent ?? node : node;
+      // 直接赋值的函数使用声明范围，与结构提取器保持一致。
+      const directValue = valueFunction && node.parent?.type === "variable_declarator"
+        && node.parent.childForFieldName("value")?.id === node.id;
+      const extracted = directValue ? node.parent!.parent! : node;
       const matches = structure.functions.map((fn, index) => ({ fn, index })).filter(({ fn }) => fn.owner === undefined
         && (fn.name === name || node.type === "singleton_method" && fn.name === `self.${name}`)
         && fn.lineRange[0] === extracted.startPosition.row + 1 && fn.lineRange[1] === extracted.endPosition.row + 1);
