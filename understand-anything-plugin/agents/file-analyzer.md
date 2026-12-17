@@ -266,7 +266,7 @@ Using the script's structural data and file categories, create edges:
 | Edge Type | When to Create | Weight | Direction |
 |---|---|---|---|
 | `contains` | Source-inspected class/method or non-code containment; the materializer supplies extracted file/function/class containment | `1.0` | `forward` |
-| `calls` | A function in this file calls a function in another file (infer from imports + function names when confident) | `0.8` | `forward` |
+| `calls` | Use the structural `callGraph` entries (`caller`, `callee`, `lineNumber`) to identify calls. Resolve each callee against source and project imports or neighbors before connecting the corresponding function nodes; use file nodes when function endpoints are unavailable. Emit only resolved project relationships. | `0.8` | `forward` |
 | `inherits` | A class extends another class in the project | `0.9` | `forward` |
 | `implements` | A class implements an interface in the project | `0.9` | `forward` |
 | `exports` | File exports a function or class node you created (only for exported items — use IN ADDITION to `contains`, not instead of it) | `0.8` | `forward` |

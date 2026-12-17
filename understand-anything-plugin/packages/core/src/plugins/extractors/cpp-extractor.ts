@@ -2,6 +2,16 @@ import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
 import { findChild, findChildren } from "./base-extractor.js";
 
+const DECLARATION_WRAPPERS = new Set(["preproc_ifdef", "preproc_if", "preproc_else", "preproc_elif",
+  "preproc_elifdef", "template_declaration", "linkage_specification", "declaration_list"]);
+
+function* declarationChildren(node: TreeSitterNode): Generator<TreeSitterNode> {
+  for (const child of node.namedChildren) {
+    if (DECLARATION_WRAPPERS.has(child.type)) yield* declarationChildren(child);
+    else yield child;
+  }
+}
+
 /**
  * Recursively unwrap nested declarators (pointer_declarator, reference_declarator,
  * array_declarator) to find the leaf identifier name.
@@ -209,9 +219,7 @@ export class CppExtractor implements LanguageExtractor {
     exports: StructuralAnalysis["exports"],
     methodsByClass: Map<string, string[]>,
   ): void {
-    for (let i = 0; i < parentNode.childCount; i++) {
-      const node = parentNode.child(i);
-      if (!node) continue;
+    for (const node of declarationChildren(parentNode)) {
 
       switch (node.type) {
         case "preproc_include":
@@ -333,9 +341,7 @@ export class CppExtractor implements LanguageExtractor {
       // Default access: public for struct, private for class
       let currentAccess = kind === "struct" ? "public" : "private";
 
-      for (let j = 0; j < body.childCount; j++) {
-        const member = body.child(j);
-        if (!member) continue;
+      for (const member of declarationChildren(body)) {
 
         if (member.type === "access_specifier") {
           // Update current access level
@@ -346,7 +352,7 @@ export class CppExtractor implements LanguageExtractor {
           continue;
         }
 
-        if (member.type === "field_declaration") {
+        if (member.type === "field_declaration" || member.type === "declaration") {
           const declNode = member.childForFieldName("declarator");
           if (declNode && declNode.type === "function_declarator") {
             // Method declaration (no body)
