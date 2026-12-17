@@ -2,10 +2,11 @@
 
 Understand Anything is free and open source, and everything runs locally. Understand Anything Cloud is an optional hosted service on [understand-anything.com](https://understand-anything.com) for sharing graphs:
 
+- **Analyze once.** One person or a CI job runs the analysis; everyone else opens the graph in the browser without running it again.
 - **Share with a link.** Publish a graph publicly and anyone can explore it in the browser, no account needed.
 - **Private and team graphs.** Keep graphs private (Pro), or share them with your team in a team workspace with member roles (Team).
 - **Multi-repo views.** Combine the graphs of several repositories into one view to see how services connect (Team).
-- **Always up to date.** Update the graph on every push with GitHub Actions.
+- **Always up to date.** On every push, GitHub Actions updates the graph incrementally, re-analyzing only the files that changed.
 - **MCP for AI agents.** Give Claude Code, Cursor or any MCP client access to every graph in your workspaces, with no local analysis.
 - **Enterprise.** Single sign-on (OpenID Connect), audit log and self-hosting.
 

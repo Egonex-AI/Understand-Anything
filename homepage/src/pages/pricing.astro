@@ -28,12 +28,12 @@ const plans = [
     unitYear: 'per month, billed $48 yearly',
     note: 'Billed monthly',
     cta: { label: 'Start Pro', href: '/app/upgrade?plan=pro&interval=month', hrefYear: '/app/upgrade?plan=pro&interval=year', style: 'btn-outline' },
-    features: ['Everything in Free', 'Upload graphs to the cloud', 'Private graphs or public share links', 'Sync graphs across your computers', 'Automatic updates from GitHub Actions', 'Hosted MCP for your agents'],
+    features: ['Everything in Free', 'Upload graphs to the cloud', 'Private graphs or public share links', 'Sync graphs across your computers', 'Incremental updates on every push with GitHub Actions', 'Hosted MCP for your agents'],
   },
   {
     id: 'team',
     name: 'Team',
-    blurb: 'One shared, private map for the whole team.',
+    blurb: 'Analyze once. The whole team opens the same private map.',
     month: '$10',
     year: '$8',
     unit: 'per member / month',
@@ -41,7 +41,7 @@ const plans = [
     note: 'Billed monthly',
     cta: { label: 'Start a team', href: '/app/upgrade?plan=team&interval=month', hrefYear: '/app/upgrade?plan=team&interval=year', style: 'btn-primary' },
     highlight: true,
-    features: ['Everything in Pro', 'Shared team workspace', 'Admin and member roles, invite links', 'Multi-repo views across services', "Hosted MCP for your team's agents"],
+    features: ['Everything in Pro', 'One analysis per repository, shared with every member', 'Shared team workspace', 'Admin and member roles, invite links', 'Multi-repo views across services', "Hosted MCP for your team's agents"],
   },
   {
     id: 'enterprise',
@@ -67,13 +67,14 @@ const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
       ['Public share links', false, true, true, true],
       ['Private graphs', false, true, true, true],
       ['Version history', false, '20 versions', '20 versions', 'Custom'],
-      ['Automatic updates from GitHub Actions', false, true, true, true],
+      ['Incremental updates on every push (GitHub Actions)', false, true, true, true],
       ['Hosted MCP for agents', false, true, true, true],
     ],
   },
   {
     group: 'Collaboration',
     rows: [
+      ['One analysis shared with every member', false, false, true, true],
       ['Shared team workspace', false, false, true, true],
       ['Admin and member roles, invite links', false, false, true, true],
       ['Multi-repo views', false, false, true, true],
@@ -96,7 +97,7 @@ const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
 
 const faqs = [
   { q: 'Do I need the cloud to use Understand Anything?', a: 'No. The plugin is free, open source and runs entirely on your machine. Uploading graphs to the cloud is part of the Pro and Team plans: share links, private and team workspaces, hosted MCP and automatic updates.' },
-  { q: 'Who pays for the analysis?', a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions.' },
+  { q: 'Who pays for the analysis?', a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions. With a cloud plan it runs once per repository: teammates open the uploaded graph without running the analysis themselves, and each push re-analyzes only the files that changed.' },
   { q: 'How are Team seats counted?', a: 'Each member of a team workspace is one seat, and the subscription follows the member count automatically. When someone joins, you pay only for the rest of the current billing period: monthly plans add it to the next invoice, yearly plans charge it when they join. Removing a member credits the unused time toward future invoices.' },
   { q: 'Can I cancel at any time?', a: 'Yes. Manage or cancel from the billing page in your workspace. Your plan stays active until the end of the period you paid for.' },
   { q: 'Can we run it on our own infrastructure?', a: 'Yes. Enterprise includes a self-hosted build that runs on Docker with your own database and storage, plus single sign-on and an audit log.' },
@@ -110,8 +111,8 @@ const faqs = [
       <span class="label">Pricing</span>
       <h1>Free and open source.<br /><span class="accent">Cloud when your team needs it.</span></h1>
       <p class="lede">
-        The plugin will always be free. Paid plans host your graphs privately, keep them current and share them
-        with your team and your agents.
+        The plugin will always be free. Paid plans host your graphs so the analysis runs once: your team and your
+        agents open the same map, and every push updates only what changed.
       </p>
       <div class="toggle" role="radiogroup" aria-label="Billing period">
         <button type="button" role="radio" aria-checked="true" data-period="month">Monthly</button>
