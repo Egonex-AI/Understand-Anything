@@ -238,7 +238,7 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
   /**
    * Parse `content`, then let the extractor swap in a re-parse of a
    * position-preserving rewrite when the grammar is known to misread the
-   * source. The rewrite is kept only if it adds no syntax errors.
+   * source. Syntax errors in either parse remain explicit failures.
    */
   private parseSource(
     parser: TreeSitterParser,
@@ -246,16 +246,27 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     content: string,
   ): ReturnType<TreeSitterParser["parse"]> {
     const tree = parser.parse(content);
-    if (!tree || !extractor?.reparseSource) return tree;
+    if (!tree || tree.rootNode.hasError || !extractor?.reparseSource) return tree;
     const rewritten = extractor.reparseSource(tree.rootNode, content);
     if (rewritten === null) return tree;
-    const reparsed = parser.parse(rewritten);
-    if (!reparsed) return tree;
-    if (reparsed.rootNode.hasError && !tree.rootNode.hasError) {
-      reparsed.delete();
-      return tree;
+    const originalLines = content.split(/\r\n|\r|\n/);
+    const rewrittenLines = rewritten.split(/\r\n|\r|\n/);
+    if (rewritten.length !== content.length || rewrittenLines.length !== originalLines.length
+      || rewrittenLines.some((line, index) => line.length !== originalLines[index].length)) {
+      tree.delete();
+      throw new Error("Grammar normalization must preserve source positions");
     }
-    tree.delete();
+    let reparsed: ReturnType<TreeSitterParser["parse"]>;
+    try {
+      reparsed = parser.parse(rewritten);
+    } finally {
+      tree.delete();
+    }
+    if (!reparsed) throw new Error("Grammar normalization produced no syntax tree");
+    if (reparsed.rootNode.hasError) {
+      reparsed.delete();
+      throw new SyntaxError("Grammar normalization produced syntax errors");
+    }
     return reparsed;
   }
 
