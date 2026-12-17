@@ -58,6 +58,21 @@ template<class T> struct Box {
     parser.delete();
   });
 
+  it("qualifies pointer, reference, template and nested method callers", () => {
+    const { tree, parser, root } = parse(`int *Alpha::get() { loadAlpha(); return nullptr; }
+int &Beta::get() { loadBeta(); return value; }
+template<class T> void Box<T>::run() { visit(); }
+void N::Worker::run() { work(); }`);
+    expect(extractor.extractCallGraph(root)).toEqual([
+      { caller: "Alpha::get", callee: "loadAlpha", lineNumber: 1 },
+      { caller: "Beta::get", callee: "loadBeta", lineNumber: 2 },
+      { caller: "Box<T>::run", callee: "visit", lineNumber: 3 },
+      { caller: "N::Worker::run", callee: "work", lineNumber: 4 },
+    ]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("distinguishes free functions from inline and out-of-class methods", () => {
     const { tree, parser, root } = parse(`struct A { void run() {} };
 void B::run() {}
@@ -554,6 +569,121 @@ void process() {
       expect(result).toHaveLength(1);
       expect(result[0].caller).toBe("process");
       expect(result[0].callee).toBe("method");
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("qualifies out-of-class method callers with their class (issue #732)", () => {
+      const { tree, parser, root } = parse(`
+void first() {}
+void second() {}
+
+void Alpha::run() {
+    first();
+}
+
+void Beta::run() {
+    second();
+}
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result.filter((e) => e.caller === "Alpha::run").map((e) => e.callee)).toEqual(["first"]);
+      expect(result.filter((e) => e.caller === "Beta::run").map((e) => e.callee)).toEqual(["second"]);
+      expect(result.some((e) => e.caller === "run")).toBe(false);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("qualifies inline class method callers with their class", () => {
+      const { tree, parser, root } = parse(`
+struct Store {
+    void refresh() {
+        helper();
+    }
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "Store::refresh", callee: "helper", lineNumber: 4 });
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("does not inherit the enclosing class for methods of an unnamed nested struct", () => {
+      const { tree, parser, root } = parse(`
+struct Outer {
+    struct {
+        void refresh() {
+            helper();
+        }
+    } inner;
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "refresh", callee: "helper", lineNumber: 5 });
+      expect(result.some((e) => e.caller === "Outer::refresh")).toBe(false);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("still qualifies methods of a named nested class with their class", () => {
+      const { tree, parser, root } = parse(`
+struct Outer {
+    struct Inner {
+        void refresh() {
+            helper();
+        }
+    };
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "Inner::refresh", callee: "helper", lineNumber: 5 });
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("tracks named and unnamed nested unions without inheriting the outer owner", () => {
+      const { tree, parser, root } = parse(`void helper();
+struct Outer {
+    union Inner {
+        void refresh() { helper(); }
+    };
+    union {
+        void prune() { helper(); }
+    } nested;
+    void keep() { helper(); }
+};
+`);
+      expect(extractor.extractCallGraph(root)).toEqual([
+        { caller: "Inner::refresh", callee: "helper", lineNumber: 4 },
+        { caller: "prune", callee: "helper", lineNumber: 7 },
+        { caller: "Outer::keep", callee: "helper", lineNumber: 9 },
+      ]);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("does not qualify inline friend functions with the enclosing class", () => {
+      const { tree, parser, root } = parse(`
+struct Store {
+    friend void refresh(Store) {
+        helper();
+    }
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "refresh", callee: "helper", lineNumber: 4 });
+      expect(result.some((e) => e.caller === "Store::refresh")).toBe(false);
 
       tree.delete();
       parser.delete();
