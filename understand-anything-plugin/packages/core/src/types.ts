@@ -76,12 +76,21 @@ export interface GraphEdge {
   weight: number; // 0-1
 }
 
+// A human-readable name for a group of nodes inside a layer. The dashboard
+// matches it to the container it derives (by member overlap, not by id), so
+// the name survives small changes in the derived grouping.
+export interface ContainerLabel {
+  name: string;
+  nodeIds: string[];
+}
+
 // Layer (logical grouping)
 export interface Layer {
   id: string;
   name: string;
   description: string;
   nodeIds: string[];
+  containerLabels?: ContainerLabel[];
 }
 
 // TourStep (for learn mode)
@@ -127,6 +136,28 @@ export interface ProjectMeta {
 }
 
 // Root KnowledgeGraph
+export interface AnalysisFailure {
+  stage: "file-analysis" | "structure" | "call-graph" | "architecture" | "tour" | "review";
+  filePath?: string;
+  message: string;
+}
+
+export interface AnalysisReport {
+  version: 1;
+  runId: string;
+  status: "complete" | "partial";
+  expectedFiles: string[];
+  completedFiles: string[];
+  failures: AnalysisFailure[];
+  recovery?: Array<{
+    filePath: string;
+    sourceCommit: string;
+    dependentFiles?: string[];
+    nodes: Array<Pick<GraphNode, "id" | "type" | "name" | "filePath" | "lineRange">>;
+    edges: Array<Pick<GraphEdge, "source" | "target" | "type">>;
+  }>;
+}
+
 export interface KnowledgeGraph {
   version: string;
   kind?: "codebase" | "knowledge" | "design";
@@ -135,6 +166,7 @@ export interface KnowledgeGraph {
   edges: GraphEdge[];
   layers: Layer[];
   tour: TourStep[];
+  analysis?: AnalysisReport;
 }
 
 // Theme configuration (for dashboard customization)
@@ -241,6 +273,7 @@ export interface CallGraphEntry {
 
 export interface AnalyzerPlugin {
   name: string;
+  supportsFile?: (filePath: string) => boolean;
   languages: string[];
   analyzeFile(filePath: string, content: string): StructuralAnalysis;
   resolveImports?(filePath: string, content: string): ImportResolution[];

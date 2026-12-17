@@ -8,6 +8,12 @@ The server is **read-only with respect to analysis**: it serves graphs that
 already exist, it does not generate them. Graph generation ("ingestion") is the
 LLM-agent pipeline described below.
 
+Graph completeness is reported separately from Git freshness. A partial graph
+includes completed/expected file counts and failures with their file paths,
+stages and reasons. Status and context tools expose these details even when the
+graph matches HEAD. Run `/understand` again to retry pending work. Graphs without
+an analysis report have unknown completeness.
+
 ```
 ┌────────────┐  stdio (JSON-RPC)  ┌──────────────────────────┐   reads   ┌──────────────────────────┐
 │ MCP client │ ◄────────────────► │ understand-anything-mcp  │ ────────► │ <repo>/.ua/              │
@@ -84,7 +90,7 @@ that keeps the graph fresh automatically — the graphs this server serves:
 
 ```bash
 devin auth login
-devin plugins install Egonex-AI/Understand-Anything#understand-anything-plugin
+devin plugins install KnowifyLab/Understand-Anything#understand-anything-plugin
 # or, from a local checkout (linked, edits apply live):
 devin plugins install --local ./understand-anything-plugin
 ```
@@ -172,12 +178,22 @@ All tools return markdown (or JSON-ish text) in a single `text` content item.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| `understand_status` | `projectPath?` | Graph presence, project metadata, node/edge counts, **freshness** vs git, config |
-| `understand_search` | `projectPath?`, **`query`** (required), `limit?` (1–50, default 15) | Fuzzy-matched nodes expanded 1 hop, with layers and relationships (markdown) |
-| `understand_explain` | `projectPath?`, **`path`** (required, `src/auth.ts` or `src/auth.ts:login`) | Deep-dive: summary, complexity, layer, children, connections, relationships |
-| `understand_diff` | `projectPath?`, `staged?`, `base?` (git ref) | Impact analysis of changes: changed components, downstream blast radius, affected layers, risk assessment. Default scope = working tree + staged + untracked |
-| `understand_onboard` | `projectPath?` | Standalone onboarding guide (overview, layers, concepts, tour, file map, hotspots) |
+| `understand_status` | `projectPath?`, `graph?` | Graph presence, project metadata, node/edge counts, **freshness** vs git, config |
+| `understand_search` | `projectPath?`, `graph?`, **`query`** (required), `limit?` (1–50, default 15), `maxTokens?` (500–20000, default 3500) | BM25+ matches, ranked one-hop neighbors, semantic metadata, and fresh source snippets in bounded markdown |
+| `understand_explain` | `projectPath?`, `graph?`, **`path`** (node ID, unique name, file path, `file:function`, or query) | Exact component neighborhood, or ranked candidates for unresolved queries |
+| `understand_diff` | `projectPath?`, `graph?`, `staged?`, `base?` (git ref) | Complete impact analysis: changed components, neighbors, layers, risk assessment. Default scope = working tree + staged + untracked |
+| `understand_onboard` | `projectPath?`, `graph?` | Standalone onboarding guide (overview, layers, concepts, tour, component/file map, hotspots) |
 | `understand_dashboard` | `projectPath?`, `port?` (default: OS-assigned) | Starts the graph dashboard in the background and returns its **token-gated URL**; reused for the rest of the session |
+
+`graph` accepts `"structural"` (default, `knowledge-graph.json`, including wiki
+and Figma design graphs) or `"domain"` (`domain-graph.json`). Domain queries also
+work without a structural graph. Search caches each selected graph independently
+and reloads its index when the saved file changes. For focused follow-up
+questions about an impact report or onboarding guide, call `understand_search`
+with the same graph selection. For questions spanning code and business flows,
+query both selections. All these modes are also available to local skills via
+[`scripts/query-graph.mjs`](../../scripts/query-graph.mjs); see the
+[shared retrieval reference](../../skills/graph-retrieval.md).
 
 Recommended agent flow (encoded in the server's `instructions`):
 
