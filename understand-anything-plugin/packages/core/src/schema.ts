@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { AnalysisReportSchema } from "./analysis-report.js";
+export { AnalysisReportSchema, AnalysisFailureSchema } from "./analysis-report.js";
 
-// Edge types (35 values across 8 categories)
+// Edge types (38 values across 9 categories)
 export const EdgeTypeSchema = z.enum([
   "imports", "exports", "contains", "inherits", "implements",  // Structural
   "calls", "subscribes", "publishes", "middleware",             // Behavioral
@@ -11,6 +13,7 @@ export const EdgeTypeSchema = z.enum([
   "migrates", "documents", "routes", "defines_schema",         // Schema/Data
   "contains_flow", "flow_step", "cross_domain",                // Domain
   "cites", "contradicts", "builds_on", "exemplifies", "categorized_under", "authored_by", // Knowledge
+  "instance_of", "variant_of", "uses_token", // Design
 ]);
 
 // Aliases that LLMs commonly generate instead of canonical node types
@@ -58,7 +61,6 @@ export const NODE_TYPE_ALIASES: Record<string, string> = {
   business_step: "step",
   // Knowledge aliases
   note: "article",
-  page: "article",
   wiki_page: "article",
   person: "entity",
   actor: "entity",
@@ -72,6 +74,32 @@ export const NODE_TYPE_ALIASES: Record<string, string> = {
   reference: "source",
   raw: "source",
   paper: "source",
+};
+
+// Design aliases (Figma node types) — applied only when the graph's kind is
+// "design". Terms like "page" and "style" mean something else in other
+// kinds, so these must not leak into them (see NON_DESIGN_NODE_TYPE_ALIASES).
+export const DESIGN_NODE_TYPE_ALIASES: Record<string, string> = {
+  frame: "screen",
+  artboard: "screen",
+  canvas: "page",
+  main_component: "component",
+  component_set: "componentSet",
+  variant_set: "componentSet",
+  // sanitizeGraph lowercases every node type, and "componentSet" is the only
+  // camelCase canonical NodeType — so it arrives here as "componentset" and
+  // must be mapped back, otherwise it fails the enum check and gets dropped.
+  componentset: "componentSet",
+  design_token: "token",
+  style: "token",
+};
+
+// Applied to every non-design kind: `page` is a first-class *design* node
+// type, but knowledge/codebase graphs relied on it normalizing to "article"
+// (see 2fc85e6) — the sanitizer can't tell a wiki page from a Figma page,
+// so the graph's `kind` decides which table wins.
+export const NON_DESIGN_NODE_TYPE_ALIASES: Record<string, string> = {
+  page: "article",
 };
 
 // Aliases that LLMs commonly generate instead of canonical edge types
@@ -113,7 +141,6 @@ export const EDGE_TYPE_ALIASES: Record<string, string> = {
   refines: "builds_on",
   elaborates: "builds_on",
   illustrates: "exemplifies",
-  instance_of: "exemplifies",
   example_of: "exemplifies",
   belongs_to: "categorized_under",
   tagged_with: "categorized_under",
@@ -122,6 +149,21 @@ export const EDGE_TYPE_ALIASES: Record<string, string> = {
   // Note: "implemented_by" is intentionally NOT aliased to "implements" —
   // it inverts edge direction (see commit fd0df15). The LLM should use
   // "implements" with correct source/target instead.
+};
+
+// Design edge aliases — applied only when the graph's kind is "design".
+export const DESIGN_EDGE_TYPE_ALIASES: Record<string, string> = {
+  instantiates: "instance_of",
+  variant: "variant_of",
+  styled_by: "uses_token",
+  applies_token: "uses_token",
+};
+
+// Applied to every non-design kind: `instance_of` is a first-class design
+// edge, but knowledge graphs relied on it normalizing to "exemplifies"
+// ("X is an instance of Y" — see 2fc85e6).
+export const NON_DESIGN_EDGE_TYPE_ALIASES: Record<string, string> = {
+  instance_of: "exemplifies",
 };
 
 // Aliases for complexity values LLMs commonly generate
@@ -365,6 +407,18 @@ const KnowledgeMetaSchema = z.object({
   content: z.string().optional(),
 }).passthrough();
 
+const FigmaMetaSchema = z.object({
+  fileKey: z.string().optional(),
+  nodeId: z.string().optional(),
+  figmaType: z.string().optional(),
+  thumbnailUrl: z.string().optional(),
+  dimensions: z.object({ width: z.number(), height: z.number() }).optional(),
+  tokenKind: z.enum(["color", "type", "spacing", "effect", "grid"]).optional(),
+  tokenValue: z.string().optional(),
+  prototypeTargets: z.array(z.string()).optional(),
+  componentKey: z.string().optional(),
+}).passthrough();
+
 export const GraphNodeSchema = z.object({
   id: z.string(),
   type: z.enum([
@@ -373,6 +427,7 @@ export const GraphNodeSchema = z.object({
     "pipeline", "schema", "resource",
     "domain", "flow", "step",
     "article", "entity", "topic", "claim", "source",
+    "page", "screen", "component", "componentSet", "instance", "token",
   ]),
   name: z.string(),
   filePath: z.string().optional(),
@@ -383,6 +438,7 @@ export const GraphNodeSchema = z.object({
   languageNotes: z.string().optional(),
   domainMeta: DomainMetaSchema.optional(),
   knowledgeMeta: KnowledgeMetaSchema.optional(),
+  figmaMeta: FigmaMetaSchema.optional(),
 }).passthrough();
 
 export const GraphEdgeSchema = z.object({
@@ -394,11 +450,17 @@ export const GraphEdgeSchema = z.object({
   weight: z.number().min(0).max(1),
 });
 
+export const ContainerLabelSchema = z.object({
+  name: z.string().min(1),
+  nodeIds: z.array(z.string()),
+});
+
 export const LayerSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string(),
   nodeIds: z.array(z.string()),
+  containerLabels: z.array(ContainerLabelSchema).catch([]).optional(),
 });
 
 export const TourStepSchema = z.object({
@@ -420,12 +482,13 @@ export const ProjectMetaSchema = z.object({
 
 export const KnowledgeGraphSchema = z.object({
   version: z.string(),
-  kind: z.enum(["codebase", "knowledge"]).optional(),
+  kind: z.enum(["codebase", "knowledge", "design"]).optional(),
   project: ProjectMetaSchema,
   nodes: z.array(GraphNodeSchema),
   edges: z.array(GraphEdgeSchema),
   layers: z.array(LayerSchema),
   tour: z.array(TourStepSchema),
+  analysis: AnalysisReportSchema.optional(),
 });
 
 export interface GraphIssue {
@@ -465,15 +528,25 @@ export function normalizeGraph(data: unknown): unknown {
   const d = data as Record<string, unknown>;
   const result = { ...d };
 
+  // "page" and "instance_of" are canonical design types but alias *sources*
+  // in every other kind, so the active alias tables depend on the graph's kind.
+  const isDesign = typeof d.kind === "string" && d.kind.toLowerCase() === "design";
+  const nodeAliases: Record<string, string> = isDesign
+    ? { ...NODE_TYPE_ALIASES, ...DESIGN_NODE_TYPE_ALIASES }
+    : { ...NODE_TYPE_ALIASES, ...NON_DESIGN_NODE_TYPE_ALIASES };
+  const edgeAliases: Record<string, string> = isDesign
+    ? { ...EDGE_TYPE_ALIASES, ...DESIGN_EDGE_TYPE_ALIASES }
+    : { ...EDGE_TYPE_ALIASES, ...NON_DESIGN_EDGE_TYPE_ALIASES };
+
   if (Array.isArray(d.nodes)) {
     result.nodes = (d.nodes as Array<Record<string, unknown>>).map((node) => {
       if (
         typeof node === "object" &&
         node !== null &&
         typeof node.type === "string" &&
-        node.type in NODE_TYPE_ALIASES
+        node.type in nodeAliases
       ) {
-        return { ...node, type: NODE_TYPE_ALIASES[node.type] };
+        return { ...node, type: nodeAliases[node.type] };
       }
       return node;
     });
@@ -485,9 +558,9 @@ export function normalizeGraph(data: unknown): unknown {
         typeof edge === "object" &&
         edge !== null &&
         typeof edge.type === "string" &&
-        edge.type in EDGE_TYPE_ALIASES
+        edge.type in edgeAliases
       ) {
-        return { ...edge, type: EDGE_TYPE_ALIASES[edge.type] };
+        return { ...edge, type: edgeAliases[edge.type] };
       }
       return edge;
     });
@@ -513,6 +586,20 @@ export function validateGraph(data: unknown): ValidationResult {
 
   // Tier 2: Auto-fix defaults and coercion
   const { data: fixed, issues } = autoFixGraph(normalized);
+
+  const kindResult = KnowledgeGraphSchema.shape.kind.safeParse(fixed.kind);
+  if (!kindResult.success) {
+    const fatal = 'Invalid graph kind: expected codebase, knowledge, or design';
+    issues.push({ level: 'fatal', category: 'invalid-kind', message: fatal, path: 'kind' });
+    return { success: false, issues, fatal, errors: buildErrors(issues, fatal) };
+  }
+
+  const analysisResult = KnowledgeGraphSchema.shape.analysis.safeParse(fixed.analysis);
+  if (!analysisResult.success) {
+    const fatal = `Invalid analysis report: ${analysisResult.error.issues[0]?.message}`;
+    issues.push({ level: "fatal", category: "invalid-analysis", message: fatal, path: "analysis" });
+    return { success: false, issues, fatal, errors: buildErrors(issues, fatal) };
+  }
 
   // Tier 4: Fatal — malformed top-level collections
   const requiredCollections = ["nodes", "edges", "layers", "tour"] as const;
@@ -542,11 +629,20 @@ export function validateGraph(data: unknown): ValidationResult {
 
   // Tier 3: Validate nodes individually, drop broken
   const validNodes: z.infer<typeof GraphNodeSchema>[] = [];
+  const nodeIds = new Set<string>();
   if (Array.isArray(fixed.nodes)) {
     for (let i = 0; i < fixed.nodes.length; i++) {
       const node = fixed.nodes[i] as Record<string, unknown>;
       const result = GraphNodeSchema.safeParse(node);
       if (result.success) {
+        if (nodeIds.has(result.data.id)) {
+          issues.push({
+            level: "dropped", category: "duplicate-node",
+            message: `nodes[${i}]: duplicate node ID "${result.data.id}" — removed`, path: `nodes[${i}]`,
+          });
+          continue;
+        }
+        nodeIds.add(result.data.id);
         validNodes.push(result.data);
       } else {
         const name = node?.name || node?.id || `index ${i}`;
@@ -571,7 +667,6 @@ export function validateGraph(data: unknown): ValidationResult {
   }
 
   // Tier 3: Validate edges + referential integrity
-  const nodeIds = new Set(validNodes.map((n) => n.id));
   const validEdges: z.infer<typeof GraphEdgeSchema>[] = [];
   if (Array.isArray(fixed.edges)) {
     for (let i = 0; i < fixed.edges.length; i++) {
@@ -608,7 +703,16 @@ export function validateGraph(data: unknown): ValidationResult {
     }
   }
 
-  // Validate layers (drop broken, filter dangling nodeIds)
+  const filterReferences = (ids: string[], path: string) => ids.filter((id, index) => {
+    if (nodeIds.has(id)) return true;
+    issues.push({
+      level: "dropped", category: "invalid-reference",
+      message: `${path}[${index}]: node "${id}" does not exist — removed`, path: `${path}[${index}]`,
+    });
+    return false;
+  });
+
+  // Validate layers (drop broken, report dangling nodeIds)
   const validLayers: z.infer<typeof LayerSchema>[] = [];
   if (Array.isArray(fixed.layers)) {
     for (let i = 0; i < (fixed.layers as unknown[]).length; i++) {
@@ -616,7 +720,15 @@ export function validateGraph(data: unknown): ValidationResult {
       if (result.success) {
         validLayers.push({
           ...result.data,
-          nodeIds: result.data.nodeIds.filter((id) => nodeIds.has(id)),
+          nodeIds: filterReferences(result.data.nodeIds, `layers[${i}].nodeIds`),
+          ...(result.data.containerLabels && {
+            containerLabels: result.data.containerLabels
+              .map((l, labelIndex) => ({
+                name: l.name,
+                nodeIds: filterReferences(l.nodeIds, `layers[${i}].containerLabels[${labelIndex}].nodeIds`),
+              }))
+              .filter((l) => l.nodeIds.length > 0),
+          }),
         });
       } else {
         issues.push({
@@ -637,7 +749,7 @@ export function validateGraph(data: unknown): ValidationResult {
       if (result.success) {
         validTour.push({
           ...result.data,
-          nodeIds: result.data.nodeIds.filter((id) => nodeIds.has(id)),
+          nodeIds: filterReferences(result.data.nodeIds, `tour[${i}].nodeIds`),
         });
       } else {
         issues.push({
@@ -652,6 +764,8 @@ export function validateGraph(data: unknown): ValidationResult {
 
   const graph = {
     version: typeof fixed.version === "string" ? fixed.version : "1.0.0",
+    ...(kindResult.data !== undefined ? { kind: kindResult.data } : {}),
+    ...(analysisResult.data !== undefined ? { analysis: analysisResult.data } : {}),
     project: projectResult.data,
     nodes: validNodes,
     edges: validEdges,

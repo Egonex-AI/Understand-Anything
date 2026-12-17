@@ -10,41 +10,36 @@ export interface UpdateDecision {
 }
 
 /**
- * Classify the type of graph update needed based on structural change analysis.
+ * Classify graph updates from content, structure, and inventory changes.
  *
  * Decision matrix:
- * - SKIP: all files NONE or COSMETIC only
- * - PARTIAL_UPDATE: some STRUCTURAL, same directories
- * - ARCHITECTURE_UPDATE: new/deleted directories or >10 structural files
- * - FULL_UPDATE: >30 structural files or >50% of total files changed structurally
+ * - SKIP: no analyzed content or inventory changed
+ * - PARTIAL_UPDATE: localized content/structure changes, same directories
+ * - ARCHITECTURE_UPDATE: new/deleted directories or >10 changed files
+ * - FULL_UPDATE: >30 changed files or >50% of total files changed
  */
 export function classifyUpdate(
   analysis: ChangeAnalysis,
   totalFilesInGraph: number,
-  allKnownFiles: string[] = [],
+  previousFiles: string[] = [],
+  currentFiles?: string[],
 ): UpdateDecision {
-  const { newFiles, deletedFiles, structurallyChangedFiles, cosmeticOnlyFiles } = analysis;
-  const structuralCount = structurallyChangedFiles.length + newFiles.length + deletedFiles.length;
+  const { newFiles, deletedFiles, structurallyChangedFiles, contentChangedFiles } = analysis;
+  const filesToReanalyze = [...new Set([...structurallyChangedFiles, ...newFiles, ...contentChangedFiles])];
+  const changedCount = filesToReanalyze.length + deletedFiles.length;
 
-  // No structural changes at all — skip
-  if (structuralCount === 0) {
-    const cosmeticCount = cosmeticOnlyFiles.length;
-    const reason = cosmeticCount > 0
-      ? `${cosmeticCount} file(s) have cosmetic-only changes (no structural impact)`
-      : "No changes detected";
-
+  if (changedCount === 0) {
     return {
       action: "SKIP",
       filesToReanalyze: [],
       rerunArchitecture: false,
       rerunTour: false,
-      reason,
+      reason: "No changes detected",
     };
   }
 
-  // Too many structural changes — suggest full rebuild
-  const triggeredByCount = structuralCount > 30;
-  const triggeredByPercentage = totalFilesInGraph > 0 && structuralCount / totalFilesInGraph > 0.5;
+  const triggeredByCount = changedCount > 30;
+  const triggeredByPercentage = totalFilesInGraph > 0 && changedCount / totalFilesInGraph > 0.5;
   if (triggeredByCount || triggeredByPercentage) {
     const thresholdReason =
       triggeredByCount && triggeredByPercentage
@@ -54,35 +49,39 @@ export function classifyUpdate(
           : ">50% of project";
     return {
       action: "FULL_UPDATE",
-      filesToReanalyze: [...structurallyChangedFiles, ...newFiles],
+      filesToReanalyze,
       rerunArchitecture: true,
       rerunTour: true,
-      reason: `${structuralCount} files have structural changes (${thresholdReason}) — full rebuild recommended`,
+      reason: `${changedCount} files changed (${thresholdReason}) — full rebuild recommended`,
     };
   }
 
   // Check if directory structure changed (new/deleted top-level directories)
-  const hasDirectoryChanges = detectDirectoryChanges(newFiles, deletedFiles, allKnownFiles);
+  const hasDirectoryChanges = detectDirectoryChanges(
+    newFiles,
+    deletedFiles,
+    previousFiles,
+    currentFiles,
+  );
 
-  if (hasDirectoryChanges || structuralCount > 10) {
+  if (hasDirectoryChanges || changedCount > 10) {
     return {
       action: "ARCHITECTURE_UPDATE",
-      filesToReanalyze: [...structurallyChangedFiles, ...newFiles],
+      filesToReanalyze,
       rerunArchitecture: true,
       rerunTour: true,
       reason: hasDirectoryChanges
         ? `Directory structure changed (${newFiles.length} new, ${deletedFiles.length} deleted files)`
-        : `${structuralCount} files have structural changes — architecture re-analysis needed`,
+        : `${changedCount} files changed — architecture re-analysis needed`,
     };
   }
 
-  // Localized structural changes — partial update
   return {
     action: "PARTIAL_UPDATE",
-    filesToReanalyze: [...structurallyChangedFiles, ...newFiles],
+    filesToReanalyze,
     rerunArchitecture: false,
     rerunTour: false,
-    reason: `${structuralCount} file(s) have structural changes: ${summarizeChanges(analysis)}`,
+    reason: `${changedCount} file(s) require analysis: ${summarizeChanges(analysis)}`,
   };
 }
 
@@ -94,23 +93,39 @@ export function classifyUpdate(
 function detectDirectoryChanges(
   newFiles: string[],
   deletedFiles: string[],
-  allKnownFiles: string[],
+  previousFiles: string[],
+  currentFiles?: string[],
 ): boolean {
-  const existingDirs = new Set(
-    allKnownFiles.map((f) => topDirectory(f)).filter(Boolean),
-  );
+  // Older callers only provided one inventory. Reconstruct both sides from
+  // the change analysis so that the optional fourth argument remains fully
+  // backwards compatible while still fixing deletion-only directory changes.
+  const before = new Set(previousFiles);
+  for (const file of deletedFiles) before.add(file);
 
-  for (const f of newFiles) {
-    const dir = topDirectory(f);
-    if (dir && !existingDirs.has(dir)) return true;
+  const after = currentFiles === undefined
+    ? new Set(previousFiles.filter(file => !deletedFiles.includes(file)))
+    : new Set(currentFiles);
+  if (currentFiles === undefined) {
+    for (const file of newFiles) after.add(file);
   }
 
-  for (const f of deletedFiles) {
-    const dir = topDirectory(f);
-    if (dir && !existingDirs.has(dir)) return true;
+  const beforeDirs = topDirectories(before);
+  const afterDirs = topDirectories(after);
+  if (beforeDirs.size !== afterDirs.size) return true;
+  for (const dir of beforeDirs) {
+    if (!afterDirs.has(dir)) return true;
   }
-
   return false;
+}
+
+function topDirectories(files: Iterable<string>): Set<string> {
+  const dirs = new Set<string>();
+  for (const file of files) {
+    const platformPath = process.platform === "win32" ? file.replaceAll("\\", "/") : file;
+    const dir = topDirectory(platformPath);
+    if (dir) dirs.add(dir);
+  }
+  return dirs;
 }
 
 /**
@@ -137,6 +152,9 @@ function summarizeChanges(analysis: ChangeAnalysis): string {
   }
   if (analysis.structurallyChangedFiles.length > 0) {
     parts.push(`${analysis.structurallyChangedFiles.length} modified`);
+  }
+  if (analysis.contentChangedFiles.length > 0) {
+    parts.push(`${analysis.contentChangedFiles.length} content changes`);
   }
 
   return parts.join(", ");

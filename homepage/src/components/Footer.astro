@@ -1,88 +1,140 @@
 ---
-const githubUrl = 'https://github.com/Egonex-AI/Understand-Anything';
+const repo = 'https://github.com/KnowifyLab/Understand-Anything';
+const year = new Date().getFullYear();
+const cols = [
+  {
+    h: 'Product',
+    links: [
+      ['Live demo', '/#live-demo'],
+      ['Features', '/#features'],
+      ['Cloud', '/#cloud'],
+      ['Pricing', '/pricing'],
+      ['Sign in', '/app'],
+    ],
+  },
+  {
+    h: 'Open source',
+    links: [
+      ['GitHub', repo],
+      ['Documentation', `${repo}#readme`],
+      ['Cloud docs', `${repo}/blob/main/docs/cloud.md`],
+      ['Sponsor', 'https://github.com/sponsors/Egonex-AI'],
+      ['MIT License', `${repo}/blob/main/LICENSE`],
+    ],
+  },
+  {
+    h: 'Company',
+    links: [
+      ['KnowifyLab', 'https://github.com/KnowifyLab'],
+      ['Contact', 'mailto:support@egonex.ai'],
+      ['Privacy', '/privacy'],
+      ['Terms', '/terms'],
+    ],
+  },
+];
+const ext = (href: string) => href.startsWith('http');
 ---
 
 <footer class="footer">
-  <div class="footer-inner">
-    <span class="footer-logo">Understand Anything</span>
-    <div class="footer-links">
-      <a href={githubUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
-      <span class="footer-sep">&middot;</span>
-      <a href="/demo/">Live Demo</a>
-      <span class="footer-sep">&middot;</span>
-      <a href={`${githubUrl}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">MIT License</a>
+  <div class="container">
+    <div class="top">
+      <div class="brand">
+        <a class="wordmark" href="/"><img src="/favicon.svg" alt="" width="24" height="24" />Understand Anything</a>
+        <p>Graphs that teach the codebase. Free and open source.</p>
+      </div>
+      {cols.map((c) => (
+        <div class="col">
+          <span class="h">{c.h}</span>
+          {c.links.map(([label, href]) => (
+            <a href={href} {...(ext(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
+              {label === 'Sign in' ? (<><span class="when-out">Sign in</span><span class="when-in">Workspaces</span></>) : label}
+            </a>
+          ))}
+        </div>
+      ))}
     </div>
-    <p class="footer-note">An open-source project from Egonex. Originally created by Lum1104.</p>
-    <p class="footer-note">&copy; 2026 Infinite Universe, Inc.</p>
+    <div class="bottom">
+      <span>© {year} Infinite Universe, Inc.</span>
+      <span>Made by KnowifyLab</span>
+    </div>
   </div>
 </footer>
 
 <style>
   .footer {
-    padding: 4rem 2rem;
-    border-top: 1px solid var(--border);
-    text-align: center;
+    border-top: 1px solid var(--line);
+    padding: 64px 0 36px;
+    background: #080808;
   }
 
-  .footer-inner {
-    max-width: 1200px;
-    margin: 0 auto;
+  .top {
+    display: grid;
+    grid-template-columns: 1.6fr repeat(3, 1fr);
+    gap: 32px;
   }
 
-  .footer-links {
-    display: flex;
+  .wordmark {
+    display: inline-flex;
     align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 0.5rem 0.25rem;
+    gap: 10px;
+    font-family: var(--font-serif);
+    font-size: 1.25rem;
   }
 
-  .footer-logo {
-    font-family: var(--font-heading);
-    font-size: 1.15rem;
-    color: var(--text);
-    display: block;
-    margin-bottom: 1rem;
+  .wordmark img {
+    border-radius: 6px;
   }
 
-  .footer-links {
-    margin-bottom: 1rem;
-  }
-
-  .footer-links a {
+  .brand p {
+    margin-top: 12px;
+    max-width: 280px;
+    font-size: 0.9rem;
     color: var(--text-muted);
-    font-size: 0.85rem;
-    text-decoration: none;
-    transition: color 0.2s;
   }
 
-  .footer-links a:hover {
+  .col {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+  }
+
+  .h {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
     color: var(--accent);
+    margin-bottom: 4px;
   }
 
-  .footer-sep {
-    color: var(--border);
-    margin: 0 0.6rem;
+  .col a {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    width: fit-content;
   }
 
-  .footer-note {
+  .col a:hover {
+    color: var(--text);
+  }
+
+  .bottom {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 56px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line-neutral);
     font-size: 0.8rem;
     color: var(--text-muted);
-    margin: 0.25rem 0;
   }
 
-  .footer-note a {
-    color: var(--accent);
-    text-decoration: none;
-  }
+  @media (max-width: 760px) {
+    .top {
+      grid-template-columns: 1fr 1fr;
+    }
 
-  .footer-note a:hover {
-    text-decoration: underline;
-  }
-
-  @media (max-width: 480px) {
-    .footer { padding: 3rem 1.25rem; }
-    .footer-sep { display: none; }
-    .footer-links { gap: 0.25rem 1rem; }
+    .brand {
+      grid-column: 1 / -1;
+    }
   }
 </style>

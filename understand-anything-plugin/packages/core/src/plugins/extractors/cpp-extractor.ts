@@ -425,6 +425,7 @@ export class CppExtractor implements LanguageExtractor {
               const paramsNode = funcDecl.childForFieldName("parameters");
               functions.push({
                 name: info.name,
+                owner: className,
                 lineRange: [
                   em.startPosition.row + 1,
                   em.endPosition.row + 1,
@@ -490,6 +491,7 @@ export class CppExtractor implements LanguageExtractor {
 
     functions.push({
       name: info.name,
+      owner: info.qualifier ?? "",
       lineRange: [
         node.startPosition.row + 1,
         node.endPosition.row + 1,

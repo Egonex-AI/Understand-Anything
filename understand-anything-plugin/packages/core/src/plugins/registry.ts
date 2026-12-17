@@ -43,7 +43,12 @@ export class PluginRegistry {
   getPluginForFile(filePath: string): AnalyzerPlugin | null {
     const langConfig = this.languageRegistry.getForFile(filePath);
     if (!langConfig) return null;
-    return this.getPluginForLanguage(langConfig.id);
+    // 同一语言标签可以包含不同文件格式，按照格式选择解析器。
+    for (let index = this.plugins.length - 1; index >= 0; index--) {
+      const plugin = this.plugins[index];
+      if (plugin.languages.includes(langConfig.id) && (plugin.supportsFile?.(filePath) ?? true)) return plugin;
+    }
+    return null;
   }
 
   /**
@@ -69,6 +74,20 @@ export class PluginRegistry {
     const plugin = this.getPluginForFile(filePath);
     if (!plugin?.extractCallGraph) return null;
     return plugin.extractCallGraph(filePath, content);
+  }
+
+  /**
+   * Single-parse fast path: returns both structure and call graph from one
+   * parse when the resolved plugin supports it, else null so the caller can
+   * fall back to separate analyzeFile + extractCallGraph calls.
+   */
+  analyzeFileFull(
+    filePath: string,
+    content: string,
+  ): { structure: StructuralAnalysis; callGraph: CallGraphEntry[] } | null {
+    const plugin = this.getPluginForFile(filePath);
+    if (!plugin?.analyzeFileFull) return null;
+    return plugin.analyzeFileFull(filePath, content);
   }
 
   getPlugins(): AnalyzerPlugin[] {

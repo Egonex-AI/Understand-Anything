@@ -7,10 +7,12 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      '**/dist-cloud/**',
       '**/build/**',
       '**/public/**',
       '**/coverage/**',
       '**/.understand-anything/**',
+      '**/.ua/**',
       '**/.claude-plugin/**',
       '**/.cursor-plugin/**',
       '**/.copilot-plugin/**',

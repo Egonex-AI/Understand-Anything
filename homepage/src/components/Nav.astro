@@ -1,133 +1,344 @@
 ---
-const githubUrl = 'https://github.com/Egonex-AI/Understand-Anything';
+interface Props {
+  active?: 'home' | 'pricing';
+}
+const { active = 'home' } = Astro.props;
+const repo = 'https://github.com/KnowifyLab/Understand-Anything';
+const links = [
+  { href: '/#live-demo', label: 'Product' },
+  { href: '/#features', label: 'Features' },
+  { href: '/#cloud', label: 'Cloud' },
+  { href: '/pricing', label: 'Pricing', key: 'pricing' },
+  { href: `${repo}#readme`, label: 'Docs', external: true },
+];
 ---
 
-<nav class="nav" id="nav">
+<header class="nav" id="nav">
   <div class="nav-inner">
-    <a href="/" class="nav-logo">EgonexAI</a>
-    <div class="nav-links">
-      <a href={githubUrl} target="_blank" rel="noopener noreferrer" class="nav-github">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-          <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
-        </svg>
-        <span>GitHub</span>
+    <a class="wordmark" href="/" aria-label="Understand Anything home">
+      <img src="/logo.svg" alt="" width="26" height="26" />
+      <span>Understand Anything</span>
+    </a>
+
+    <nav class="nav-links" aria-label="Main">
+      {links.map((l) => (
+        <a
+          href={l.href}
+          class:list={[{ on: l.key === active }]}
+          aria-current={l.key === active ? 'page' : undefined}
+          {...(l.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+        >
+          {l.label}
+        </a>
+      ))}
+    </nav>
+
+    <div class="nav-actions">
+      <a class="stars" href={repo} target="_blank" rel="noopener noreferrer" aria-label="Star Understand Anything on GitHub">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span data-stars>Star</span>
       </a>
-      <a href="#install" class="nav-cta">Get Started</a>
+      <a class="btn btn-ghost btn-sm signin" href="/app">
+        <span class="when-out">Sign in</span>
+        <span class="when-in me">
+          <img data-me-avatar alt="" width="20" height="20" hidden />
+          <span class="initial" data-me-initial hidden></span>
+          <span data-me-name>Workspaces</span>
+        </span>
+      </a>
+      <a class="btn btn-primary btn-sm" href="/#install">Get started</a>
+      <button class="menu" id="menu" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="sheet">
+        <span></span><span></span>
+      </button>
     </div>
   </div>
-</nav>
+
+  <div class="sheet" id="sheet" hidden>
+    {links.map((l) => (
+      <a href={l.href} {...(l.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{l.label}</a>
+    ))}
+    <a href="/app"><span class="when-out">Sign in</span><span class="when-in">Workspaces</span></a>
+    <a href={repo} target="_blank" rel="noopener noreferrer">GitHub</a>
+  </div>
+</header>
+
+<script is:inline>
+  // Shows who is signed in to Understand Anything Cloud (same site, /app). The last known state is
+  // applied before the first paint, then confirmed with the server. A failed request keeps it as is.
+  (() => {
+    const root = document.documentElement;
+    const apply = (me) => {
+      if (!me) {
+        delete root.dataset.signedIn;
+        return;
+      }
+      root.dataset.signedIn = '';
+      document.querySelectorAll('[data-me-name]').forEach((el) => (el.textContent = me.login));
+      document.querySelectorAll('[data-me-avatar]').forEach((img) => {
+        if (me.avatarUrl) img.src = me.avatarUrl;
+        img.hidden = !me.avatarUrl;
+      });
+      document.querySelectorAll('[data-me-initial]').forEach((el) => {
+        el.textContent = me.login.slice(0, 1).toUpperCase();
+        el.hidden = Boolean(me.avatarUrl);
+      });
+    };
+    let cached = null;
+    try {
+      cached = JSON.parse(localStorage.getItem('ua-session') || 'null');
+    } catch {}
+    apply(cached);
+    fetch('/api/v1/session', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => {
+        if (!s) return;
+        const me = s.signedIn ? { login: s.login, avatarUrl: s.avatarUrl || null } : null;
+        try {
+          if (me) localStorage.setItem('ua-session', JSON.stringify(me));
+          else localStorage.removeItem('ua-session');
+        } catch {}
+        apply(me);
+      })
+      .catch(() => {});
+  })();
+</script>
 
 <script>
   const nav = document.getElementById('nav');
-  if (nav) {
-    window.addEventListener('scroll', () => {
-      nav.classList.toggle('scrolled', window.scrollY > 50);
-    });
-  }
+  const onScroll = () => nav?.classList.toggle('scrolled', window.scrollY > 8);
+  onScroll();
+  window.addEventListener('scroll', onScroll, { passive: true });
+
+  const menu = document.getElementById('menu');
+  const sheet = document.getElementById('sheet');
+  menu?.addEventListener('click', () => {
+    const open = menu.getAttribute('aria-expanded') !== 'true';
+    menu.setAttribute('aria-expanded', String(open));
+    if (sheet) sheet.hidden = !open;
+    nav?.classList.toggle('open', open);
+  });
+  sheet?.querySelectorAll('a').forEach((a) =>
+    a.addEventListener('click', () => {
+      menu?.setAttribute('aria-expanded', 'false');
+      if (sheet) sheet.hidden = true;
+      nav?.classList.remove('open');
+    }),
+  );
+
+  // GitHub star count, cached for a day.
+  const el = document.querySelector<HTMLElement>('[data-stars]');
+  const fmt = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '')}k` : String(n));
+  try {
+    const cached = JSON.parse(localStorage.getItem('ua-stars') || 'null');
+    if (cached && Date.now() - cached.t < 86400000) {
+      if (el) el.textContent = fmt(cached.n);
+    } else {
+      fetch('https://api.github.com/repos/KnowifyLab/Understand-Anything')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d && typeof d.stargazers_count === 'number') {
+            localStorage.setItem('ua-stars', JSON.stringify({ n: d.stargazers_count, t: Date.now() }));
+            if (el) el.textContent = fmt(d.stargazers_count);
+          }
+        })
+        .catch(() => {});
+    }
+  } catch {}
 </script>
 
 <style>
   .nav {
-    position: fixed;
+    position: sticky;
     top: 0;
-    left: 0;
-    right: 0;
-    z-index: 100;
-    padding: 1rem 2rem;
-    transition: background-color 0.3s ease, backdrop-filter 0.3s ease;
+    z-index: 50;
+    border-bottom: 1px solid transparent;
+    transition: background 0.2s ease, border-color 0.2s ease, backdrop-filter 0.2s ease;
   }
 
-  .nav.scrolled {
-    background-color: rgba(255, 255, 255, 0.82);
-    backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .nav.scrolled .nav-logo {
-    color: var(--text);
-  }
-
-  .nav.scrolled .nav-github {
-    color: var(--text-muted);
-  }
-
-  .nav.scrolled .nav-github:hover {
-    color: var(--text);
+  .nav.scrolled,
+  .nav.open {
+    background: rgba(10, 10, 10, 0.82);
+    border-bottom-color: var(--line);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
   }
 
   .nav-inner {
-    max-width: 1200px;
+    max-width: 1240px;
     margin: 0 auto;
+    height: 68px;
+    padding: 0 24px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
+    gap: 24px;
   }
 
-  .nav-logo {
-    font-family: var(--font-heading);
-    font-size: 1.25rem;
+  .wordmark {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-serif);
+    font-size: 1.32rem;
     color: var(--text);
-    text-decoration: none;
-    min-width: 0;
+    white-space: nowrap;
   }
 
-  .nav-logo:hover {
-    text-decoration: none;
-    color: var(--accent);
+  .wordmark img {
+    border-radius: 6px;
   }
 
+  /* Segmented control, like Overview / Learn / Deep Dive in the dashboard. */
   .nav-links {
     display: flex;
-    align-items: center;
-    gap: 1.5rem;
+    gap: 2px;
+    margin: 0 auto;
+    padding: 4px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--line-neutral);
   }
 
-  .nav-github {
+  .nav-links a {
+    padding: 6px 14px;
+    border-radius: 7px;
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .nav-links a:hover {
+    color: var(--text);
+  }
+
+  .nav-links a.on {
+    color: var(--accent-bright);
+    background: rgba(212, 165, 116, 0.14);
+  }
+
+  .nav-actions {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    color: var(--text-muted);
-    font-size: 0.9rem;
-    text-decoration: none;
-    transition: color 0.2s;
+    gap: 8px;
   }
 
-  .nav-github:hover {
+  .stars {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-neutral);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .stars:hover {
     color: var(--text);
-    text-decoration: none;
+    border-color: var(--line-strong);
   }
 
-  .nav-cta {
-    background: var(--accent);
-    color: #ffffff;
-    padding: 0.5rem 1.25rem;
-    border-radius: 6px;
+  .me {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .me img,
+  .me .initial {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    flex: none;
+  }
+
+  .me .initial {
+    display: inline-grid;
+    place-items: center;
+    background: rgba(212, 165, 116, 0.18);
+    color: var(--accent-bright);
+    font-size: 0.7rem;
     font-weight: 600;
-    font-size: 0.9rem;
-    text-decoration: none;
-    transition: box-shadow 0.3s ease;
   }
 
-  .nav-cta:hover {
-    text-decoration: none;
-    box-shadow: 0 0 20px var(--accent-glow);
+  .me .initial[hidden],
+  .me img[hidden] {
+    display: none;
   }
 
-  @media (max-width: 480px) {
-    .nav { padding: 0.75rem 1rem; }
-    .nav-github span { display: none; }
+  .menu {
+    display: none;
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-neutral);
+    background: transparent;
+    cursor: pointer;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
   }
 
-  @media (max-width: 540px) {
-    .nav { padding: 0.75rem 1rem; }
-    .nav-logo { font-size: 1.05rem; }
-    .nav-links { gap: 0.85rem; }
-    .nav-github span { display: none; }
-    .nav-cta {
-      padding: 0.48rem 0.85rem;
-      font-size: 0.82rem;
-      white-space: nowrap;
+  .menu span {
+    width: 16px;
+    height: 1.5px;
+    background: var(--text);
+    transition: transform 0.2s ease;
+  }
+
+  .menu[aria-expanded='true'] span:first-child {
+    transform: translateY(3.25px) rotate(45deg);
+  }
+
+  .menu[aria-expanded='true'] span:last-child {
+    transform: translateY(-3.25px) rotate(-45deg);
+  }
+
+  .sheet {
+    display: grid;
+    padding: 8px 24px 20px;
+    border-top: 1px solid var(--line);
+  }
+
+  .sheet[hidden] {
+    display: none;
+  }
+
+  .sheet a {
+    padding: 13px 0;
+    border-bottom: 1px solid var(--line-neutral);
+    color: var(--text-secondary);
+    font-size: 1rem;
+  }
+
+  @media (max-width: 960px) {
+    .nav-links,
+    .stars,
+    .signin {
+      display: none;
+    }
+
+    .nav-actions {
+      margin-left: auto;
+    }
+
+    .menu {
+      display: inline-flex;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .nav-actions .btn-primary {
+      display: none;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .wordmark span {
+      font-size: 1.12rem;
     }
   }
 </style>

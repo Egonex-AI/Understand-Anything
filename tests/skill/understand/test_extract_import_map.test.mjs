@@ -1,9 +1,16 @@
 import { describe, it, expect, afterEach } from 'vitest';
+
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// This synchronous subprocess suite can exceed 60 seconds on Windows. Yield
+// between cases so Vitest can service onTaskUpdate replies while tests run.
+afterEach(async () => {
+  await new Promise(resolve => setImmediate(resolve));
+});
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = resolve(__dirname, '../../../understand-anything-plugin/skills/understand/extract-import-map.mjs');
@@ -30,14 +37,14 @@ function setupTree(files) {
  * `extraNodeArgs` is prepended to the node argv before the script path, so
  * tests can pass `--import` loader hooks to force specific failure modes.
  */
-function runScript(projectRoot, input, extraNodeArgs = []) {
+function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
   const inputPath = join(projectRoot, 'ua-eim-input.json');
   const outputPath = join(projectRoot, 'ua-eim-output.json');
   writeFileSync(inputPath, JSON.stringify(input), 'utf-8');
   const result = spawnSync(
     'node',
     [...extraNodeArgs, SCRIPT, inputPath, outputPath],
-    { encoding: 'utf-8' },
+    { encoding: 'utf-8', env },
   );
   let output = null;
   try {
@@ -45,7 +52,13 @@ function runScript(projectRoot, input, extraNodeArgs = []) {
   } catch {
     /* output missing on hard failure */
   }
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr, output };
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    output,
+    outputText: output ? readFileSync(outputPath, 'utf-8') : null,
+  };
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
@@ -89,6 +102,178 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     expect(result.output.stats.filesScanned).toBe(4);
     expect(result.output.stats.filesWithImports).toBe(1);
     expect(result.output.stats.totalEdges).toBe(2);
+  });
+
+  it('uses the full inventory for resolution while emitting only analysisPaths', () => {
+    projectRoot = setupTree({
+      'src/changed.ts': `import { stable } from './stable';\nexport const changed = stable;\n`,
+      'src/stable.ts': `export const stable = 1;\n`,
+      'src/untouched.ts': `import './stable';\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/changed.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/stable.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/untouched.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+      analysisPaths: [process.platform === 'win32' ? 'src\\changed.ts' : 'src/changed.ts'],
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({
+      'src/changed.ts': ['src/stable.ts'],
+    });
+    expect(result.output.stats).toEqual({
+      filesScanned: 1,
+      filesWithImports: 1,
+      totalEdges: 1,
+    });
+  });
+
+  it('rejects analysisPaths that are absent from the current inventory', () => {
+    projectRoot = setupTree({
+      'src/index.ts': 'export const value = 1;\n',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/index.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+      analysisPaths: ['src/missing.ts'],
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('analysisPaths entry is not present in files');
+  });
+
+  it('supports an empty analysisPaths list without emitting full-scan entries', () => {
+    projectRoot = setupTree({
+      'src/index.ts': 'export const value = 1;\n',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/index.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+      analysisPaths: [],
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({});
+    expect(result.output.stats.filesScanned).toBe(0);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves literal backslashes in POSIX filenames',
+    () => {
+      projectRoot = setupTree({
+        'src/foo\\bar.js': 'module.exports = 1;\n',
+      });
+
+      const result = runScript(projectRoot, {
+        projectRoot,
+        files: [
+          { path: 'src/foo\\bar.js', language: 'javascript', fileCategory: 'code' },
+        ],
+        analysisPaths: ['src/foo\\bar.js'],
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.importMap).toEqual({ 'src/foo\\bar.js': [] });
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'accepts Windows-looking paths as project-relative POSIX filenames',
+    () => {
+      projectRoot = setupTree({
+        'C:/drive-slash.js': 'module.exports = 1;\n',
+        'C:\\drive-backslash.js': 'module.exports = 2;\n',
+        '\\root-backslash.js': 'module.exports = 3;\n',
+      });
+
+      const paths = [
+        'C:/drive-slash.js',
+        'C:\\drive-backslash.js',
+        '\\root-backslash.js',
+      ];
+      const result = runScript(projectRoot, {
+        projectRoot,
+        files: paths.map(path => ({
+          path,
+          language: 'javascript',
+          fileCategory: 'code',
+        })),
+        analysisPaths: paths,
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.importMap).toEqual(Object.fromEntries(
+        paths.map(path => [path, []]),
+      ));
+    },
+  );
+
+  it('rejects host-absolute analysis paths', () => {
+    projectRoot = setupTree({
+      'src/index.ts': 'export const value = 1;\n',
+    });
+    const absolutePath = process.platform === 'win32'
+      ? 'C:\\outside\\index.ts'
+      : '/outside/index.ts';
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/index.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+      analysisPaths: [absolutePath],
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('analysisPaths entry must be project-relative');
+  });
+
+  it('orders Unicode import targets by locale-independent UTF-16 code units', () => {
+    projectRoot = setupTree({
+      'src/index.ts': `import './ä';\nimport './Z';\nimport './a';\n`,
+      'src/ä.ts': 'export const umlaut = true;\n',
+      'src/Z.ts': 'export const upper = true;\n',
+      'src/a.ts': 'export const lower = true;\n',
+    });
+    const input = {
+      projectRoot,
+      files: [
+        { path: 'src/ä.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/index.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/a.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/Z.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    };
+
+    const cLocale = runScript(projectRoot, input, [], {
+      ...process.env,
+      LANG: 'C',
+      LC_ALL: 'C',
+    });
+    const swedishLocale = runScript(projectRoot, input, [], {
+      ...process.env,
+      LANG: 'sv_SE.UTF-8',
+      LC_ALL: 'sv_SE.UTF-8',
+    });
+
+    expect(cLocale.status, cLocale.stderr).toBe(0);
+    expect(swedishLocale.status, swedishLocale.stderr).toBe(0);
+    expect(cLocale.output.importMap['src/index.ts']).toEqual([
+      'src/Z.ts',
+      'src/a.ts',
+      'src/ä.ts',
+    ]);
+    expect(swedishLocale.outputText).toBe(cLocale.outputText);
   });
 
   it('resolves tsconfig paths aliases', () => {
@@ -528,6 +713,84 @@ describe('extract-import-map.mjs — Python resolver', () => {
     ]);
   });
 
+  it('resolves the submodule of `from pkg import submodule as alias` (#806)', () => {
+    projectRoot = setupTree({
+      'app/__init__.py': '',
+      'app/routes/__init__.py': `from . import desk\n`,
+      'app/routes/desk.py': `def handler():\n    return 1\n`,
+      'app/routes/feed.py': `def handler():\n    return 2\n`,
+      'main.py': `from app.routes import desk as desk_routes\n`,
+      'app/routes/both.py': `from . import desk as d, feed\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'app/__init__.py',
+        'app/routes/__init__.py',
+        'app/routes/desk.py',
+        'app/routes/feed.py',
+        'main.py',
+        'app/routes/both.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    // The `as` clause only renames the binding: the edge still goes to the
+    // submodule, exactly as `from app.routes import desk` resolves.
+    expect(result.output.importMap['main.py']).toEqual([
+      'app/routes/__init__.py',
+      'app/routes/desk.py',
+    ]);
+    expect(result.output.importMap['app/routes/both.py']).toEqual([
+      'app/routes/desk.py',
+      'app/routes/feed.py',
+    ]);
+  });
+
+  it('falls back to the package __init__.py for `from . import NAME` / `from .. import NAME` (#727)', () => {
+    projectRoot = setupTree({
+      'pkg/__init__.py': `class BaseAnalyzer:\n    pass\n`,
+      'pkg/stats/__init__.py': `LIMIT = 10\n`,
+      'pkg/core/__init__.py': `def boot():\n    return 1\n`,
+      'pkg/stats/regression.py':
+        `from .. import BaseAnalyzer\nfrom . import LIMIT\nfrom ..core import boot\n`,
+      'pkg/stats/other.py': `from . import regression, LIMIT, MORE\n`,
+      'lone/__init__.py': `from . import NAME\n`,
+      'pkg/core/star.py': `from .. import *\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'pkg/__init__.py',
+        'pkg/stats/__init__.py',
+        'pkg/core/__init__.py',
+        'pkg/stats/regression.py',
+        'pkg/stats/other.py',
+        'lone/__init__.py',
+        'pkg/core/star.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    // `from .. import *` binds from the parent package's __init__.py.
+    expect(result.output.importMap['pkg/core/star.py']).toEqual(['pkg/__init__.py']);
+    // The importer is its own package `__init__.py`: no self-edge.
+    expect(result.output.importMap['lone/__init__.py'] ?? []).toEqual([]);
+    expect(result.output.importMap['pkg/stats/regression.py']).toEqual([
+      'pkg/__init__.py',
+      'pkg/core/__init__.py',
+      'pkg/stats/__init__.py',
+    ]);
+    // A submodule match still wins; the unresolved names collapse to one
+    // edge to the package __init__.py.
+    expect(result.output.importMap['pkg/stats/other.py']).toEqual([
+      'pkg/stats/__init__.py',
+      'pkg/stats/regression.py',
+    ]);
+  });
+
   // Regression for Codex review #2 on PR #204: `from . import x` was
   // dropped when no `__init__.py` was present at the importer's package
   // dir, because resolvePythonProbe gated specifier probing on the package
@@ -866,6 +1129,153 @@ describe('extract-import-map.mjs — Kotlin resolver', () => {
   });
 });
 
+describe('extract-import-map.mjs — Scala resolver', () => {
+  let projectRoot;
+
+  afterEach(() => {
+    if (projectRoot) {
+      rmSync(projectRoot, { recursive: true, force: true });
+      projectRoot = null;
+    }
+  });
+
+  it('resolves plain, selector-list, and package-object imports', () => {
+    projectRoot = setupTree({
+      'src/main/scala/com/example/Main.scala':
+        `package com.example\n\nimport com.example.foo.Bar\nimport com.example.util.{Helper, Other}\nimport com.example.model._\n\nobject Main\n`,
+      'src/main/scala/com/example/foo/Bar.scala':
+        `package com.example.foo\n\nclass Bar\n`,
+      'src/main/scala/com/example/util/Helper.scala':
+        `package com.example.util\n\nobject Helper\n`,
+      'src/main/scala/com/example/util/Other.scala':
+        `package com.example.util\n\nobject Other\n`,
+      'src/main/scala/com/example/model/package.scala':
+        `package com.example\n\npackage object model\n`,
+      'src/main/scala/com/example/model/User.scala':
+        `package com.example.model\n\ncase class User(id: Long)\n`,
+      'src/main/scala/com/example/model/Order.scala':
+        `package com.example.model\n\ncase class Order(id: Long)\n`,
+    });
+
+    const files = [
+      { path: 'src/main/scala/com/example/Main.scala', language: 'scala', fileCategory: 'code' },
+      { path: 'src/main/scala/com/example/foo/Bar.scala', language: 'scala', fileCategory: 'code' },
+      { path: 'src/main/scala/com/example/util/Helper.scala', language: 'scala', fileCategory: 'code' },
+      { path: 'src/main/scala/com/example/util/Other.scala', language: 'scala', fileCategory: 'code' },
+      { path: 'src/main/scala/com/example/model/package.scala', language: 'scala', fileCategory: 'code' },
+      { path: 'src/main/scala/com/example/model/User.scala', language: 'scala', fileCategory: 'code' },
+      { path: 'src/main/scala/com/example/model/Order.scala', language: 'scala', fileCategory: 'code' },
+    ];
+
+    const result = runScript(projectRoot, { projectRoot, files });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main/scala/com/example/Main.scala']).toEqual([
+      'src/main/scala/com/example/foo/Bar.scala',
+      'src/main/scala/com/example/model/Order.scala',
+      'src/main/scala/com/example/model/User.scala',
+      'src/main/scala/com/example/model/package.scala',
+      'src/main/scala/com/example/util/Helper.scala',
+      'src/main/scala/com/example/util/Other.scala',
+    ]);
+  });
+
+  it('resolves renamed selector imports by original source names', () => {
+    projectRoot = setupTree({
+      'src/main/scala/com/example/Main.scala':
+        `package com.example\n\nimport com.example.util.{Helper => H, Other as O}\n\nobject Main\n`,
+      'src/main/scala/com/example/util/Helper.scala':
+        `package com.example.util\n\nobject Helper\n`,
+      'src/main/scala/com/example/util/Other.scala':
+        `package com.example.util\n\nobject Other\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/main/scala/com/example/Main.scala', language: 'scala', fileCategory: 'code' },
+        { path: 'src/main/scala/com/example/util/Helper.scala', language: 'scala', fileCategory: 'code' },
+        { path: 'src/main/scala/com/example/util/Other.scala', language: 'scala', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main/scala/com/example/Main.scala']).toEqual([
+      'src/main/scala/com/example/util/Helper.scala',
+      'src/main/scala/com/example/util/Other.scala',
+    ]);
+  });
+
+  it('does not add package.scala when a plain import resolves directly', () => {
+    projectRoot = setupTree({
+      'src/main/scala/com/example/Main.scala':
+        `package com.example\n\nimport com.example.pkg.Bar\n\nobject Main\n`,
+      'src/main/scala/com/example/pkg/Bar.scala':
+        `package com.example.pkg\n\nclass Bar\n`,
+      'src/main/scala/com/example/pkg/package.scala':
+        `package com.example\n\npackage object pkg { val defaultTimeout = 30 }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/main/scala/com/example/Main.scala', language: 'scala', fileCategory: 'code' },
+        { path: 'src/main/scala/com/example/pkg/Bar.scala', language: 'scala', fileCategory: 'code' },
+        { path: 'src/main/scala/com/example/pkg/package.scala', language: 'scala', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main/scala/com/example/Main.scala']).toEqual([
+      'src/main/scala/com/example/pkg/Bar.scala',
+    ]);
+  });
+
+  it('resolves imports to .sc Scala script targets', () => {
+    projectRoot = setupTree({
+      'src/main/scala/com/example/Main.scala':
+        `package com.example\n\nimport com.example.scripts.Task\n\nobject Main\n`,
+      'src/main/scala/com/example/scripts/Task.sc':
+        `package com.example.scripts\n\nobject Task\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/main/scala/com/example/Main.scala', language: 'scala', fileCategory: 'code' },
+        { path: 'src/main/scala/com/example/scripts/Task.sc', language: 'scala', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main/scala/com/example/Main.scala']).toEqual([
+      'src/main/scala/com/example/scripts/Task.sc',
+    ]);
+  });
+
+  it('drops scala external imports (cats.effect, scala.concurrent, etc.)', () => {
+    projectRoot = setupTree({
+      'src/app/App.scala':
+        `package app\n\nimport cats.effect.IO\nimport scala.concurrent.Future\nimport app.Local\n\nobject App\n`,
+      'src/app/Local.scala':
+        `package app\n\nclass Local\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/app/App.scala', language: 'scala', fileCategory: 'code' },
+        { path: 'src/app/Local.scala', language: 'scala', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // cats.effect/scala.concurrent are external (no project file matches);
+    // app.Local maps via suffix to src/app/Local.scala.
+    expect(result.output.importMap['src/app/App.scala']).toEqual(['src/app/Local.scala']);
+  });
+});
+
 describe('extract-import-map.mjs — C# resolver', () => {
   let projectRoot;
 
@@ -1200,6 +1610,96 @@ describe('extract-import-map.mjs — C/C++ resolver', () => {
   });
 });
 
+describe('extract-import-map.mjs — Swift resolver', () => {
+  let projectRoot;
+
+  afterEach(() => {
+    if (projectRoot) {
+      rmSync(projectRoot, { recursive: true, force: true });
+      projectRoot = null;
+    }
+  });
+
+  it('resolves SwiftPM target imports to all files in the imported module', () => {
+    projectRoot = setupTree({
+      'Sources/App/App.swift': `public struct AppRoot {}\n`,
+      'Sources/App/Feature.swift': `public struct Feature {}\n`,
+      'Tests/AppTests/AppTests.swift':
+        `import XCTest\n` +
+        `@testable import App\n` +
+        `final class AppTests: XCTestCase {}\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'Sources/App/App.swift', language: 'swift', fileCategory: 'code' },
+        { path: 'Sources/App/Feature.swift', language: 'swift', fileCategory: 'code' },
+        { path: 'Tests/AppTests/AppTests.swift', language: 'swift', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Tests/AppTests/AppTests.swift']).toEqual([
+      'Sources/App/App.swift',
+      'Sources/App/Feature.swift',
+    ]);
+    expect(result.output.importMap['Sources/App/App.swift']).toEqual([]);
+    expect(result.output.importMap['Sources/App/Feature.swift']).toEqual([]);
+    expect(result.output.stats.filesWithImports).toBe(1);
+    expect(result.output.stats.totalEdges).toBe(2);
+  });
+
+  it('uses Package.swift custom target paths when module name differs from directory name', () => {
+    projectRoot = setupTree({
+      'Package.swift':
+        `// swift-tools-version: 5.9\n` +
+        `import PackageDescription\n` +
+        `let package = Package(\n` +
+        `  name: "Workspace",\n` +
+        `  targets: [\n` +
+        `    .target(name: "Domain", path: "Core/Model"),\n` +
+        `    .executableTarget(name: "App", path: "Clients/App")\n` +
+        `  ]\n` +
+        `)\n`,
+      'Core/Model/User.swift': `public struct User {}\n`,
+      'Clients/App/main.swift': `import Foundation\nimport Domain\nprint(User.self)\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'Package.swift', language: 'swift', fileCategory: 'code' },
+        { path: 'Core/Model/User.swift', language: 'swift', fileCategory: 'code' },
+        { path: 'Clients/App/main.swift', language: 'swift', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Clients/App/main.swift']).toEqual([
+      'Core/Model/User.swift',
+    ]);
+    expect(result.output.importMap['Package.swift']).toEqual([]);
+  });
+
+  it('drops Swift SDK imports when no project module matches', () => {
+    projectRoot = setupTree({
+      'Sources/App/View.swift': `import SwiftUI\nimport Foundation\nstruct RootView {}\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'Sources/App/View.swift', language: 'swift', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Sources/App/View.swift']).toEqual([]);
+    expect(result.output.stats.totalEdges).toBe(0);
+  });
+});
+
 describe('extract-import-map.mjs — per-file failure resilience', () => {
   let projectRoot;
 
@@ -1239,6 +1739,9 @@ describe('extract-import-map.mjs — per-file failure resilience', () => {
     expect(result.output.importMap['src/other.ts']).toEqual([]);
     // Missing file is in importMap with []
     expect(result.output.importMap['src/missing.ts']).toEqual([]);
+    expect(result.output.failures).toEqual([
+      expect.objectContaining({ path: 'src/missing.ts', stage: 'file-read' }),
+    ]);
     // A warning was emitted on stderr for the missing file
     expect(result.stderr).toMatch(/Warning: extract-import-map: import resolution failed for src\/missing\.ts/);
     expect(result.stderr).toMatch(/importMap\[src\/missing\.ts\]=\[\]/);
@@ -1294,6 +1797,7 @@ describe('extract-import-map.mjs — output schema invariants', () => {
     });
 
     expect(result.status).toBe(0);
+    expect(result.output.failures).toEqual([]);
     expect(Object.keys(result.output.importMap).sort()).toEqual([
       'Dockerfile', 'README.md', 'a.ts', 'package.json',
     ]);
@@ -1561,7 +2065,7 @@ describe('extract-import-map.mjs — tsconfig parse resilience', () => {
     }
   });
 
-  it('emits a Warning: when tsconfig.json is malformed and falls back to no aliases', () => {
+  it('rejects malformed tsconfig without publishing an incomplete import map', () => {
     projectRoot = setupTree({
       'tsconfig.json': '{ "compilerOptions": { "baseUrl": ".", ', // unterminated
       'src/index.ts':
@@ -1580,21 +2084,42 @@ describe('extract-import-map.mjs — tsconfig parse resilience', () => {
       ],
     });
 
-    expect(result.status).toBe(0);
-    expect(result.stderr).toMatch(
-      /Warning: extract-import-map: tsconfig\.json at .* failed to parse/,
-    );
-    // Phrased "from this config" in the plural-tsconfigs implementation
-    // because per-file walk-up now identifies the specific bad tsconfig.
-    expect(result.stderr).toMatch(/path aliases.*will not be applied/);
-    // Aliased import unresolved; relative import still resolves.
-    expect(result.output.importMap['src/index.ts']).toEqual(['src/sibling.ts']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/tsconfig\.json: .* at offset/);
+    expect(result.output).toBeNull();
   });
 
-  it('falls back to raw-text parse when a paths value contains "//" that the stripper would damage', () => {
-    // tsconfig with NO comments but a string literal containing "//". The
-    // naive stripper would chew the second `//` away and break the JSON;
-    // the raw-text fallback should rescue the parse.
+  it.each(['\n', '\r', '\r\n'])('resolves JSONC aliases with newline %j', newline => {
+    projectRoot = setupTree({
+      'tsconfig.json': `{
+        // aliases may point at URL-like strings without losing // in quotes
+        "compilerOptions": {
+          "baseUrl": ".",
+          "paths": {
+            "@/*": ["src/*",],
+            "@url/*": ["https://example.test/*",],
+          },
+        },
+      }`.replace(/\n/g, newline),
+      'src/index.ts': `import { value } from '@/value';\n`,
+      'src/value.ts': 'export const value = 1;\n',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'src/index.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/value.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['src/index.ts']).toEqual(['src/value.ts']);
+  });
+
+  it('preserves double slashes in path aliases', () => {
     const tsconfigRaw = `{
   "compilerOptions": {
     "baseUrl": ".",
@@ -1722,7 +2247,7 @@ describe('extract-import-map.mjs — tree-sitter init graceful failure', () => {
           { path: 'src/lib.ts', language: 'typescript', fileCategory: 'code' },
         ],
       },
-      ['--import', loaderPath],
+      ['--import', pathToFileURL(loaderPath).href],
     );
 
     expect(result.status).toBe(0);
@@ -1739,6 +2264,9 @@ describe('extract-import-map.mjs — tree-sitter init graceful failure', () => {
     expect(result.output.stats.filesScanned).toBe(2);
     expect(result.output.stats.filesWithImports).toBe(0);
     expect(result.output.stats.totalEdges).toBe(0);
+    expect(result.output.failures).toEqual([
+      expect.objectContaining({ path: null, stage: 'tree-sitter-init' }),
+    ]);
   });
 });
 
@@ -1752,13 +2280,7 @@ describe('extract-import-map.mjs — deterministic stderr ordering across loader
     }
   });
 
-  // Regression for the parallel-loader stderr-order bug surfaced in
-  // PR #346 review: tsconfig / go.mod / composer.json loaders now run
-  // concurrently, but warnings must still emit in the pre-PR canonical
-  // order (tsconfig → go → php). If the loaders streamed warnings
-  // mid-flight, I/O timing could reorder them — the assertions below
-  // catch that regression.
-  it('emits warnings in canonical order (tsconfig, go, php) regardless of I/O timing', () => {
+  it('stops on malformed tsconfig while other resolver loaders run', () => {
     projectRoot = setupTree({
       'tsconfig.json': '{ "compilerOptions": { "baseUrl": ".", ', // unterminated
       'composer.json': '{ "autoload": { "psr-4": { "App\\\\": "src/" }, ', // unterminated
@@ -1782,14 +2304,8 @@ describe('extract-import-map.mjs — deterministic stderr ordering across loader
       ],
     });
 
-    expect(result.status).toBe(0);
-    const tsLineIdx = result.stderr.indexOf('tsconfig.json at');
-    const composerLineIdx = result.stderr.indexOf('composer.json at');
-    expect(tsLineIdx).toBeGreaterThanOrEqual(0);
-    expect(composerLineIdx).toBeGreaterThanOrEqual(0);
-    // Canonical order: tsconfig warnings precede composer warnings.
-    // Pre-PR-346 this fell out of sequential loader passes; post-fix it
-    // falls out of buffering + ordered drain in buildResolutionContext.
-    expect(tsLineIdx).toBeLessThan(composerLineIdx);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/tsconfig\.json: .* at offset/);
+    expect(result.output).toBeNull();
   });
 });
