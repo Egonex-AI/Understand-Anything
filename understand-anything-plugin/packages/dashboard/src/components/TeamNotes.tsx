@@ -23,14 +23,24 @@ const subscribe = (l: () => void) => {
 };
 const snapshot = () => notes;
 
+// Notes deleted in this page, so a list fetched before the deletion doesn't bring them back.
+const deleted = new Set<string>();
+
 function load(cfg: CloudNotesConfig) {
   loading ??= fetch(cfg.url, { credentials: "same-origin" })
-    .then((r) => (r.ok ? r.json() : { notes: [] }))
+    .then((r) => {
+      if (!r.ok) throw new Error(`notes: HTTP ${r.status}`);
+      return r.json();
+    })
     .then((d: { notes?: TeamNote[] }) => {
-      notes = Array.isArray(d.notes) ? d.notes : [];
+      // Notes added or edited while the list was loading are newer than the list: keep them.
+      const merged = new Map((Array.isArray(d.notes) ? d.notes : []).map((n) => [n.id, n]));
+      for (const n of notes) merged.set(n.id, n);
+      notes = [...merged.values()].filter((n) => !deleted.has(n.id));
       emit();
     })
     .catch(() => {
+      // Try again the next time a node panel opens.
       loading = null;
     });
 }
@@ -100,6 +110,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
     run(async () => {
       const res = await send(`${cfg.postUrl}/${encodeURIComponent(id)}/delete`, {});
       if (!res) return false;
+      deleted.add(id);
       notes = notes.filter((n) => n.id !== id);
       emit();
       return true;
