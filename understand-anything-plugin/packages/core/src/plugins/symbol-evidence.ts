@@ -119,7 +119,9 @@ export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis,
     }
     if (FUNCTION_NODES.has(node.type) && !objectMethod) {
       const valueFunction = ["arrow_function", "function_expression", "generator_function", "lambda"].includes(node.type);
-      const name = valueFunction ? identifier(node.parent?.childForFieldName("name")) : declaredName;
+      const defaultGenerator = isJS && node.type === "generator_function" && node.parent?.type === "export_statement"
+        && node.parent.children.some(child => child.type === "default");
+      const name = defaultGenerator ? "default" : valueFunction ? identifier(node.parent?.childForFieldName("name")) : declaredName;
       // 直接赋值的函数使用声明范围，与结构提取器保持一致。
       const directValue = valueFunction && node.parent?.type === "variable_declarator"
         && node.parent.childForFieldName("value")?.id === node.id;
