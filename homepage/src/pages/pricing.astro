@@ -28,7 +28,7 @@ const plans = [
     unitYear: 'per month, billed $48 yearly',
     note: 'Billed monthly',
     cta: { label: 'Start Pro', href: '/app/upgrade?plan=pro&interval=month', hrefYear: '/app/upgrade?plan=pro&interval=year', style: 'btn-outline' },
-    features: ['Everything in Free', 'Upload graphs to the cloud', 'Private graphs or public share links', 'Sync graphs across your computers', 'Incremental updates on every push with GitHub Actions', 'Hosted MCP for your agents'],
+    features: ['Everything in Free', 'Upload graphs to the cloud', 'Private graphs or public share links', 'Sync graphs across your computers', 'Incremental updates on every push with GitHub Actions', 'Pull request comments with the changes on the map', 'Hosted MCP for your agents'],
   },
   {
     id: 'team',
@@ -68,6 +68,7 @@ const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
       ['Private graphs', false, true, true, true],
       ['Version history', false, '20 versions', '20 versions', 'Custom'],
       ['Incremental updates on every push (GitHub Actions)', false, true, true, true],
+      ['Pull request comments with the changes on the map', false, true, true, true],
       ['Hosted MCP for agents', false, true, true, true],
     ],
   },
