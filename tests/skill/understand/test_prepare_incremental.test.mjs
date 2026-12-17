@@ -233,7 +233,7 @@ afterEach(async () => {
   await new Promise(resolve => setImmediate(resolve));
 });
 
-describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
+describe('incremental symbol publication gate', () => {
   it.each([
     ['rb', 'class A\n def run; end\nend\nclass B; end\n', 'class A\n def keep; end\nend\nclass B\n attr_reader :run\nend\n'],
     ['ts', 'class A { run() {} }\nclass B {}\n', 'class A { keep() {} }\nclass B {}\nObject.defineProperty(B.prototype, "run", { value() {} });\n'],
@@ -548,6 +548,11 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
     const head = commit(f.root, 'change two files');
     const before = f.persisted();
     prepare(f.root, f.baseCommit);
+    run(process.execPath, [join(skillDir, 'compute-batches.mjs'), f.root,
+      `--changed-files=${join(f.intermediate, 'changed-files.json')}`], f.root);
+    run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), f.root], f.root);
+    const originalRun = f.read('analysis-run.json');
+    const originalStructure = f.read('structure-1.json');
     const otherFile = { ...f.fileNode, id: 'file:src/b.ts', filePath: 'src/b.ts', name: 'b.ts' };
     const otherFunction = {
       ...f.methodNodes[0], id: 'function:src/b.ts:b', filePath: 'src/b.ts', name: 'b', summary: 'Fresh analysis to retain',
@@ -577,6 +582,15 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
     const retry = f.read('incremental-symbol-retry.json');
     expect(retry.filesToReanalyze).toEqual(['src/a.ts']);
     expect(retry.batches.flatMap(batch => batch.files.map(file => file.path))).toEqual(['src/a.ts']);
+    const retryRun = f.read('analysis-run.json');
+    expect(retryRun.runId).not.toBe(originalRun.runId);
+    expect(retryRun.manifestFile).toBe('incremental-symbol-retry-batches.json');
+    expect(f.read('analysis-schedule.json')).toMatchObject({ runId: retryRun.runId, manifestDigest: retryRun.manifestDigest });
+    for (const batch of retry.batches) {
+      const structure = f.read(`structure-${batch.batchIndex}.json`);
+      expect(structure).toMatchObject({ runId: retryRun.runId, manifestDigest: retryRun.manifestDigest });
+      expect(Object.keys(structure.sourceHashes)).toEqual(batch.files.map(file => file.path));
+    }
     expect(retry.batches[0].previousSymbols.map(node => node.id)).toContain(f.methodNodes[1].id);
     expect(retry.batches[0].previousSymbols.some(node => 'summary' in node)).toBe(false);
     for (const name of ['batch-7-part-1.json', 'batch-7-part-2.json', 'assembled-graph.json']) {
@@ -590,9 +604,19 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
     expect(retry.inboundEdgeCandidates.some(edge => edge.source === otherFunction.id && edge.target === initialMethod.id)).toBe(true);
     expect(retained.edges.some(edge => edge.source === initialMethod.id)).toBe(false);
     expect(retained.edges.some(edge => edge.target === otherFunction.id)).toBe(true);
-    for (const batch of retry.batches) f.write(`batch-${batch.batchIndex}.json`, {
-      nodes: [f.fileNode, f.classNode, ...repairedMethods], edges: [],
-    });
+    for (const batch of retry.batches) {
+      const semanticPath = join(f.intermediate, `semantic-${batch.batchIndex}.json`);
+      f.write(`semantic-${batch.batchIndex}.json`, {
+        nodes: [f.fileNode, f.classNode, ...repairedMethods], edges: [],
+      });
+      f.write('original-structure.json', originalStructure);
+      const materialize = join(skillDir, 'materialize-batch.mjs');
+      const outputPath = join(f.intermediate, `batch-${batch.batchIndex}.json`);
+      const stale = spawnSync(process.execPath, [materialize, f.root, join(f.intermediate, 'original-structure.json'), semanticPath, outputPath], { encoding: 'utf8' });
+      expect(stale.status).not.toBe(0);
+      expect(stale.stderr).toContain('different analysis run');
+      run(process.execPath, [materialize, f.root, join(f.intermediate, `structure-${batch.batchIndex}.json`), semanticPath, outputPath], f.root);
+    }
     const merged = spawnSync(python, [mergeScript, f.root], { encoding: 'utf8' });
     const finalized = spawnSync(process.execPath, [finalizeScript, f.root], { encoding: 'utf8' });
     if (outcome !== 'failure') {
@@ -729,7 +753,7 @@ describe('incremental symbol publication gate', { timeout: 30_000 }, () => {
   });
 });
 
-describe('overload-group publication', { timeout: 30_000 }, () => {
+describe('overload-group publication', () => {
   it.each(['introduced', 'retained', 'reduced', 'recovered', 'omitted', 'competing'])('checks a real C# source transition: %s', scenario => {
     const filePath = 'src/Foo.cs';
     const source = members => `public class Foo { ${members.map(member => `public void ${member} {}`).join(' ')} }\n`;
@@ -798,7 +822,7 @@ describe('overload-group publication', { timeout: 30_000 }, () => {
   });
 });
 
-describe('edges from unchanged files into reanalyzed files', { timeout: 30_000 }, () => {
+describe('edges from unchanged files into reanalyzed files', () => {
   const parseSource = 'export function parse(text: string) { return text.trim(); }\n';
 
   // Only src/a.ts changes below. src/b.ts and README.md keep their old
@@ -1054,7 +1078,7 @@ describe('edges from unchanged files into reanalyzed files', { timeout: 30_000 }
   });
 });
 
-describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
+describe('prepare-incremental.mjs', () => {
   it.each(['architecture', 'tour'])('dispatches a pending %s phase alongside a new source edit', stage => {
     const f = symbolFixture(2);
     const graph = JSON.parse(f.persisted()[0]);
@@ -1841,7 +1865,7 @@ describe('prepare-incremental.mjs', { timeout: 30_000 }, () => {
   });
 });
 
-describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
+describe('finalize-incremental.mjs', () => {
   it('recovers an interrupted advanced baseline before planning changed files', () => {
     const { root, baseCommit } = setupRepository({
       'a.ts': 'export const a = 1;\n', 'b.ts': 'export const b = 2;\n',
@@ -2136,7 +2160,7 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
   });
 });
 
-describe('publication failure preserves the baseline', { timeout: 30_000 }, () => {
+describe('publication failure preserves the baseline', () => {
   function setupSkipRun() {
     const { root, baseCommit } = setupRepository({
       'src/index.js': "const value = require('./a');\nmodule.exports = value;\n",

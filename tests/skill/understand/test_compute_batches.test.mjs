@@ -153,7 +153,7 @@ describe('compute-batches.mjs - deterministic Louvain', () => {
     }
 
     expect(new Set(outputs).size).toBe(1);
-  }, 20_000);
+  });
 });
 
 describe('compute-batches.mjs — explicit benchmark paths', () => {

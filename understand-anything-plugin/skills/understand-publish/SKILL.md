@@ -8,6 +8,15 @@ argument-hint: "[--public | --private] [--workspace <id>] [--project <id>]"
 
 Upload this project's knowledge graph to Understand Anything Cloud so teammates can open it in the browser, AI agents can query it over MCP, and public graphs can be shared with a link. It uploads the graph files in `.understand-anything/` (or `.ua/`).
 
+For questions about graph contents before or after publication, resolve
+`PLUGIN_ROOT` from the real `<SKILL_DIR>` (`cd -P` into that directory, then
+`../..`) and read `$PLUGIN_ROOT/skills/graph-retrieval.md`. Run
+`node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "<project-root>" -- "<question>"`
+against the local published graph; add `--graph domain` for business flows.
+Publication uploads the complete saved artifacts. Search results are query
+context and must not be used as the upload payload. The hosted application's
+deployed version determines its search behavior.
+
 ## Instructions
 
 1. Check that a knowledge graph exists. If `.understand-anything/knowledge-graph.json` and `.ua/knowledge-graph.json` are both missing, tell the user to run `/understand` first and stop.

@@ -60,5 +60,5 @@ describe('MCP partial graph consumption', () => {
     writeFileSync(graphPath, JSON.stringify(recovered));
     expect(await call('understand_status')).toContain('Analysis completeness:** complete; 2/2');
     expect(await call('understand_search', { query: 'b' })).not.toContain('Analysis completeness:** partial');
-  }, 30_000);
+  });
 });

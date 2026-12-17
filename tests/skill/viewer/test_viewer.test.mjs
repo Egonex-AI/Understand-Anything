@@ -103,7 +103,7 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
   beforeAll(async () => {
     root = setupProject(".ua");
     viewer = await startViewer(root);
-  }, 15_000);
+  });
 
   afterAll(() => {
     viewer?.proc.kill();
@@ -262,7 +262,7 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
       legacyViewer.proc.kill();
       rmSync(legacyRoot, { recursive: true, force: true });
     }
-  }, 15_000);
+  });
 });
 
 /** Hold a loopback port; resolves null if something else already holds it. */
@@ -309,5 +309,5 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer port fallb
       for (const blocker of blockers) blocker?.close();
       rmSync(root, { recursive: true, force: true });
     }
-  }, 15_000);
+  });
 });

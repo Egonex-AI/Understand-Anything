@@ -44,6 +44,9 @@ import { dirname, resolve, join, posix, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
+import { ResolutionCache } from '../../scripts/lib/resolution-cache.mjs';
+import { createHash } from 'node:crypto';
 
 /**
  * Read a list of files concurrently while preserving result order. Failures
@@ -87,7 +90,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers, parseJsoncObject } = core;
+const { parseJsoncObject } = core;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -1898,33 +1901,19 @@ async function main() {
     return;
   }
 
-  // Create tree-sitter plugin with all configs that have WASM grammars.
-  //
-  // WHY graceful init: the most likely real-world failure mode is the WASM
-  // loader failing to locate or fetch the grammar binaries (cache eviction,
-  // restricted sandboxes, transient FS issues). When that happens, we still
-  // want the script to complete — producing an empty importMap for every
-  // code file — rather than crashing the whole project-scanner pipeline.
-  // The structural graph will lose import edges, but all OTHER analysis
-  // (file inventory, exports inferred from filenames, etc.) keeps working.
-  let registry = null;
-  let treeSitterReady = false;
+  const runtime = new AnalysisRuntime(projectRoot);
+  const resolverVersion = createHash('sha256')
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update(readFileSync(new URL('../../scripts/lib/resolution-cache.mjs', import.meta.url))).digest('hex');
+  const resolutionCache = new ResolutionCache(projectRoot, resolverVersion);
   const failures = [];
+  let treeSitterReady = true;
   try {
-    const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
-    const tsPlugin = new TreeSitterPlugin(tsConfigs);
-    await tsPlugin.init();
-    registry = new PluginRegistry();
-    registry.register(tsPlugin);
-    registerAllParsers(registry);
-    treeSitterReady = true;
+    await runtime.prepare(analysisFiles.filter((file) => file.fileCategory === 'code'));
   } catch (err) {
+    treeSitterReady = false;
     failures.push({ path: null, stage: 'tree-sitter-init', message: err.message });
-    process.stderr.write(
-      `Warning: extract-import-map: tree-sitter init failed ` +
-      `(${err.message}) — all importMap entries will be empty — ` +
-      `structural graph will have no import edges\n`,
-    );
+    process.stderr.write(`Warning: extract-import-map: tree-sitter init failed (${err.message}) — structural graph will have no import edges\n`);
   }
 
   // Build resolution context (cached configs). The loader pass for the
@@ -1946,9 +1935,6 @@ async function main() {
       continue;
     }
 
-    // Tree-sitter init failed earlier — produce empty importMap entries for
-    // every code file and skip the analysis path. The one-time warning was
-    // already emitted at startup.
     if (!treeSitterReady) {
       importMap[path] = [];
       continue;
@@ -1973,45 +1959,49 @@ async function main() {
     // Analyze + resolve
     let resolved;
     try {
-      const resolvedSet = new Set();
+      resolved = await resolutionCache.resolve(file, content, ctx, runtime.revision(file), async (ctx) => {
+        const resolvedSet = new Set();
 
-      // Ruby is the only language whose tree-sitter import field doesn't
-      // preserve the require vs require_relative discriminator, so the
-      // resolver needs the regex-parsed shape directly. All other tree-sitter
-      // languages get analyzed once and dispatched normally.
-      if (file.language === 'ruby') {
-        for (const imp of parseRubyImports(content)) {
-          for (const out of resolveRubyImport(imp, file, ctx)) {
-            if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+        // Ruby is the only language whose tree-sitter import field doesn't
+        // preserve the require vs require_relative discriminator, so the
+        // resolver needs the regex-parsed shape directly. All other tree-sitter
+        // languages get analyzed once and dispatched normally.
+        if (file.language === 'ruby') {
+          for (const imp of parseRubyImports(content)) {
+            for (const out of resolveRubyImport(imp, file, ctx)) {
+              if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+            }
           }
-        }
-      } else {
-        const analysis = registry.analyzeFile(file.path, content);
-        const imports = analysis?.imports ?? [];
-        for (const imp of imports) {
-          const outs = resolveImport(imp, file, ctx);
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
+        } else {
+          const { analysis } = await runtime.analyze(file, content, (failure) => {
+            throw new Error(failure.message);
+          });
+          const imports = analysis?.imports ?? [];
+          for (const imp of imports) {
+            const outs = resolveImport(imp, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
+            }
+          }
+          // Supplemental pass for sources tree-sitter doesn't capture (e.g.
+          // CJS require() calls, Kotlin imports). Dedup via the same set.
+          for (const extra of extractExtraImportSources(file, content)) {
+            const outs = resolveImport({ source: extra, specifiers: [] }, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
             }
           }
         }
-        // Supplemental pass for sources tree-sitter doesn't capture (e.g.
-        // CJS require() calls, Kotlin imports). Dedup via the same set.
-        for (const extra of extractExtraImportSources(file, content)) {
-          const outs = resolveImport({ source: extra, specifiers: [] }, file, ctx);
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
-            }
-          }
-        }
-      }
-      resolved = [...resolvedSet].sort((a, b) =>
-        file.language === 'scala'
-          ? compareScalaPackageMembers(a, b)
-          : comparePaths(a, b),
-      );
+        return [...resolvedSet].sort((a, b) =>
+          file.language === 'scala'
+            ? compareScalaPackageMembers(a, b)
+            : comparePaths(a, b),
+        );
+      });
     } catch (err) {
       failures.push({ path, stage: 'file-analyze', message: err.message });
       process.stderr.write(
@@ -2050,6 +2040,7 @@ async function main() {
     `extract-import-map: filesScanned=${analysisFiles.length} ` +
     `filesWithImports=${filesWithImports} totalEdges=${totalEdges}\n`,
   );
+  process.stderr.write(`analysis-cache: ${JSON.stringify(runtime.stats)} resolution-cache: ${JSON.stringify(resolutionCache.stats)}\n`);
 }
 
 // ---------------------------------------------------------------------------

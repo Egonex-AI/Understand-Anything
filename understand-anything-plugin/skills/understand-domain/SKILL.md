@@ -136,6 +136,13 @@ The preprocessing script does NOT produce a domain graph — it produces **raw m
 
 ### Phase 3: Derive from Existing Graph (Path 2)
 
+Read `$PLUGIN_ROOT/skills/graph-retrieval.md`. For focused questions about an
+entry point, entity, or business rule while deriving domains, run
+`node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --
+"<question>"`. Include freshness warnings and pass relevant retrieved evidence,
+`PROJECT_ROOT`, and `PLUGIN_ROOT` to the domain analyzer along with the complete
+graph context below. A ranked query does not establish domain coverage.
+
 1. Read `$UA_DIR/knowledge-graph.json`
 2. Format the graph data as structured context:
    - All nodes with their types, names, summaries, and tags
@@ -177,6 +184,12 @@ The preprocessing script does NOT produce a domain graph — it produces **raw m
 
 ### Curated analysis (manual deep dives)
 
+Locate the relevant domain, flow, or step with
+`node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --graph domain -- "<question>"`.
+Then run the same helper with `--mode explain -- "<node-id>"` for its complete
+neighborhood. Use these IDs and relationships as evidence when editing, and
+apply the curation commands below to preserve ownership.
+
 Manual improvements are stored in `$UA_DIR/domain-curated.json` together with the generated baseline, the last published graph, field edits, deletions, and ownership information:
 
 - After editing `domain-graph.json`, run `node "$PLUGIN_ROOT/skills/understand-domain/domain-curation.mjs" capture --dir "$UA_DIR" --root "$PROJECT_ROOT" --note "<what changed>"`. Phase 5 also captures pending edits automatically. The first capture can adopt a graph without a baseline.
@@ -202,3 +215,6 @@ Recovery accepts files matching the recorded previous or next contents. If a per
 
 1. Auto-trigger `/understand-dashboard` to visualize the domain graph
 2. The dashboard will detect `domain-graph.json` and show the domain view by default
+3. Answer domain follow-up questions using `scripts/query-graph.mjs --graph domain`
+   as described in `skills/graph-retrieval.md`; the domain query works even when
+   no structural graph exists.

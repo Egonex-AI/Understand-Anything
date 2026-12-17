@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { testTimeouts } from './vitest.shared';
 
 // The plugin package no longer ships any test files — they were relocated
 // to the repo-root `tests/` tree so they no longer ride along with the
@@ -9,6 +10,7 @@ import { defineConfig } from 'vitest/config';
 // Run skill tests from the repo root with `pnpm test` instead.
 export default defineConfig({
   test: {
+    ...testTimeouts,
     include: [],
   },
 });

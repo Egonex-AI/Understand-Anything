@@ -96,7 +96,7 @@ const STRUCTURE_ENTRY_VALIDATORS = {
     isLineRange(entry.lineRange),
 };
 
-function isValidStructuralAnalysis(analysis) {
+export function isValidStructuralAnalysis(analysis) {
   if (!isPlainObject(analysis)) {
     return false;
   }
@@ -111,7 +111,7 @@ function isValidStructuralAnalysis(analysis) {
       ));
 }
 
-function isValidCallGraph(callGraph) {
+export function isValidCallGraph(callGraph) {
   return Array.isArray(callGraph) && callGraph.every(entry =>
     isPlainObject(entry) &&
     typeof entry.caller === 'string' &&

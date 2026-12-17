@@ -8,6 +8,16 @@ argument-hint: "[project-path]"
 
 Start the Understand Anything dashboard to visualize the knowledge graph for the current project.
 
+The search bar uses BM25+ for the active graph. Structural, wiki, and Figma
+views search `knowledge-graph.json`; Domain view searches `domain-graph.json`.
+Selecting a domain search result opens its domain/flow context and focuses the
+matching node. When answering a graph question from the terminal, read the
+installed plugin's `skills/graph-retrieval.md` and use
+`node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_DIR" -- "<question>"`
+(add `--graph domain` for business flows). Resolve `PLUGIN_ROOT` using this
+skill's installation discovery before running the helper. Release viewers
+include the dashboard build packaged with that release.
+
 ## Instructions
 
 1. Determine the project directory and data directory:

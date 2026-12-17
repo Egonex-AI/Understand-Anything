@@ -10,6 +10,14 @@ Analyze the current codebase and produce a `knowledge-graph.json` file in the pr
 
 ## Options
 
+For focused questions about an existing published graph, read
+`$PLUGIN_ROOT/skills/graph-retrieval.md` after resolving `PLUGIN_ROOT` in Phase 0.
+Run `node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --
+"<question>"` to retrieve ranked context from the published baseline, and repeat
+after successful publication for questions about the new graph. Carry its
+freshness and completeness warnings into answers. The analysis pipeline below
+continues to use its complete scan, batches, validation, and publication inputs.
+
 - `$ARGUMENTS` may contain:
   - `--full` — Force a full rebuild, ignoring any existing graph
   - `--auto-update` — Enable automatic graph updates on commit (writes `autoUpdate: true` to `$UA_DIR/config.json`)
@@ -338,6 +346,14 @@ Recovery also schedules source files whose semantic edges previously targeted a 
 
 Both forms read the freshly reconciled `$UA_DIR/intermediate/scan-result.json` and write `$UA_DIR/intermediate/batches.json`.
 
+Prepare structural evidence for every selected batch before dispatching file analyzers:
+
+```bash
+node "<SKILL_DIR>/prepare-structure.mjs" "$PROJECT_ROOT"
+```
+
+The helper uses a bounded pool of reusable workers and the shared content/version cache. It writes `structure-<batchIndex>.json` and `analysis-schedule.json` under `intermediate/`. Read the schedule and dispatch in its order, which places batches with larger measured input payloads first. Keep at most five file-analyzer tasks active and respect the host's model concurrency and token limits. A non-zero helper exit stops this phase. Preserve and report per-file extraction outcomes in the prepared evidence.
+
 Capture stderr. Append any line starting with `Warning:` to `$PHASE_WARNINGS` for the final report.
 
 If the script exits non-zero, the failure is hard — relay the full stderr to the user as a Phase 1.5 failure. Do not attempt to recover; the script's internal fallback (count-based) already handles recoverable issues. A non-zero exit means a fundamental problem (missing input file, malformed JSON, etc.).
@@ -348,7 +364,7 @@ If the script exits non-zero, the failure is hard — relay the full stderr to t
 
 ### Full analysis path
 
-Load `$UA_DIR/intermediate/batches.json` (produced by Phase 1.5). Iterate the `batches[]` array.
+Load `$UA_DIR/intermediate/batches.json` and dispatch its batches in the order recorded in `analysis-schedule.json`.
 
 Report: `[Phase 2/7] Analyzing files — <totalFiles> files in <totalBatches> batches (up to 5 concurrent)...`
 
@@ -371,7 +387,8 @@ Include the `Full analysis completion` line only for full-analysis dispatches. O
 > Languages: `<languages>`
 > Batch: `<batchIndex>/<totalBatches>`
 > Skill directory (for bundled scripts): `<SKILL_DIR>`
-> Output: write to `$UA_DIR/intermediate/batch-<batchIndex>.json` (single-file mode) OR `batch-<batchIndex>-part-<k>.json` (split mode, per Step B of your output protocol).
+> Prepared structure: `$UA_DIR/intermediate/structure-<batchIndex>.json`. Use this run's evidence and write semantic annotations to `$UA_DIR/intermediate/semantic-<batchIndex>.json`; run `materialize-batch.mjs` to generate the complete batch output and its part count.
+> Output: `materialize-batch.mjs` writes `$UA_DIR/intermediate/batch-<batchIndex>.json` or numbered `batch-<batchIndex>-part-<k>.json` files according to the output limits.
 > Full analysis completion: after all output parts for this batch are written, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>`. A single output uses partCount 1. Do not report success until this command succeeds. It records the run ID and exact output parts for the merge and publication checks.
 >
 > Pre-resolved import data for this batch (use directly — do NOT re-resolve imports from source):
@@ -454,7 +471,7 @@ When the report has `unresolvedFiles`, prepare exactly one repair:
 node "<SKILL_DIR>/prepare-symbol-retry.mjs" "$PROJECT_ROOT"
 ```
 
-This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the file-analyzer prompt with the `Full analysis completion` line omitted and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
+This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. It prepares fresh `structure-<batchIndex>.json` files and `analysis-schedule.json` from the retry manifest, bound to the current run ID and manifest digest. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the file-analyzer prompt with the `Full analysis completion` line omitted and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
 
 If repair preparation fails, stop and retain diagnostics. If the repair dispatch or second symbol check still cannot account for a file, record that file with `record-incremental-failure.mjs`, including the unresolved IDs and reason. Remove all of that file's nodes and incident edges from the current batches, then merge the retained successful results. The published analysis report marks the omitted file as pending; it receives no analyzed fingerprint. Never concatenate old nodes or old semantic edges into the candidate to satisfy the gate. Other merge failures without eligible unresolved files stop immediately. On success, continue to the applicable architecture/tour phases.
 
