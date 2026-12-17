@@ -44,6 +44,33 @@ void run() {}
     parser.delete();
   });
 
+  it("names conversion operators", () => {
+    const { tree, parser, root } = parse(`struct R {
+  operator int() const { return 1; }
+  explicit operator bool() const;
+};
+R::operator bool() const { return true; }
+`);
+    expect(root.hasError).toBe(false);
+    const result = extractor.extractStructure(root);
+    expect(result.classes.map(c => [c.name, c.methods])).toEqual([["R", ["operator int", "operator bool"]]]);
+    expect(result.functions.map(fn => [fn.name, fn.owner])).toEqual([["operator int", "R"], ["operator bool", "R"]]);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("skips types declared elsewhere", () => {
+    const { tree, parser, root } = parse(`struct Later;
+class Elsewhere;
+struct tm when;
+struct Later { int x; };
+`);
+    expect(root.hasError).toBe(false);
+    expect(extractor.extractStructure(root).classes.map(c => [c.name, c.lineRange])).toEqual([["Later", [4, 4]]]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("has correct languageIds", () => {
     expect(extractor.languageIds).toEqual(["cpp", "c"]);
   });
