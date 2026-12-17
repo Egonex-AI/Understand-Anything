@@ -1,12 +1,14 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
 import { getStringValue } from "./base-extractor.js";
+import { collectValueFunctions, extractValueFunctions } from "./typescript-values.js";
 
 /**
  * Extract parameter names from a formal_parameters node.
  */
 function extractParams(paramsNode: TreeSitterNode | null): string[] {
   if (!paramsNode) return [];
+  if (paramsNode.type === "identifier") return [paramsNode.text];
   const params: string[] = [];
   for (let i = 0; i < paramsNode.childCount; i++) {
     const child = paramsNode.child(i);
@@ -132,18 +134,22 @@ export class TypeScriptExtractor implements LanguageExtractor {
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
     const entries: CallGraphEntry[] = [];
     const functionStack: string[] = [];
+    const values = collectValueFunctions(rootNode);
 
     const walkForCalls = (node: TreeSitterNode) => {
       const isFunctionLike =
         node.type === "function_declaration" ||
         node.type === "method_definition" ||
         node.type === "arrow_function" ||
+        node.type === "generator_function" ||
         node.type === "function_expression";
 
       let pushedName = false;
       if (isFunctionLike) {
-        let name: string | undefined;
-        if (node.type === "function_declaration") {
+        let name = values.get(node.id)?.name;
+        if (name) {
+          // 使用变量、成员或回调路径作为调用者身份。
+        } else if (node.type === "function_declaration") {
           name = (
             node.childForFieldName("name") ??
             node.children.find((c) => c.type === "identifier")
@@ -320,82 +326,24 @@ export class TypeScriptExtractor implements LanguageExtractor {
     node: TreeSitterNode,
     functions: StructuralAnalysis["functions"],
   ): void {
-    for (let j = 0; j < node.childCount; j++) {
-      const child = node.child(j);
-      if (!child || child.type !== "variable_declarator") continue;
-
-      const nameNode = child.childForFieldName("name");
-      const valueNode = child.childForFieldName("value");
-      if (!nameNode || !valueNode) continue;
-
-      const fnNode = this.resolveFunctionValue(valueNode);
-      if (!fnNode) continue;
-
+    for (const { name, node: fnNode, rangeNode } of extractValueFunctions(node)) {
       const params = extractParams(
-        fnNode.childForFieldName("parameters") ??
+        fnNode.childForFieldName("parameters") ?? fnNode.childForFieldName("parameter") ??
           fnNode.children.find((c) => c.type === "formal_parameters") ??
           null,
       );
       const returnType = extractReturnType(fnNode);
 
       functions.push({
-        name: nameNode.text,
+        name,
         lineRange: [
-          node.startPosition.row + 1,
-          node.endPosition.row + 1,
+          rangeNode.startPosition.row + 1,
+          rangeNode.endPosition.row + 1,
         ],
         params,
         returnType,
       });
     }
-  }
-
-  /**
-   * Tra ve node ham dai dien cho gia tri cua mot declarator, ke ca khi ham bi
-   * boc trong loi goi hoac nam trong mang/object literal.
-   */
-  private resolveFunctionValue(
-    valueNode: TreeSitterNode | null,
-  ): TreeSitterNode | null {
-    if (!valueNode) return null;
-    const isFn = (t: string): boolean =>
-      t === "arrow_function" ||
-      t === "function_expression" ||
-      t === "function";
-
-    if (isFn(valueNode.type)) return valueNode;
-
-    if (
-      valueNode.type !== "call_expression" &&
-      valueNode.type !== "new_expression" &&
-      valueNode.type !== "array" &&
-      valueNode.type !== "object"
-    ) {
-      return null;
-    }
-
-    // Co chan: literal cau hinh (theme, i18n, route table) co the rat lon, va
-    // ham nay chay cho MOI declarator cua MOI file.
-    const MAX_DEPTH = 8;
-    const MAX_NODES = 2000;
-    let seen = 0;
-
-    const walk = (
-      n: TreeSitterNode,
-      depth: number,
-    ): TreeSitterNode | null => {
-      if (depth > MAX_DEPTH || ++seen > MAX_NODES) return null;
-      for (let i = 0; i < n.childCount; i++) {
-        const c = n.child(i);
-        if (!c) continue;
-        if (isFn(c.type)) return c;
-        const found = walk(c, depth + 1);
-        if (found) return found;
-      }
-      return null;
-    };
-
-    return walk(valueNode, 0);
   }
 
   private extractImport(

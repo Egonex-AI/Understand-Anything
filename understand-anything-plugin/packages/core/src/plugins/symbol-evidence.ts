@@ -1,6 +1,7 @@
 import type { StructuralAnalysis } from "../types.js";
 import { COVERAGE_LANGUAGES, declarationGap } from "./symbol-coverage.js";
 import type { TreeSitterNode as Node } from "./extractors/types.js";
+import { collectValueFunctions } from "./extractors/typescript-values.js";
 import { classExpression, declarationKey, declarationName, identifier, literal, unescaped, unwrap } from "./symbol-ast.js";
 import { buildSymbolScopes, CLASS_NODES, FUNCTION_NODES, FILE_SCOPE, UNKNOWN_SCOPE, namedScope,
   type SymbolScope } from "./symbol-scopes.js";
@@ -49,6 +50,7 @@ function member(node: Node | null): { object: Node | null; name: string | null }
 export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis, language: string): SymbolEvidence {
   const effects: SymbolEvidenceEntry[] = [];
   const isJS = ["javascript", "typescript", "tsx"].includes(language);
+  const valueFunctions = isJS ? collectValueFunctions(root) : new Map();
   const isRuby = language === "ruby";
   const isPython = language === "python";
   const scopes = buildSymbolScopes(root, language);
@@ -117,20 +119,22 @@ export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis,
           lineRange: [node.startPosition.row + 1, node.endPosition.row + 1], reason: "Class declaration is not covered by structural extraction" });
       }
     }
-    if (FUNCTION_NODES.has(node.type) && !objectMethod) {
+    const binding = valueFunctions.get(node.id);
+    if (FUNCTION_NODES.has(node.type) && (!objectMethod || binding)) {
       const valueFunction = ["arrow_function", "function_expression", "generator_function", "lambda"].includes(node.type);
-      const name = valueFunction ? identifier(node.parent?.childForFieldName("name")) : declaredName;
+      const name = binding?.name ?? (valueFunction ? identifier(node.parent?.childForFieldName("name")) : declaredName);
+      const extracted = binding?.rangeNode ?? node;
       const matches = structure.functions.map((fn, index) => ({ fn, index })).filter(({ fn }) => fn.owner === undefined
         && (fn.name === name || node.type === "singleton_method" && fn.name === `self.${name}`)
-        && fn.lineRange[0] === node.startPosition.row + 1 && fn.lineRange[1] === node.endPosition.row + 1);
+        && fn.lineRange[0] === extracted.startPosition.row + 1 && fn.lineRange[1] === extracted.endPosition.row + 1);
       if (matches.length) {
-        let scope = owner;
+        let scope = binding ? scopes.declaration(binding.declarator) : owner;
         if (node.type === "singleton_method") {
           const receiver = node.childForFieldName("object") ?? node.childForFieldName("receiver");
           scope = receiver?.text === "self" ? owner : targetOwner(receiver, node);
         }
         functions.push({ name: matches[0].fn.name, scope,
-          lineRange: [node.startPosition.row + 1, node.endPosition.row + 1] });
+          lineRange: matches[0].fn.lineRange });
         for (const { index } of matches) matchedFunctions.add(index);
       }
       const detailed = structure.functions.some(fn => fn.owner !== undefined

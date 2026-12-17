@@ -126,19 +126,19 @@ describe("TypeScriptExtractor", () => {
         names(`const slice = createSlice({
   reducers: { setX: (state, action) => { state.x = action.payload; } },
 });`),
-      ).toContain("slice");
+      ).toEqual(["slice.reducers.setX"]);
     });
 
     it("extracts a table whose cell renderers sit inside an array", () => {
       expect(
         names(`const columns = [{ accessorKey: "id", cell: (row) => row.id }];`),
-      ).toContain("columns");
+      ).toEqual(["columns[0].cell"]);
     });
 
     it("extracts a constructed value carrying a callback", () => {
       expect(
         names(`const client = new QueryClient({ retry: () => false });`),
-      ).toContain("client");
+      ).toEqual(["client.retry"]);
     });
 
     // Guard against the obvious over-correction: a const bound to a plain
