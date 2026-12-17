@@ -47,12 +47,18 @@ function extractFuncDeclName(
   }
 
   if (declNode.type === "qualified_identifier") {
-    const nameNode = declNode.childForFieldName("name");
-    // The qualifier is the namespace_identifier before ::
-    const nsNode = findChild(declNode, "namespace_identifier");
+    const scopes: string[] = [];
+    let nameNode = declNode;
+    while (nameNode.type === "qualified_identifier") {
+      const scope = nameNode.childForFieldName("scope");
+      if (scope) scopes.push(scope.text);
+      const name = nameNode.childForFieldName("name");
+      if (!name) return null;
+      nameNode = name;
+    }
     return {
-      name: nameNode ? nameNode.text : declNode.text,
-      qualifier: nsNode ? nsNode.text : null,
+      name: nameNode.text,
+      qualifier: scopes.length ? scopes.join("::") : null,
     };
   }
 
@@ -303,7 +309,10 @@ export class CppExtractor implements LanguageExtractor {
    * their qualifier so callers are reported as `Server::start`.
    */
   private extractFunctionInfo(node: TreeSitterNode): { name: string; qualifier: string | null } | null {
-    const declNode = node.childForFieldName("declarator");
+    let declNode = node.childForFieldName("declarator");
+    while (declNode && ["pointer_declarator", "reference_declarator"].includes(declNode.type)) {
+      declNode = declNode.childForFieldName("declarator") ?? declNode.namedChildren.at(-1) ?? null;
+    }
     if (!declNode || declNode.type !== "function_declarator") return null;
     return extractFuncDeclName(declNode);
   }

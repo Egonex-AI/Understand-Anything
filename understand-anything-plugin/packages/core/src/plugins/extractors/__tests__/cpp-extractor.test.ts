@@ -31,6 +31,21 @@ function parse(code: string) {
 describe("CppExtractor", () => {
   const extractor = new CppExtractor();
 
+  it("qualifies pointer, reference, template and nested method callers", () => {
+    const { tree, parser, root } = parse(`int *Alpha::get() { loadAlpha(); return nullptr; }
+int &Beta::get() { loadBeta(); return value; }
+template<class T> void Box<T>::run() { visit(); }
+void N::Worker::run() { work(); }`);
+    expect(extractor.extractCallGraph(root)).toEqual([
+      { caller: "Alpha::get", callee: "loadAlpha", lineNumber: 1 },
+      { caller: "Beta::get", callee: "loadBeta", lineNumber: 2 },
+      { caller: "Box<T>::run", callee: "visit", lineNumber: 3 },
+      { caller: "N::Worker::run", callee: "work", lineNumber: 4 },
+    ]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("distinguishes free functions from inline and out-of-class methods", () => {
     const { tree, parser, root } = parse(`struct A { void run() {} };
 void B::run() {}
