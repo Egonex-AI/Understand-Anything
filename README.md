@@ -39,7 +39,7 @@
 </p>
 
 > [!TIP]
-> **New: Understand Anything Cloud.** Share a graph as a link, or keep one private map for your whole team, with `/understand-publish`. Plans start at $5/month. [See plans →](https://understand-anything.com/pricing)
+> **New: Understand Anything Cloud.** Analyze once, then share the graph as a link or keep one private map for your whole team with `/understand-publish`. Teammates open it without running the analysis again. Plans start at $5/month. [See plans →](https://understand-anything.com/pricing)
 
 ---
 
