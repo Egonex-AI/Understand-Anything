@@ -176,17 +176,6 @@ const faqs = [
       </div>
     </section>
 
-    <section class="container sponsor">
-      <div class="panel sponsor-box">
-        <div>
-          <span class="label plain">Open source</span>
-          <h3>Rather support the project directly?</h3>
-          <p>Sponsorships keep the plugin free for everyone and fund new analyzers and integrations.</p>
-        </div>
-        <a class="btn btn-outline" href="https://github.com/sponsors/Egonex-AI" target="_blank" rel="noopener noreferrer">♥ Sponsor on GitHub</a>
-      </div>
-    </section>
-
     <section class="container faq">
       <h2>Questions</h2>
       <div class="faq-list">
@@ -388,8 +377,7 @@ const faqs = [
 
   /* Compare */
   .compare,
-  .faq,
-  .sponsor {
+  .faq {
     margin-top: 110px;
     max-width: 1100px;
   }
@@ -462,30 +450,6 @@ const faqs = [
     color: var(--text-secondary);
   }
 
-  /* Sponsor */
-  .sponsor-box {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-    padding: 28px 30px;
-  }
-
-  .sponsor-box .label {
-    color: var(--text-muted);
-  }
-
-  .sponsor-box h3 {
-    margin-top: 8px;
-    font-size: 1.6rem;
-  }
-
-  .sponsor-box p {
-    margin-top: 6px;
-    color: var(--text-secondary);
-    font-size: 0.93rem;
-  }
-
   /* FAQ */
   .faq-list {
     max-width: 760px;
@@ -546,11 +510,6 @@ const faqs = [
   @media (max-width: 640px) {
     .plans {
       grid-template-columns: 1fr;
-    }
-
-    .sponsor-box {
-      flex-direction: column;
-      align-items: flex-start;
     }
 
     .head {
