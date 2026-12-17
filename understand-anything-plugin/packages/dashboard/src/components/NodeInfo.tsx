@@ -407,7 +407,8 @@ export default function NodeInfo() {
         {node.summary}
       </p>
 
-      <TeamNotes nodeId={node.id} />
+      {/* Keyed by node: a draft belongs to the node it was written on. */}
+      <TeamNotes key={node.id} nodeId={node.id} />
 
       {node.filePath && (
         <div className="text-xs text-text-secondary mb-4 rounded-lg border border-border-subtle bg-elevated/60 p-3">

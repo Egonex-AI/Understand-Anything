@@ -14,6 +14,7 @@ interface TeamNote {
 
 // One list for the whole map, loaded once and shared by every open node panel.
 let notes: TeamNote[] = [];
+let loaded = false;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -22,9 +23,7 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l);
 };
 const snapshot = () => notes;
-
-// Notes deleted in this page, so a list fetched before the deletion doesn't bring them back.
-const deleted = new Set<string>();
+const loadedSnapshot = () => loaded;
 
 function load(cfg: CloudNotesConfig) {
   loading ??= fetch(cfg.url, { credentials: "same-origin" })
@@ -33,10 +32,9 @@ function load(cfg: CloudNotesConfig) {
       return r.json();
     })
     .then((d: { notes?: TeamNote[] }) => {
-      // Notes added or edited while the list was loading are newer than the list: keep them.
-      const merged = new Map((Array.isArray(d.notes) ? d.notes : []).map((n) => [n.id, n]));
-      for (const n of notes) merged.set(n.id, n);
-      notes = [...merged.values()].filter((n) => !deleted.has(n.id));
+      // Writing is enabled only once this list is in, so nothing written in the page is older than it.
+      notes = Array.isArray(d.notes) ? d.notes : [];
+      loaded = true;
       emit();
     })
     .catch(() => {
@@ -61,6 +59,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
   const cfg = CLOUD?.notes ?? null;
   const { t } = useI18n();
   const all = useSyncExternalStore(subscribe, snapshot);
+  const ready = useSyncExternalStore(subscribe, loadedSnapshot);
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,16 +68,13 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
   useEffect(() => {
     if (cfg) load(cfg);
   }, [cfg]);
-  useEffect(() => {
-    setDraft("");
-    setEditing(null);
-    setFailed(false);
-  }, [nodeId]);
 
   if (!cfg) return null;
   const mine = all.filter((n) => n.nodeId === nodeId);
   if (mine.length === 0 && !cfg.canWrite) return null;
   const canChange = (n: TeamNote) => cfg.canWrite && (n.author === cfg.me || cfg.canModerate);
+  // Nothing can be written before the list is in, or while a change is on its way.
+  const locked = busy || !ready;
 
   const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
@@ -110,7 +106,6 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
     run(async () => {
       const res = await send(`${cfg.postUrl}/${encodeURIComponent(id)}/delete`, {});
       if (!res) return false;
-      deleted.add(id);
       notes = notes.filter((n) => n.id !== id);
       emit();
       return true;
@@ -133,7 +128,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
                 <span className="flex gap-2">
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={locked}
                     onClick={() => setEditing({ id: n.id, body: n.body })}
                     className="text-[10px] text-text-muted hover:text-accent-bright transition-colors"
                   >
@@ -141,7 +136,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
                   </button>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={locked}
                     onClick={() => remove(n.id)}
                     className="text-[10px] text-text-muted hover:text-red-400 transition-colors"
                   >
@@ -154,6 +149,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
               <div>
                 <textarea
                   value={editing.body}
+                  readOnly={busy}
                   maxLength={2000}
                   rows={3}
                   onChange={(e) => setEditing({ id: n.id, body: e.target.value })}
@@ -169,7 +165,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
                   </button>
                   <button
                     type="button"
-                    disabled={busy || !editing.body.trim()}
+                    disabled={locked || !editing.body.trim()}
                     onClick={() => save(n.id, editing.body)}
                     className="text-[11px] px-2.5 py-1 rounded border border-accent/40 text-accent hover:bg-accent/10 disabled:opacity-40"
                   >
@@ -187,6 +183,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
         <div className={mine.length > 0 ? "mt-2" : ""}>
           <textarea
             value={draft}
+            readOnly={busy}
             maxLength={2000}
             rows={2}
             placeholder={t.cloud.notePlaceholder}
@@ -197,7 +194,7 @@ export default function TeamNotes({ nodeId }: { nodeId: string }) {
             <span className="text-[10px] text-text-muted">{CLOUD?.isPublic ? t.cloud.notesPublic : ""}</span>
             <button
               type="button"
-              disabled={busy || !draft.trim()}
+              disabled={locked || !draft.trim()}
               onClick={add}
               className="shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded border border-accent/40 text-accent hover:bg-accent/10 disabled:opacity-40"
             >
