@@ -57,16 +57,44 @@ function extractFuncDeclName(
   }
 
   if (declNode.type === "qualified_identifier") {
-    const nameNode = declNode.childForFieldName("name");
-    // The qualifier is the namespace_identifier before ::
-    const nsNode = findChild(declNode, "namespace_identifier");
+    const scopes: string[] = [];
+    let nameNode = declNode;
+    while (nameNode.type === "qualified_identifier") {
+      const scope = nameNode.childForFieldName("scope");
+      if (scope) scopes.push(scope.text);
+      const name = nameNode.childForFieldName("name");
+      if (!name) return null;
+      nameNode = name;
+    }
     return {
-      name: nameNode ? nameNode.text : declNode.text,
-      qualifier: nsNode ? nsNode.text : null,
+      name: nameNode.text,
+      qualifier: scopes.length ? scopes.join("::") : null,
     };
   }
 
   return { name: declNode.text, qualifier: null };
+}
+
+function isClassLikeSpecifier(node: TreeSitterNode): boolean {
+  return node.type === "class_specifier" || node.type === "struct_specifier" ||
+    node.type === "union_specifier";
+}
+
+/**
+ * Check whether a function_definition is an inline friend definition.
+ *
+ * `struct Store { friend void refresh(Store) { ... } };` declares a namespace
+ * function, not a member of Store, even though its body sits inside the class.
+ * The nearest class, struct, or union ancestor decides: a friend_declaration hit first
+ * means the definition is a friend (non-member); a class-like ancestor hit first
+ * means it is a member.
+ */
+function isInlineFriendFunction(node: TreeSitterNode): boolean {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.type === "friend_declaration") return true;
+    if (isClassLikeSpecifier(parent)) return false;
+  }
+  return false;
 }
 
 /**
@@ -222,15 +250,30 @@ export class CppExtractor implements LanguageExtractor {
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
     const entries: CallGraphEntry[] = [];
     const functionStack: string[] = [];
+    const ownerStack: string[] = [];
 
     const walkForCalls = (node: TreeSitterNode) => {
       let pushedName = false;
+      let pushedOwner = false;
 
-      // Track entering function_definition
+      // An unnamed class-like type still stops inheritance from an outer owner.
+      if (isClassLikeSpecifier(node)) {
+        ownerStack.push(node.childForFieldName("name")?.text ?? "");
+        pushedOwner = true;
+      }
+
+      // Track entering function_definition. C++ method identity is
+      // `Class::method`: an out-of-class definition carries the qualifier in
+      // its declarator; an inline member inherits the enclosing type.
+      // Inline friend definitions are namespace functions, not members, so
+      // they must not inherit the enclosing type.
       if (node.type === "function_definition") {
-        const name = this.extractFunctionName(node);
-        if (name) {
-          functionStack.push(name);
+        const info = this.extractFunctionInfo(node);
+        if (info) {
+          const enclosingType =
+            isInlineFriendFunction(node) ? "" : ownerStack.at(-1) ?? "";
+          const owner = info.qualifier ?? enclosingType;
+          functionStack.push(owner ? `${owner}::${info.name}` : info.name);
           pushedName = true;
         }
       }
@@ -256,6 +299,9 @@ export class CppExtractor implements LanguageExtractor {
 
       if (pushedName) {
         functionStack.pop();
+      }
+      if (pushedOwner) {
+        ownerStack.pop();
       }
     };
 
@@ -391,16 +437,14 @@ export class CppExtractor implements LanguageExtractor {
   }
 
   /**
-   * Extract the simple function name from a function_definition.
-   * For qualified names (e.g., Server::start), returns just the method name.
+   * 提取函数名称和完整限定，支持指针与引用返回值。
    */
-  private extractFunctionName(node: TreeSitterNode): string | null {
+  private extractFunctionInfo(node: TreeSitterNode): { name: string; qualifier: string | null } | null {
     const declNode = node.childForFieldName("declarator");
     const funcDecl = declNode ? findFunctionDeclarator(declNode) : null;
     if (!funcDecl) return null;
 
-    const info = extractFuncDeclName(funcDecl);
-    return info ? info.name : null;
+    return extractFuncDeclName(funcDecl);
   }
 
   /**
