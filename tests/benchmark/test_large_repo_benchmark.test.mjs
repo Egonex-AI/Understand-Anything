@@ -13,12 +13,18 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { afterEach, describe, expect, it } from 'vitest';
-
 import * as benchmark from '../../scripts/lib/large-repo-benchmark.mjs';
+
+// Synchronous CLI probes can make this file exceed Vitest's RPC timeout on
+// Windows. Let the worker receive progress acknowledgements between cases.
+afterEach(async () => {
+  await new Promise(resolve => setImmediate(resolve));
+});
 
 const { CliUsageError, parseArgs } = benchmark;
 
@@ -474,6 +480,16 @@ describe('structure output summaries', () => {
       { path: 'src/c.ts' },
     ],
   };
+
+  it('accounts for explicit parser failures without treating them as completed results', () => {
+    const summary = benchmark.summarizeStructureOutput(batch, {
+      scriptCompleted: true, analysisStatus: 'partial', filesAnalyzed: 1,
+      filesSkipped: ['src/c.ts'], results: [{ path: 'src/a.ts' }],
+      failures: [{ stage: 'structure', filePath: 'src/b.ts', message: 'Parser failed' }],
+      analysisOutcomes: { structure: { succeeded: 1, failed: 1 }, callGraph: { succeeded: 1, failed: 1, skipped: 0 } },
+    });
+    expect(summary).toMatchObject({ complete: false, malformed: false, filesAnalyzed: 1, filesSkipped: 1, structureFailed: 1, accountedExpectedPaths: 3, missingStructurePaths: 0 });
+  });
 
   it('accepts the exact union of analyzed and skipped paths', () => {
     expect(benchmark.summarizeStructureOutput).toBeTypeOf('function');
@@ -1024,9 +1040,12 @@ describe('path redaction', () => {
 describe('Git metadata probes', () => {
   const cleanup = [];
 
-  afterEach(() => {
+  afterEach(async () => {
     for (const path of cleanup.splice(0)) {
-      rmSync(path, { recursive: true, force: true });
+      // Git-for-Windows can briefly retain its cwd after ENOBUFS termination.
+      // Async cleanup lets pending process/pipe events drain between retries;
+      // synchronous backoff can retain the lock throughout its retry window.
+      await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -1280,12 +1299,13 @@ describe('large repository benchmark CLI', () => {
           keepArtifacts: false,
         },
         {
-          async runStage(name, scriptPath, args, redactionRoots) {
+          async runStage(name, scriptPath, args, redactionRoots, environment) {
             const stage = await benchmark.runNodeStage(
               name,
               scriptPath,
               args,
               redactionRoots,
+              environment,
             );
             if (name === targetStage && stage.status === 'ok') {
               const artifactPath =
@@ -1398,7 +1418,7 @@ describe('large repository benchmark CLI', () => {
           keepArtifacts: false,
         },
         {
-          async runStage(name, scriptPath, args, redactionRoots) {
+          async runStage(name, scriptPath, args, redactionRoots, environment) {
             stagesStarted.push(name);
             if (name !== 'scan') {
               throw new Error('nested scan corruption reached a later stage');
@@ -1408,6 +1428,7 @@ describe('large repository benchmark CLI', () => {
               scriptPath,
               args,
               redactionRoots,
+              environment,
             );
             expect(stage.status).toBe('ok');
             const artifactPath = args[1];
@@ -2035,7 +2056,7 @@ describe('large repository benchmark CLI', () => {
     expect(report.integrity.structureCoverage).toBe(1);
   }, 70_000);
 
-  it('degrades for an accounted skip and uses the scan content digest', async () => {
+  it('fails when a scanned source file disappears before extraction', async () => {
     const { root, subject } = makeSubject();
     cleanup.push(root);
     const reportPath = join(root, 'reports', 'degraded.json');
@@ -2059,18 +2080,11 @@ describe('large repository benchmark CLI', () => {
     );
 
     expect(removedAtStructure).toBe(true);
-    expect(result.exitCode).toBe(0);
-    expect(result.report.status).toBe('degraded');
+    expect(result.exitCode).toBe(1);
+    expect(result.report.status).toBe('failed');
     expectValidReport(result.report);
-    expect(result.report.integrity).toMatchObject({
-      structureCoverage: 1,
-      filesSkipped: 1,
-      failedBatches: 0,
-      missingStructurePaths: 0,
-      duplicateStructurePaths: 0,
-      unexpectedStructurePaths: 0,
-      malformedStructureBatches: 0,
-    });
+    expect(result.report.integrity.failedBatches).toBeGreaterThan(0);
+    expect(result.report.integrity.filesSkipped).toBe(0);
     expect(result.report.determinism.inputDigest).toBe(scan.contentDigest);
   }, 70_000);
 

@@ -76,12 +76,21 @@ export interface GraphEdge {
   weight: number; // 0-1
 }
 
+// A human-readable name for a group of nodes inside a layer. The dashboard
+// matches it to the container it derives (by member overlap, not by id), so
+// the name survives small changes in the derived grouping.
+export interface ContainerLabel {
+  name: string;
+  nodeIds: string[];
+}
+
 // Layer (logical grouping)
 export interface Layer {
   id: string;
   name: string;
   description: string;
   nodeIds: string[];
+  containerLabels?: ContainerLabel[];
 }
 
 // TourStep (for learn mode)
@@ -91,6 +100,29 @@ export interface TourStep {
   description: string;
   nodeIds: string[];
   languageLesson?: string;
+}
+
+// One explained segment of a source file. When the file is a tour stop,
+// `tourOrder` links the section back to the TourStep with that order.
+export interface CodeLessonSection {
+  title: string;
+  lineRange: [number, number];
+  explanation: string;
+  tourOrder?: number;
+}
+
+// Per-file learning explanation served from the project data directory
+// (`.ua/code-lessons.json`) alongside the knowledge graph.
+export interface CodeLessonFile {
+  overview: string;
+  sections: CodeLessonSection[];
+}
+
+// Root document of code-lessons.json, keyed by graph-relative file path.
+export interface CodeLessons {
+  version: number;
+  generatedAt: string;
+  files: Record<string, CodeLessonFile>;
 }
 
 // ProjectMeta
@@ -104,6 +136,28 @@ export interface ProjectMeta {
 }
 
 // Root KnowledgeGraph
+export interface AnalysisFailure {
+  stage: "file-analysis" | "structure" | "call-graph" | "architecture" | "tour" | "review";
+  filePath?: string;
+  message: string;
+}
+
+export interface AnalysisReport {
+  version: 1;
+  runId: string;
+  status: "complete" | "partial";
+  expectedFiles: string[];
+  completedFiles: string[];
+  failures: AnalysisFailure[];
+  recovery?: Array<{
+    filePath: string;
+    sourceCommit: string;
+    dependentFiles?: string[];
+    nodes: Array<Pick<GraphNode, "id" | "type" | "name" | "filePath" | "lineRange">>;
+    edges: Array<Pick<GraphEdge, "source" | "target" | "type">>;
+  }>;
+}
+
 export interface KnowledgeGraph {
   version: string;
   kind?: "codebase" | "knowledge" | "design";
@@ -112,6 +166,7 @@ export interface KnowledgeGraph {
   edges: GraphEdge[];
   layers: Layer[];
   tour: TourStep[];
+  analysis?: AnalysisReport;
 }
 
 // Theme configuration (for dashboard customization)
@@ -183,7 +238,15 @@ export interface ReferenceResolution {
 
 // Plugin interfaces
 export interface StructuralAnalysis {
-  functions: Array<{ name: string; lineRange: [number, number]; params: string[]; returnType?: string }>;
+  functions: Array<{
+    name: string;
+    lineRange: [number, number];
+    params: string[];
+    returnType?: string;
+    /** Declaring type/scope; empty means free function, null means unresolved.
+     * Omitted by extractors that only represent methods in classes[].methods. */
+    owner?: string | null;
+  }>;
   classes: Array<{ name: string; lineRange: [number, number]; methods: string[]; properties: string[] }>;
   imports: Array<{ source: string; specifiers: string[]; lineNumber: number }>;
   exports: Array<{ name: string; lineNumber: number; isDefault?: boolean }>;
@@ -210,6 +273,7 @@ export interface CallGraphEntry {
 
 export interface AnalyzerPlugin {
   name: string;
+  supportsFile?: (filePath: string) => boolean;
   languages: string[];
   analyzeFile(filePath: string, content: string): StructuralAnalysis;
   resolveImports?(filePath: string, content: string): ImportResolution[];

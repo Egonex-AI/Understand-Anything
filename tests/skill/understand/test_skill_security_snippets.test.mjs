@@ -44,12 +44,9 @@ describe('skill command hardening', () => {
       'understand-anything-plugin/hooks/auto-update-prompt.md',
     );
 
-    expect(content).toMatch(
-      /Before filtering by extension, remove every path under the selected `\$UA_DIR`/,
-    );
-    expect(content).toMatch(
-      /If no paths remain after removing `\$UA_DIR`[\s\S]*without writing `meta\.json`/,
-    );
+    expect(content).toContain('generated-artifact-only');
+    expect(content).toContain('intentionally advances nothing for generated-only commits');
+    expect(content).toContain('Never update `meta.json` for a generated-artifact-only commit');
   });
 
   it('quotes dashboard cd targets and GRAPH_DIR assignment', () => {
@@ -68,7 +65,7 @@ describe('skill command hardening', () => {
     expect(content).toMatch(/cd "\$PLUGIN_ROOT" && pnpm --filter @understand-anything\/core build/);
     expect(content).toMatch(/cd "\$DASHBOARD_DIR" && GRAPH_DIR="\$PROJECT_DIR" npx vite/);
     // Fast path: the viewer URL is version-pinned and both npx arguments are quoted.
-    expect(content).toMatch(/VIEWER_URL="https:\/\/github\.com\/Egonex-AI\/Understand-Anything\/releases\/download\/v\$\{PLUGIN_VERSION\}\/understand-anything-viewer\.tgz"/);
+    expect(content).toMatch(/VIEWER_URL="https:\/\/github\.com\/KnowifyLab\/Understand-Anything\/releases\/download\/v\$\{PLUGIN_VERSION\}\/understand-anything-viewer\.tgz"/);
     expect(content).toMatch(/npx --yes "\$VIEWER_URL" "\$PROJECT_DIR"/);
   });
 
