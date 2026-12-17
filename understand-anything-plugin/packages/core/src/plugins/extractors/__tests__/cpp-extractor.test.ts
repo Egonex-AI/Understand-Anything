@@ -31,6 +31,10 @@ function parse(code: string) {
 describe("CppExtractor", () => {
   const extractor = new CppExtractor();
 
+  it("has correct languageIds", () => {
+    expect(extractor.languageIds).toEqual(["cpp", "c"]);
+  });
+
   it("traverses combined linkage, template and conditional member wrappers", () => {
     const { tree, parser, root } = parse(`#ifndef LIB_H
 #define LIB_H
@@ -55,10 +59,6 @@ template<class T> struct Box {
     expect(result.imports.map(entry => entry.source)).toEqual(["other.h"]);
     tree.delete();
     parser.delete();
-  });
-
-  it("has correct languageIds", () => {
-    expect(extractor.languageIds).toEqual(["cpp", "c"]);
   });
 
   // ---- Functions ----
