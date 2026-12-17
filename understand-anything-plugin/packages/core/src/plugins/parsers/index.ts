@@ -10,6 +10,7 @@ export { ProtobufParser } from "./protobuf-parser.js";
 export { TerraformParser } from "./terraform-parser.js";
 export { MakefileParser } from "./makefile-parser.js";
 export { ShellParser } from "./shell-parser.js";
+export { initializeBlockGrammars } from "./block-grammars.js";
 
 import type { PluginRegistry } from "../registry.js";
 import { MarkdownParser } from "./markdown-parser.js";
@@ -27,7 +28,7 @@ import { ShellParser } from "./shell-parser.js";
 import { initializeBlockGrammars } from "./block-grammars.js";
 
 /**
- * Register all built-in non-code parsers with a PluginRegistry.
+ * 初始化语法库并注册全部非代码解析器；调用者必须等待完成。
  */
 export async function registerAllParsers(registry: PluginRegistry): Promise<void> {
   await initializeBlockGrammars();
