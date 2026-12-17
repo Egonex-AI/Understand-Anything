@@ -157,6 +157,8 @@ pnpm --filter @understand-anything/core test --watch
 
 Run both commands for the complete test coverage used by CI. The root Vitest config covers `tests/skill/`, plugin source, and dashboard tests; it excludes the core package. The skill package's own `test` script only prints a reminder to run `pnpm test` from the repository root.
 
+All Vitest entry points share a 30-second timeout for test cases and lifecycle hooks through `understand-anything-plugin/vitest.shared.ts`. Tests inherit these defaults; benchmark cases that need additional time declare a longer timeout explicitly.
+
 ## 📚 Code Style Guidelines
 
 ### TypeScript
