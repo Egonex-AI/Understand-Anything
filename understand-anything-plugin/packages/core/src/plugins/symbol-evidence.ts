@@ -273,10 +273,9 @@ export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis,
     if (fn.owner === undefined && !matchedFunctions.has(index)) functions.push({ name: fn.name, scope: UNKNOWN_SCOPE, lineRange: fn.lineRange });
   }
   for (const fn of [...structure.functions.filter(fn => fn.owner !== undefined).map(fn => ({ ...fn, scope: namedScope(fn.owner ?? null) })), ...functions]) {
-    // The C++ extractor can leave nested qualification in the function name
-    // (N::A::run -> owner N, name A::run). That decomposition cannot prove
-    // an inline A.run disappeared when its definition moved out of class.
-    if (language === "cpp" && fn.name.includes("::")) coverage.gaps.push({ kind: "callable", scope: UNKNOWN_SCOPE,
+    // C++ 命名空间与类的完整限定尚未统一到内联方法的符号身份。
+    const compoundCppScope = fn.scope.kind === "class" && fn.scope.name.includes("::");
+    if (language === "cpp" && (fn.name.includes("::") || compoundCppScope)) coverage.gaps.push({ kind: "callable", scope: UNKNOWN_SCOPE,
       name: fn.name.split("::").at(-1) ?? null, lineRange: fn.lineRange,
       reason: "Unverified compound C++ qualification" });
     if (fn.scope.kind === "unknown") coverage.gaps.push({ kind: "callable", scope: UNKNOWN_SCOPE, name: fn.name,

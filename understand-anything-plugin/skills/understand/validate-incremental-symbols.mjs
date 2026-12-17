@@ -279,7 +279,7 @@ export function compareFileSymbols(previous, current, baseEvidence, headEvidence
       entry.reason = 'Strict parser lacks valid scoped symbol evidence; rebuild the core package';
     } else if (!old || baseEvidence?.status !== 'succeeded' || headEvidence?.status !== 'succeeded') {
       entry.reason = 'Old symbol cannot be mapped uniquely, or source parsing is unavailable/failed';
-    } else if (baseEvidence.language === 'cpp' && old.name.includes('::')) {
+    } else if (baseEvidence.language === 'cpp' && (old.name.includes('::') || old.owner?.includes('::'))) {
       entry.reason = 'Compound C++ qualification does not establish a verified receiver identity';
     } else if (unstableSpelling(old)) {
       entry.reason = 'Old source spelling does not establish a stable name or owner';
