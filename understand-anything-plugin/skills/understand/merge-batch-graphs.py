@@ -1,25 +1,7 @@
-#!/usr/bin/env python3
-"""
-merge-batch-graphs.py — Merge and normalize batch analysis results.
-
-Combines batch-*.json files from the intermediate directory into a single
-assembled graph with normalized IDs, complexity values, and cleaned edges.
-
-Called at the end of Phase 2 of /understand. Phase 3 (ASSEMBLE REVIEW)
-then reviews the output for semantic issues the script cannot catch.
-
-Usage:
-    python merge-batch-graphs.py <project-root>
-
-Input/output live under the project's data dir (`.ua/`, or legacy
-`.understand-anything/` when that directory already exists):
-    Input:  <ua-dir>/intermediate/batch-*.json
-    Output: <ua-dir>/intermediate/assembled-graph.json
-"""
-
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -53,6 +35,11 @@ VALID_NODE_PREFIXES = {
 _PROJECT_PREFIX_RE = re.compile(
     r"^[^:]+:(" + "|".join(re.escape(p) for p in VALID_NODE_PREFIXES) + r"):(.+)$"
 )
+
+# project-scanner 的 fileCategory 只有在 filePath 证据吻合时才能移除。
+FILE_CATEGORIES = {
+    "code", "config", "docs", "doc", "infra", "data", "script", "markup",
+}
 
 # node.type → canonical ID prefix
 TYPE_TO_PREFIX: dict[str, str] = {
@@ -93,6 +80,12 @@ COMPLEXITY_MAP: dict[str, str] = {
 
 VALID_COMPLEXITY = {"simple", "moderate", "complex"}
 
+# 与 full-analysis-contract.mjs 的整文件身份契约一致。
+CANONICAL_WHOLE_FILE_NODE_TYPES = frozenset({
+    "file", "config", "document", "service", "pipeline", "schema", "resource",
+    "table", "endpoint",
+})
+
 
 # ── tested_by linker configuration ────────────────────────────────────────
 
@@ -117,24 +110,45 @@ _TEST_NAME_PATTERNS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ".kt": ((), ("Test", "Tests")),
     ".scala": ((), ("Spec", "Suite", "Test", "Tests")),
     ".cs": ((), ("Test", "Tests")),
+    ".swift": ((), ("Tests", "Test", "Spec")),
+    ".rs": (("test_",), ("_test", "_tests")),
+    ".rb": (("test_",), ("_test", "_spec")),
+    ".php": ((), ("Test",)),
     ".c": (("test_",), ("_test",)),
     ".cpp": (("test_",), ("_test",)),
     ".cc": (("test_",), ("_test",)),
 }
 
+# These language configs treat every source file below `tests/` as part of a
+# test target, even when the basename itself has no test marker.  JS/TS is
+# intentionally absent: files such as `__tests__/helpers.ts` remain helpers.
+_TEST_DIRECTORY_EXTENSIONS: frozenset[str] = frozenset({".swift", ".rs", ".php"})
+
+_EXACT_TEST_STEMS: dict[str, frozenset[str]] = {
+    ".rb": frozenset({"spec_helper"}),
+    # Rust's out-of-line unit-test module: `#[cfg(test)] mod tests;`.
+    ".rs": frozenset({"tests"}),
+}
+
 
 # Mirrors packages/core/src/schema.ts so the dashboard validator has nothing
 # left to auto-correct for the `direction` field on merged graphs.
-_DIRECTION_ALIASES: dict[str, str] = {"both": "bidirectional", "mutual": "bidirectional"}
+_DIRECTION_ALIASES: dict[str, str] = {
+    "to": "forward", "outbound": "forward",
+    "from": "backward", "inbound": "backward",
+    "both": "bidirectional", "mutual": "bidirectional",
+}
 _VALID_DIRECTIONS: frozenset[str] = frozenset({"forward", "backward", "bidirectional"})
 
 
 def normalize_direction(value: Any) -> str:
     """Canonicalize an edge `direction` value to one of the schema enum members."""
-    candidate = value.lower() if isinstance(value, str) else ""
+    if not isinstance(value, str) or not value:
+        return "forward"
+    candidate = value.lower()
     candidate = _DIRECTION_ALIASES.get(candidate, candidate)
     if candidate not in _VALID_DIRECTIONS:
-        return "forward"
+        raise ValueError(f"Invalid edge direction: {value!r}")
     return candidate
 
 
@@ -155,7 +169,7 @@ def parse_batch_filename(name: str) -> tuple[int, int | None] | None:
     if name == "batch-existing.json":
         return (-1, None)
 
-    match = re.match(r"batch-(\d+)(?:-part-(\d+))?\.json", name)
+    match = re.fullmatch(r"batch-(\d+)(?:-part-(\d+))?\.json", name)
     if match is None:
         return None
     return (int(match.group(1)), int(match.group(2)) if match.group(2) else None)
@@ -168,6 +182,16 @@ def batch_sort_key(path: Path) -> tuple[int, int, str]:
 
     batch_index, part_number = parsed
     return (batch_index, part_number or 0, path.name)
+
+
+def batch_file_has_content(path: Path) -> bool:
+    # 读取、编码、JSON 或结构错误必须立即失败，只有明确的空图可以忽略。
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name}: batch output must be an object")
+    if not isinstance(data.get("nodes"), list) or not isinstance(data.get("edges"), list):
+        raise ValueError(f"{path.name}: nodes and edges must be arrays")
+    return data != {"nodes": [], "edges": []}
 
 
 # ── Batch loading ─────────────────────────────────────────────────────────
@@ -219,22 +243,42 @@ def classify_id_fix(original: str, corrected: str) -> str:
 def normalize_node_id(node_id: str, node: dict[str, Any]) -> str:
     """Normalize a node ID, returning the corrected version."""
     nid = node_id
+    node_type = node.get("type", "file")
+    correct_prefix = TYPE_TO_PREFIX.get(node_type, "file")
+    file_path = node.get("filePath")
 
-    # Strip double prefix: "file:file:src/foo.ts" → "file:src/foo.ts"
-    for prefix in VALID_NODE_PREFIXES:
-        double = f"{prefix}:{prefix}:"
-        if nid.startswith(double):
-            nid = nid[len(prefix) + 1:]
-            break
+    while True:
+        head, separator, body = nid.partition(":")
+        if isinstance(file_path, str) and file_path:
+            # 完整路径优先，保护真实文件名中的冒号和 category 目录名称。
+            if node_type in CANONICAL_WHOLE_FILE_NODE_TYPES:
+                if node_type in ("table", "endpoint") and head == node_type and body.startswith(f"{file_path}:"):
+                    return nid
+                if nid == file_path or (head in VALID_NODE_PREFIXES and body == file_path):
+                    return f"{correct_prefix}:{file_path}"
+                if head in FILE_CATEGORIES and body == file_path:
+                    return f"{correct_prefix}:{file_path}"
+                category, category_separator, remainder = body.partition(":")
+                if (
+                    head in VALID_NODE_PREFIXES
+                    and category_separator
+                    and category in FILE_CATEGORIES
+                    and remainder == file_path
+                ):
+                    return f"{correct_prefix}:{file_path}"
+            elif node_type in ("function", "func", "class"):
+                if head in ("function", "func", "class") and body.startswith(f"{file_path}:"):
+                    return f"{correct_prefix}:{body}"
 
-    # Strip project-name prefix: "my-project:file:src/foo.ts" → "file:src/foo.ts"
-    # Pattern: <word>:<valid-prefix>:<path>
-    match = _PROJECT_PREFIX_RE.match(nid)
-    if match:
-        # Only strip if the first segment is NOT a valid prefix itself
-        first_seg = nid.split(":")[0]
-        if first_seg not in VALID_NODE_PREFIXES:
+        # 每轮缩短一个已知包装，直到稳定，保证重复归一化不会继续改变身份。
+        if separator and head in VALID_NODE_PREFIXES and body.startswith(f"{head}:"):
+            nid = body
+            continue
+        match = _PROJECT_PREFIX_RE.match(nid)
+        if match and head not in VALID_NODE_PREFIXES:
             nid = f"{match.group(1)}:{match.group(2)}"
+            continue
+        break
 
     # Canonicalize legacy prefix: func: → function:
     if nid.startswith("func:") and not nid.startswith("function:"):
@@ -326,18 +370,28 @@ def _basename(path: str) -> str:
 
 
 def is_test_path(path: str) -> bool:
-    """Return True if `path` looks like a test file by basename convention.
+    """Return True if `path` looks like a test file by language convention.
 
-    Files inside `tests/`, `__tests__/`, `test/`, or `spec/` directories that
-    do NOT carry a recognized test extension are treated as helpers/fixtures
-    and classified as non-test (so `__tests__/helpers.ts` is not a test).
+    Most languages use basename markers. Swift, Rust, and PHP additionally
+    make `tests/` a test-source root. JS/TS files still require `.test` or
+    `.spec`, so `__tests__/helpers.ts` remains a non-test helper.
     """
     stem, ext = os.path.splitext(_basename(path))
+    ext = ext.lower()
 
     # JS/TS family: the test marker is an infix on the stem (foo.test.ts has
     # stem "foo.test", ext ".ts"), not a prefix/suffix on the stem itself.
     if ext in _JS_TS_TEST_EXTS:
         return stem.endswith(".test") or stem.endswith(".spec")
+
+    if ext in _TEST_DIRECTORY_EXTENSIONS and any(
+        segment.lower() == "tests" for segment in _path_segments(path)[:-1]
+    ):
+        return True
+
+    exact_stems = _EXACT_TEST_STEMS.get(ext)
+    if exact_stems is not None and stem in exact_stems:
+        return True
 
     patterns = _TEST_NAME_PATTERNS.get(ext)
     if patterns is None:
@@ -551,6 +605,31 @@ def production_candidates(test_path: str) -> list[str]:
                                 _join(mirror_dir, f"{base_stem}.cs"),
                             )
                 break
+
+    # ── Rust ──────────────────────────────────────────────────────────
+    # In-crate unit-test modules sit next to the file that declares them:
+    # `foo/tests.rs` from `foo/mod.rs` or `foo.rs` (`#[cfg(test)] mod tests;`),
+    # or from `lib.rs`/`main.rs` at a crate root; `bar_tests.rs` from `bar.rs`
+    # (`#[path = "bar_tests.rs"] mod tests;`). Integration tests under `tests/`
+    # exercise the crate's public API, not one file, so they get no candidate.
+    elif ext == ".rs" and not any(seg.lower() == "tests" for seg in dir_segs):
+        if stem == "tests":
+            module = dir_segs[-1] if dir_segs else ""
+            _add_unique(candidates, _join(dir_path, "mod.rs"))
+            if module:
+                _add_unique(candidates, _join("/".join(dir_segs[:-1]), f"{module}.rs"))
+            _add_unique(candidates, _join(dir_path, "lib.rs"))
+            _add_unique(candidates, _join(dir_path, "main.rs"))
+        else:
+            base_stem = None
+            if stem.startswith("test_"):
+                base_stem = stem[len("test_"):]
+            for suffix in ("_tests", "_test"):
+                if base_stem is None and stem.endswith(suffix):
+                    base_stem = stem[: -len(suffix)]
+            if base_stem:
+                _add_unique(candidates, _join(dir_path, f"{base_stem}.rs"))
+                _add_unique(candidates, _join(dir_path, f"{base_stem}/mod.rs"))
 
     # ── C/C++ ─────────────────────────────────────────────────────────
     elif ext in {".c", ".cpp", ".cc"}:
@@ -781,7 +860,12 @@ def link_tests(
 
 # ── Main merge + normalize ────────────────────────────────────────────────
 
-def merge_and_normalize(batches: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
+def merge_and_normalize(
+    batches: list[dict[str, Any]],
+    *,
+    current_edge_ids: set[int] | None = None,
+    dangling_candidates: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
     """Merge batch results and normalize. Returns (assembled_graph, report_lines)."""
 
     # ── Pattern counters for "Fixed" report ──────────────────────────
@@ -797,6 +881,10 @@ def merge_and_normalize(batches: list[dict[str, Any]]) -> tuple[dict[str, Any], 
     for batch in batches:
         all_nodes.extend(batch.get("nodes", []))
         all_edges.extend(batch.get("edges", []))
+
+    # 先验证所有方向，避免非法关系在 tested_by 或悬空边清理中被隐藏。
+    for edge in all_edges:
+        edge["direction"] = normalize_direction(edge.get("direction"))
 
     total_input_nodes = len(all_nodes)
     total_input_edges = len(all_edges)
@@ -862,26 +950,67 @@ def merge_and_normalize(batches: list[dict[str, Any]]) -> tuple[dict[str, Any], 
             duplicate_count += 1
         nodes_by_id[nid] = node
 
-    # ── Step 5b: Deterministic tested_by linker ──────────────────────
-    # See module-level "Deterministic tested_by linker" section above.
+    node_ids = set(nodes_by_id.keys())
+    # 仅凭完整 filePath 和整文件类型修复前缀，不推断符号或领域实体身份。
+    ids_by_path: dict[str, list[str]] = {}
+    for nid, node in nodes_by_id.items():
+        node_type = node.get("type")
+        file_path = node.get("filePath")
+        if (
+            node_type in CANONICAL_WHOLE_FILE_NODE_TYPES
+            and isinstance(file_path, str)
+            and file_path
+            and nid == f"{node_type}:{file_path}"
+        ):
+            ids_by_path.setdefault(file_path, []).append(nid)
+
+    def resolve_prefix(nid: str) -> str | None:
+        if nid in node_ids:
+            return nid
+        prefix, separator, file_path = nid.partition(":")
+        if not separator or prefix not in CANONICAL_WHOLE_FILE_NODE_TYPES:
+            return None
+        candidates = ids_by_path.get(file_path, [])
+        return candidates[0] if len(candidates) == 1 else None
+
+    prefix_resolved = 0
+    for edge in all_edges:
+        for endpoint in ("source", "target"):
+            original = edge.get(endpoint, "")
+            resolved = resolve_prefix(original)
+            if resolved is not None and resolved != original:
+                edge[endpoint] = resolved
+                prefix_resolved += 1
+
+    # 先解析跨批次身份，再验证测试关系，避免有效测试边提前被删除。
     tested_by_added, tested_by_dropped, tested_by_tagged, tested_by_swapped = link_tests(
         nodes_by_id, all_edges
     )
 
     # ── Step 6: Deduplicate edges, drop dangling ─────────────────────
-    node_ids = set(nodes_by_id.keys())
     # Direction is part of the dedup key so a `forward` edge does not silently
     # overwrite a `bidirectional` one (or vice versa); they're different
     # semantic relationships that the dashboard renders distinctly.
     edges_by_key: dict[tuple[str, str, str, str], dict] = {}
+    dangling_by_key: dict[tuple[str, str, str, str], dict] = {}
     for edge in all_edges:
         src = edge.get("source", "")
         tgt = edge.get("target", "")
         etype = edge.get("type", "")
         direction = normalize_direction(edge.get("direction"))
         edge["direction"] = direction
-
+        key = (src, tgt, etype, direction)
         if src not in node_ids or tgt not in node_ids:
+            # Preserve normalized CURRENT analyzer evidence before unresolved
+            # endpoints are discarded. Never collect edges from batch-existing.
+            if (
+                dangling_candidates is not None
+                and current_edge_ids is not None
+                and id(edge) in current_edge_ids
+            ):
+                previous = dangling_by_key.get(key)
+                if previous is None or _num(edge.get("weight", 0)) > _num(previous.get("weight", 0)):
+                    dangling_by_key[key] = dict(edge)
             missing = []
             if src not in node_ids:
                 missing.append(f"source '{src}'")
@@ -890,10 +1019,12 @@ def merge_and_normalize(batches: list[dict[str, Any]]) -> tuple[dict[str, Any], 
             unfixable.append(f"Edge {src} → {tgt} ({etype}): dropped, missing {', '.join(missing)}")
             continue
 
-        key = (src, tgt, etype, direction)
         existing = edges_by_key.get(key)
         if existing is None or _num(edge.get("weight", 0)) > _num(existing.get("weight", 0)):
             edges_by_key[key] = edge
+
+    if dangling_candidates is not None:
+        dangling_candidates.extend(dangling_by_key.values())
 
     # ── Build report ─────────────────────────────────────────────────
     report: list[str] = []
@@ -909,6 +1040,8 @@ def merge_and_normalize(batches: list[dict[str, Any]]) -> tuple[dict[str, Any], 
             fixed_lines.append(f"  {count:>4} × complexity {pattern}")
     if edges_rewritten:
         fixed_lines.append(f"  {edges_rewritten:>4} × edge references rewritten after ID normalization")
+    if prefix_resolved:
+        fixed_lines.append(f"  {prefix_resolved:>4} × edge endpoints resolved to correct node-type prefix")
     if duplicate_count:
         fixed_lines.append(f"  {duplicate_count:>4} × duplicate node IDs removed (kept last)")
     if tested_by_swapped:
@@ -922,6 +1055,7 @@ def merge_and_normalize(batches: list[dict[str, Any]]) -> tuple[dict[str, Any], 
             sum(id_fix_patterns.values())
             + sum(complexity_fix_patterns.values())
             + edges_rewritten
+            + prefix_resolved
             + duplicate_count
             + tested_by_swapped
             + tested_by_dropped
@@ -970,19 +1104,61 @@ def merge_and_normalize(batches: list[dict[str, Any]]) -> tuple[dict[str, Any], 
 
 # ── Imports-edge recovery from importMap ──────────────────────────────────
 
+WHOLE_FILE_NODE_TYPES: frozenset[str] = frozenset(
+    {"file", "config", "document", "service", "pipeline", "schema", "resource"}
+)
+
+
+def build_whole_file_node_index(
+    nodes: list[dict[str, Any]],
+) -> tuple[dict[str, str], list[str]]:
+    """Map each filePath to its canonical whole-file node id.
+
+    Only exact ``<type>:<filePath>`` IDs qualify. This intentionally excludes
+    child constructs such as tables and endpoints, even when they carry the
+    same ``filePath``. If an analyzer emitted more than one whole-file node for
+    a path, ``file:`` wins; otherwise the first stable graph occurrence wins.
+    """
+    index: dict[str, str] = {}
+    selected_types: dict[str, str] = {}
+    warnings: list[str] = []
+
+    for node in nodes:
+        node_type = node.get("type")
+        file_path = node.get("filePath")
+        node_id = node.get("id")
+        if (
+            node_type not in WHOLE_FILE_NODE_TYPES
+            or not isinstance(file_path, str)
+            or not file_path
+            or node_id != f"{node_type}:{file_path}"
+        ):
+            continue
+
+        existing_id = index.get(file_path)
+        if existing_id is None:
+            index[file_path] = node_id
+            selected_types[file_path] = node_type
+            continue
+
+        existing_type = selected_types[file_path]
+        if node_type == "file" and existing_type != "file":
+            index[file_path] = node_id
+            selected_types[file_path] = node_type
+            selected = node_id
+        else:
+            selected = existing_id
+        warnings.append(
+            f"  Warning: multiple whole-file nodes for {file_path}; selected {selected}"
+        )
+
+    return index, warnings
+
 def recover_imports_from_scan(
     assembled: dict[str, Any],
     scan_result_path: Path,
 ) -> tuple[int, list[str]]:
-    """Re-emit any `imports` edges that exist in `scan-result.json#importMap`
-    but never made it into a batch's output. The project-scanner's importMap
-    is the deterministic source of truth for resolved internal imports;
-    file-analyzer agents are expected to transcribe those into edges 1:1
-    but in practice drop ~25% of them on real projects (orchestrator-side
-    batch construction loses entries, agent-side enumeration drops more).
-
-    Returns (recovered_count, report_lines).
-    """
+    """根据 importMap 生成全部项目内部导入关系，保留已有关系的元数据。"""
     if not scan_result_path.is_file():
         return 0, [f"  importMap recovery skipped — {scan_result_path.name} not found"]
 
@@ -995,11 +1171,9 @@ def recover_imports_from_scan(
     if not isinstance(import_map, dict):
         return 0, [f"  importMap recovery skipped — no importMap field in {scan_result_path.name}"]
 
-    # Build the set of file: node ids actually present in the assembled graph.
-    file_node_ids: set[str] = set()
-    for node in assembled["nodes"]:
-        if node.get("type") == "file":
-            file_node_ids.add(node.get("id", ""))
+    file_path_to_node_id, conflict_warnings = build_whole_file_node_index(
+        assembled["nodes"]
+    )
 
     # Build the set of (source, target) imports edges already present.
     existing: set[tuple[str, str]] = set()
@@ -1013,16 +1187,16 @@ def recover_imports_from_scan(
     for src_path, targets in import_map.items():
         if not isinstance(targets, list):
             continue
-        src_id = f"file:{src_path}"
-        if src_id not in file_node_ids:
+        src_id = file_path_to_node_id.get(src_path)
+        if src_id is None:
             if targets:
                 skipped_no_src_node += 1
             continue
         for tgt_path in targets:
             if not isinstance(tgt_path, str) or not tgt_path:
                 continue
-            tgt_id = f"file:{tgt_path}"
-            if tgt_id not in file_node_ids:
+            tgt_id = file_path_to_node_id.get(tgt_path)
+            if tgt_id is None:
                 skipped_no_tgt_node += 1
                 continue
             if src_id == tgt_id:
@@ -1040,7 +1214,7 @@ def recover_imports_from_scan(
             existing.add((src_id, tgt_id))
             recovered += 1
 
-    lines: list[str] = []
+    lines: list[str] = list(conflict_warnings)
     lines.append(
         f"  Recovered {recovered} `imports` edges from importMap "
         f"({len(import_map)} entries scanned)"
@@ -1048,12 +1222,12 @@ def recover_imports_from_scan(
     if skipped_no_src_node:
         lines.append(
             f"  Skipped {skipped_no_src_node} importMap source files "
-            f"with no `file:` node in graph"
+            f"with no whole-file node in graph"
         )
     if skipped_no_tgt_node:
         lines.append(
             f"  Skipped {skipped_no_tgt_node} importMap target paths "
-            f"with no `file:` node in graph"
+            f"with no whole-file node in graph"
         )
     return recovered, lines
 
@@ -1067,16 +1241,25 @@ def main() -> None:
 
     project_root = Path(sys.argv[1]).resolve()
     intermediate_dir = resolve_ua_dir(project_root) / "intermediate"
+    plan_path = intermediate_dir / "incremental-plan.json"
+    plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else {}
+    incremental = plan.get("action") in ("PARTIAL_UPDATE", "ARCHITECTURE_UPDATE")
 
     if not intermediate_dir.is_dir():
         print(f"Error: {intermediate_dir} does not exist", file=sys.stderr)
         sys.exit(1)
 
+    full_validator = Path(__file__).resolve().with_name("validate-full-analysis.mjs")
+    if not incremental:
+        subprocess.run(["node", str(full_validator), str(project_root)], check=True)
+
     # Discover batch files, sorted by numeric index (not lexicographic).
     # `batch-existing.json` is the documented incremental baseline and must
     # sort before fresh batches so fresh duplicate nodes/edges win later.
     batch_files = sorted(
-        intermediate_dir.glob("batch-*.json"),
+        (path for path in intermediate_dir.glob("*.json")
+         if path.name.startswith(("batch-", "batches-"))
+         and re.fullmatch(r"batch-\d+\.complete\.json", path.name) is None),
         key=batch_sort_key,
     )
     if not batch_files:
@@ -1087,15 +1270,17 @@ def main() -> None:
     # files from multi-part file-analyzer outputs. Files that don't match the
     # `batch-existing.json` / `batch-<N>.json` / `batch-<N>-part-<K>.json`
     # pattern (e.g. fused `batch-fused-8-13.json`, range `batch-8-13.json`)
-    # would otherwise be silently dropped during load — flag them loudly
-    # instead so the user can fix the file-analyzer agent.
+    # must not be silently dropped when they carry graph content (#641) —
+    # hard-fail so a partial merge never ships.
     from collections import defaultdict as _dd
     by_batch = _dd(list)
     unrecognized_batch_files: list[str] = []
+    unrecognized_by_name: dict[str, Path] = {}
     for f in batch_files:
         parsed = parse_batch_filename(f.name)
         if parsed is None:
             unrecognized_batch_files.append(f.name)
+            unrecognized_by_name[f.name] = f
         else:
             batch_index, part_number = parsed
             by_batch[batch_index].append((f.name, part_number))
@@ -1107,11 +1292,34 @@ def main() -> None:
             if len(unrecognized_batch_files) > 5
             else ""
         )
+        contentful = unrecognized_batch_files if not incremental else [
+            name
+            for name in unrecognized_batch_files
+            if batch_file_has_content(unrecognized_by_name[name])
+        ]
+        if contentful:
+            content_preview = ", ".join(contentful[:5])
+            content_suffix = (
+                f" (+{len(contentful) - 5} more)"
+                if len(contentful) > 5
+                else ""
+            )
+            print(
+                f"Error: merge-batch-graphs: refusing to merge — "
+                f"{len(contentful)} batch file(s) with unrecognized "
+                f"filenames carry graph data or unrecognized fields that would be lost — "
+                f"files: {content_preview}{content_suffix} — fix the "
+                f"file-analyzer agent to use only batch-<N>.json, "
+                f"batch-<N>-part-<K>.json, or batch-existing.json",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         print(
             f"Warning: merge-batch-graphs: {len(unrecognized_batch_files)} "
-            f"batch file(s) with unrecognized filenames will be DROPPED — "
-            f"files: {preview}{suffix} — fix the file-analyzer agent to use "
-            f"only batch-<N>.json or batch-<N>-part-<K>.json patterns",
+            f"empty batch file(s) with unrecognized filenames will be "
+            f"DROPPED — files: {preview}{suffix} — fix the file-analyzer "
+            f"agent to use only batch-<N>.json or batch-<N>-part-<K>.json "
+            f"patterns",
             file=sys.stderr,
         )
 
@@ -1149,6 +1357,7 @@ def main() -> None:
     # merged graph with content the agent labeled incorrectly.
     unrecognized_set = set(unrecognized_batch_files)
     batches: list[dict[str, Any]] = []
+    current_edge_ids: set[int] = set()
     empty_batch_warnings: list[str] = []
     for f in batch_files:
         if f.name in unrecognized_set:
@@ -1156,6 +1365,8 @@ def main() -> None:
         batch = load_batch(f)
         if batch is not None:
             batches.append(batch)
+            if incremental and f.name != "batch-existing.json":
+                current_edge_ids.update(id(edge) for edge in batch.get("edges", []))
             n = len(batch.get("nodes", []))
             e = len(batch.get("edges", []))
             print(f"  {f.name}: {n} nodes, {e} edges", file=sys.stderr)
@@ -1176,7 +1387,11 @@ def main() -> None:
         sys.exit(1)
 
     # Merge and normalize
-    assembled, report = merge_and_normalize(batches)
+    dangling_candidates: list[dict[str, Any]] = []
+    assembled, report = merge_and_normalize(
+        batches, current_edge_ids=current_edge_ids if incremental else None,
+        dangling_candidates=dangling_candidates if incremental else None,
+    )
 
     # Surface missing multi-part files to the phase report (parallel to
     # unrecognized-filename handling below). Stderr lines emitted during
@@ -1203,8 +1418,9 @@ def main() -> None:
         for w in empty_batch_warnings:
             report.append(f"  - {w}")
 
-    # Surface unrecognized-filename drops to the phase report so the
-    # downstream review step sees them, not just stderr.
+    # Surface unrecognized empty-filename stubs to the phase report so the
+    # downstream review step sees them. Non-empty unrecognized files already
+    # hard-failed above (#641).
     if unrecognized_batch_files:
         preview = ", ".join(unrecognized_batch_files[:5])
         suffix = (
@@ -1214,16 +1430,13 @@ def main() -> None:
         )
         report.append("")
         report.append(
-            f"Warning: dropped {len(unrecognized_batch_files)} batch file(s) "
-            f"with unrecognized filenames — files: {preview}{suffix} — "
+            f"Warning: dropped {len(unrecognized_batch_files)} empty batch "
+            f"file(s) with unrecognized filenames — files: {preview}{suffix} — "
             f"fix the file-analyzer agent to use only batch-<N>.json or "
-            f"batch-<N>-part-<K>.json patterns (every node/edge in these "
-            f"files was excluded from the final graph)"
+            f"batch-<N>-part-<K>.json patterns"
         )
 
-    # Recover any imports edges file-analyzer batches dropped despite
-    # `batchImportData` containing them. The project-scanner's importMap
-    # is the deterministic source of truth.
+    # 使用项目扫描阶段的 importMap 生成确定的导入关系。
     scan_result_path = intermediate_dir / "scan-result.json"
     recovered, recovery_report = recover_imports_from_scan(assembled, scan_result_path)
     if recovery_report:
@@ -1239,9 +1452,31 @@ def main() -> None:
     # Write output
     output_path = intermediate_dir / "assembled-graph.json"
     output_path.write_text(json.dumps(assembled, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not incremental:
+        subprocess.run(["node", str(full_validator), str(project_root), str(output_path)], check=True)
 
     size_kb = output_path.stat().st_size / 1024
     print(f"\nWritten to {output_path} ({size_kb:.0f} KB)", file=sys.stderr)
+
+    # The old symbols live outside batch-existing.json, which intentionally
+    # excludes reanalyzed files. Keep failed output as a diagnostic artifact,
+    # but return failure so the orchestrator repairs it before publication.
+    plan_path = intermediate_dir / "incremental-plan.json"
+    if plan_path.exists():
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        if plan.get("action") in ("PARTIAL_UPDATE", "ARCHITECTURE_UPDATE"):
+            candidate_path = intermediate_dir / "incremental-edge-candidates.json"
+            candidate_temp = candidate_path.with_name(f"{candidate_path.name}.tmp-{os.getpid()}")
+            candidate_temp.write_text(json.dumps({
+                "baseCommit": plan["baseCommit"],
+                "headCommit": plan["headCommit"],
+                "edges": dangling_candidates,
+            }, indent=2, ensure_ascii=False), encoding="utf-8")
+            candidate_temp.replace(candidate_path)
+            validator = Path(__file__).resolve().with_name("validate-incremental-symbols.mjs")
+            result = subprocess.run(["node", str(validator), str(project_root)], check=False)
+            if result.returncode != 0:
+                sys.exit(result.returncode)
 
 
 if __name__ == "__main__":
