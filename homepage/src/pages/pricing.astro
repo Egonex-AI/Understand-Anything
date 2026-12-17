@@ -9,26 +9,26 @@ const plans = [
   {
     id: 'free',
     name: 'Free',
-    blurb: 'The open-source plugin, plus public graphs in the cloud.',
+    blurb: 'The open-source plugin, running on your machine.',
     month: '$0',
     year: '$0',
     unit: 'forever',
     unitYear: 'forever',
     note: 'No account needed to run locally',
     cta: { label: 'Install the plugin', href: '/#install', style: 'btn-outline' },
-    features: ['The full Understand Anything plugin', 'Unlimited local analysis with your own model', 'Public graphs with share links', 'Automatic updates from GitHub Actions', 'Hosted MCP for public graphs'],
+    features: ['The full Understand Anything plugin', 'Unlimited local analysis with your own model', 'Local dashboard, guided tours and search'],
   },
   {
     id: 'pro',
     name: 'Pro',
-    blurb: 'Private graphs for individual developers.',
+    blurb: 'Your graphs in the cloud, for individual developers.',
     month: '$5',
     year: '$4',
     unit: 'per month',
     unitYear: 'per month, billed $48 yearly',
     note: 'Billed monthly',
     cta: { label: 'Start Pro', href: '/app/upgrade?plan=pro&interval=month', hrefYear: '/app/upgrade?plan=pro&interval=year', style: 'btn-outline' },
-    features: ['Everything in Free', 'Private graphs', 'Sync graphs across your computers', 'Hosted MCP for private graphs'],
+    features: ['Everything in Free', 'Upload graphs to the cloud', 'Private graphs or public share links', 'Sync graphs across your computers', 'Automatic updates from GitHub Actions', 'Hosted MCP for your agents'],
   },
   {
     id: 'team',
@@ -63,11 +63,12 @@ const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
     group: 'Graphs',
     rows: [
       ['Open-source plugin, runs locally', true, true, true, true],
-      ['Public graphs with share links', true, true, true, true],
+      ['Upload graphs to the cloud', false, true, true, true],
+      ['Public share links', false, true, true, true],
       ['Private graphs', false, true, true, true],
-      ['Version history', '20 versions', '20 versions', '20 versions', 'Custom'],
-      ['Automatic updates from GitHub Actions', true, true, true, true],
-      ['Hosted MCP for agents', 'Public graphs', true, true, true],
+      ['Version history', false, '20 versions', '20 versions', 'Custom'],
+      ['Automatic updates from GitHub Actions', false, true, true, true],
+      ['Hosted MCP for agents', false, true, true, true],
     ],
   },
   {
@@ -94,7 +95,7 @@ const table: { group: string; rows: [string, Cell, Cell, Cell, Cell][] }[] = [
 ];
 
 const faqs = [
-  { q: 'Do I need the cloud to use Understand Anything?', a: 'No. The plugin is free, open source and runs entirely on your machine. The cloud adds private sharing, team workspaces, hosted MCP and automatic updates.' },
+  { q: 'Do I need the cloud to use Understand Anything?', a: 'No. The plugin is free, open source and runs entirely on your machine. Uploading graphs to the cloud is part of the Pro and Team plans: share links, private and team workspaces, hosted MCP and automatic updates.' },
   { q: 'Who pays for the analysis?', a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions.' },
   { q: 'How are Team seats counted?', a: 'Each member of a team workspace is one seat, and the subscription follows the member count automatically. When someone joins, you pay only for the rest of the current billing period: monthly plans add it to the next invoice, yearly plans charge it when they join. Removing a member credits the unused time toward future invoices.' },
   { q: 'Can I cancel at any time?', a: 'Yes. Manage or cancel from the billing page in your workspace. Your plan stays active until the end of the period you paid for.' },
@@ -102,7 +103,7 @@ const faqs = [
 ];
 ---
 
-<Layout title="Pricing — Understand Anything" description="Free and open source. Pro and Team plans add private graphs, shared workspaces and hosted MCP.">
+<Layout title="Pricing — Understand Anything" description="Free and open source. Pro and Team plans host your graphs in the cloud: share links, private team workspaces and hosted MCP.">
   <Nav active="pricing" />
   <main>
     <section class="head container">
