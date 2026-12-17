@@ -1,117 +1,52 @@
+import { Kind, Lexer, Source, TokenKind, parse, type ASTNode } from "graphql";
 import type { AnalyzerPlugin, StructuralAnalysis, DefinitionInfo, EndpointInfo } from "../../types.js";
-import { findClosingBrace, GRAPHQL_SYNTAX } from "./brace-matcher.js";
 
-/**
- * Parses GraphQL schema files to extract type, input, enum, interface, union, and scalar definitions.
- * Extracts Query, Mutation, and Subscription endpoints as separate endpoint entries.
- * Does not handle schema directives, fragments, or inline union members.
- */
+const DEFINITION_KINDS = new Map<string, string>([
+  [Kind.OBJECT_TYPE_DEFINITION, "type"], [Kind.OBJECT_TYPE_EXTENSION, "type"],
+  [Kind.INPUT_OBJECT_TYPE_DEFINITION, "input"], [Kind.INPUT_OBJECT_TYPE_EXTENSION, "input"],
+  [Kind.INTERFACE_TYPE_DEFINITION, "interface"], [Kind.INTERFACE_TYPE_EXTENSION, "interface"],
+  [Kind.ENUM_TYPE_DEFINITION, "enum"], [Kind.ENUM_TYPE_EXTENSION, "enum"],
+  [Kind.SCALAR_TYPE_DEFINITION, "scalar"], [Kind.SCALAR_TYPE_EXTENSION, "scalar"],
+  [Kind.UNION_TYPE_DEFINITION, "union"], [Kind.UNION_TYPE_EXTENSION, "union"],
+]);
+
+function lineRange(node: ASTNode): [number, number] {
+  return [node.loc!.startToken.line, node.loc!.endToken.line];
+}
+
 export class GraphQLParser implements AnalyzerPlugin {
   name = "graphql-parser";
   languages = ["graphql"];
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
-    const definitions = this.extractDefinitions(content);
-    const endpoints = this.extractEndpoints(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      definitions,
-      endpoints,
-    };
-  }
-
-  private extractDefinitions(content: string): DefinitionInfo[] {
     const definitions: DefinitionInfo[] = [];
-
-    // Match type, input, enum, interface, union, scalar definitions
-    const typeRegex = /^(type|input|enum|interface|union|scalar)\s+(\w+)/gm;
-    let match;
-    while ((match = typeRegex.exec(content)) !== null) {
-      const kind = match[1];
-      const name = match[2];
-      if (name === "Query" || name === "Mutation" || name === "Subscription") continue;
-      const startLine = content.slice(0, match.index).split("\n").length;
-
-      // Extract fields (for type/input/interface/enum)
-      const fields = this.extractFields(content, match.index);
-
-      // Find closing brace. Bodyless definitions (scalar, union) have no brace
-      // on their header line, so only scan when the header actually opens one —
-      // otherwise the scan would run on into the next definition's block.
-      const afterMatch = content.slice(match.index);
-      const headerEnd = afterMatch.indexOf("\n");
-      const header = headerEnd === -1 ? afterMatch : afterMatch.slice(0, headerEnd);
-      const closeBrace = header.includes("{")
-        ? findClosingBrace(afterMatch, GRAPHQL_SYNTAX, "graphql-parser")
-        : -1;
-      const endLine = closeBrace !== -1
-        ? content.slice(0, match.index + closeBrace + 1).split("\n").length
-        : startLine;
-
-      definitions.push({
-        name,
-        kind,
-        lineRange: [startLine, endLine],
-        fields,
-      });
-    }
-
-    return definitions;
-  }
-
-  private extractEndpoints(content: string): EndpointInfo[] {
     const endpoints: EndpointInfo[] = [];
-
-    // Find Query, Mutation, Subscription blocks and extract their fields
-    const blockRegex = /^(type)\s+(Query|Mutation|Subscription)\s*\{/gm;
-    let match;
-    while ((match = blockRegex.exec(content)) !== null) {
-      const method = match[2]; // Query, Mutation, Subscription
-      const startIdx = match.index + match[0].length;
-
-      // Find closing brace
-      const braceIdx = match.index + match[0].lastIndexOf("{");
-      const closeBrace = braceIdx + findClosingBrace(content.slice(braceIdx), GRAPHQL_SYNTAX);
-
-      const blockContent = content.slice(startIdx, closeBrace);
-      const blockLines = blockContent.split("\n");
-      const blockStartLine = content.slice(0, startIdx).split("\n").length;
-
-      for (let j = 0; j < blockLines.length; j++) {
-        const fieldMatch = blockLines[j].trim().match(/^(\w+)/);
-        if (fieldMatch && fieldMatch[1]) {
-          const lineNum = blockStartLine + j;
-          endpoints.push({
-            method,
-            path: fieldMatch[1],
-            lineRange: [lineNum, lineNum],
-          });
+    if (new Lexer(new Source(content)).advance().kind === TokenKind.EOF) {
+      return { functions: [], classes: [], imports: [], exports: [], definitions, endpoints };
+    }
+    const document = parse(content);
+    const roots = document.definitions.some(node => node.kind === Kind.SCHEMA_DEFINITION)
+      ? new Map<string, string>()
+      : new Map([["Query", "Query"], ["Mutation", "Mutation"], ["Subscription", "Subscription"]]);
+    for (const node of document.definitions) {
+      if (node.kind === Kind.SCHEMA_DEFINITION || node.kind === Kind.SCHEMA_EXTENSION) {
+        for (const operation of node.operationTypes ?? []) {
+          roots.set(operation.type.name.value, operation.operation[0].toUpperCase() + operation.operation.slice(1));
         }
       }
     }
-
-    return endpoints;
-  }
-
-  private extractFields(content: string, startIdx: number): string[] {
-    const fields: string[] = [];
-    const afterType = content.slice(startIdx);
-    const openBrace = afterType.indexOf("{");
-    if (openBrace === -1) return fields;
-
-    const closeBrace = findClosingBrace(afterType, GRAPHQL_SYNTAX);
-    const body = afterType.slice(openBrace + 1, closeBrace);
-    const lines = body.split("\n");
-    for (const line of lines) {
-      const fieldMatch = line.trim().match(/^(\w+)/);
-      if (fieldMatch) {
-        fields.push(fieldMatch[1]);
+    for (const node of document.definitions) {
+      const kind = DEFINITION_KINDS.get(node.kind);
+      if (!kind || !("name" in node) || !node.name) continue;
+      const name = node.name.value;
+      const fields = "fields" in node ? node.fields ?? [] : "values" in node ? node.values ?? [] : [];
+      const method = roots.get(name);
+      if (method && (node.kind === Kind.OBJECT_TYPE_DEFINITION || node.kind === Kind.OBJECT_TYPE_EXTENSION)) {
+        for (const field of fields) endpoints.push({ method, path: field.name.value, lineRange: lineRange(field) });
+      } else {
+        definitions.push({ name, kind, lineRange: lineRange(node), fields: fields.map(field => field.name.value) });
       }
     }
-
-    return fields;
+    return { functions: [], classes: [], imports: [], exports: [], definitions, endpoints };
   }
 }

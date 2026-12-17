@@ -1,131 +1,41 @@
+import type { Node } from "web-tree-sitter";
 import type { AnalyzerPlugin, StructuralAnalysis, DefinitionInfo, EndpointInfo } from "../../types.js";
-import { findClosingBrace, PROTOBUF_SYNTAX } from "./brace-matcher.js";
+import { blockLineRange, parseBlocks } from "./block-grammars.js";
 
-/**
- * Parses Protocol Buffer (.proto) files to extract message, enum, and service definitions.
- * Extracts message fields, enum values, and service RPC method endpoints.
- * Does not handle nested message types, oneof fields, or proto2 extensions.
- */
 export class ProtobufParser implements AnalyzerPlugin {
   name = "protobuf-parser";
   languages = ["protobuf"];
 
   analyzeFile(_filePath: string, content: string): StructuralAnalysis {
-    const definitions = this.extractDefinitions(content);
-    const endpoints = this.extractServiceMethods(content);
-    return {
-      functions: [],
-      classes: [],
-      imports: [],
-      exports: [],
-      definitions,
-      endpoints,
-    };
-  }
-
-  private extractDefinitions(content: string): DefinitionInfo[] {
     const definitions: DefinitionInfo[] = [];
-
-    // Match message definitions
-    const messageRegex = /^message\s+(\w+)\s*\{/gm;
-    let match;
-    while ((match = messageRegex.exec(content)) !== null) {
-      const startLine = content.slice(0, match.index).split("\n").length;
-      const fields = this.extractMessageFields(content, match.index);
-      const afterMatch = content.slice(match.index);
-      const closeBrace = this.findClosingBrace(afterMatch);
-      const endLine = content.slice(0, match.index + closeBrace + 1).split("\n").length;
-
-      definitions.push({
-        name: match[1],
-        kind: "message",
-        lineRange: [startLine, endLine],
-        fields,
-      });
-    }
-
-    // Match enum definitions
-    const enumRegex = /^enum\s+(\w+)\s*\{/gm;
-    while ((match = enumRegex.exec(content)) !== null) {
-      const startLine = content.slice(0, match.index).split("\n").length;
-      const fields = this.extractEnumValues(content, match.index);
-      const afterMatch = content.slice(match.index);
-      const closeBrace = this.findClosingBrace(afterMatch);
-      const endLine = content.slice(0, match.index + closeBrace + 1).split("\n").length;
-
-      definitions.push({
-        name: match[1],
-        kind: "enum",
-        lineRange: [startLine, endLine],
-        fields,
-      });
-    }
-
-    return definitions;
-  }
-
-  private extractServiceMethods(content: string): EndpointInfo[] {
     const endpoints: EndpointInfo[] = [];
-    const serviceRegex = /^service\s+(\w+)\s*\{/gm;
-    let match;
-    while ((match = serviceRegex.exec(content)) !== null) {
-      const serviceName = match[1];
-      const startIdx = match.index + match[0].length;
-      const afterService = content.slice(match.index);
-      const closeBrace = this.findClosingBrace(afterService);
-      const body = afterService.slice(match[0].length, closeBrace);
-
-      const rpcRegex = /rpc\s+(\w+)\s*\(/g;
-      let rpcMatch;
-      while ((rpcMatch = rpcRegex.exec(body)) !== null) {
-        const lineNum = content.slice(0, startIdx + rpcMatch.index).split("\n").length;
-        endpoints.push({
-          method: "rpc",
-          path: `${serviceName}.${rpcMatch[1]}`,
-          lineRange: [lineNum, lineNum],
-        });
+    const tree = parseBlocks("protobuf", content);
+    const visit = (node: Node, owner: string) => {
+      for (const child of node.namedChildren) {
+        if (!["message", "enum", "service"].includes(child.type) || child.hasError) continue;
+        const nameNode = child.namedChildren.find(part => part.type === `${child.type}_name`);
+        if (!nameNode) continue;
+        const name = owner ? `${owner}.${nameNode.text}` : nameNode.text;
+        if (child.type === "service") {
+          for (const rpc of child.namedChildren.filter(part => part.type === "rpc")) {
+            const method = rpc.namedChildren.find(part => part.type === "rpc_name");
+            if (method) endpoints.push({ method: "rpc", path: `${name}.${method.text}`, lineRange: blockLineRange(rpc) });
+          }
+          continue;
+        }
+        const body = child.namedChildren.find(part => part.type === `${child.type}_body`);
+        const members = body?.namedChildren.flatMap(part => part.type === "oneof" ? part.namedChildren : [part]) ?? [];
+        const fields = members.filter(part => ["field", "map_field", "oneof_field", "enum_field"].includes(part.type))
+          .map(part => part.namedChildren.find(field => field.type === "identifier")!.text);
+        definitions.push({ name, kind: child.type, lineRange: blockLineRange(child), fields });
+        if (body) visit(body, name);
       }
+    };
+    try {
+      visit(tree.rootNode, "");
+    } finally {
+      tree.delete();
     }
-    return endpoints;
-  }
-
-  private extractMessageFields(content: string, startIdx: number): string[] {
-    const fields: string[] = [];
-    const afterMsg = content.slice(startIdx);
-    const openBrace = afterMsg.indexOf("{");
-    if (openBrace === -1) return fields;
-
-    const closeBrace = this.findClosingBrace(afterMsg);
-    const body = afterMsg.slice(openBrace + 1, closeBrace);
-
-    const fieldRegex = /^\s*(?:repeated\s+|optional\s+|required\s+|map<[^>]+>\s+)?\w+\s+(\w+)\s*=/gm;
-    let match;
-    while ((match = fieldRegex.exec(body)) !== null) {
-      fields.push(match[1]);
-    }
-
-    return fields;
-  }
-
-  private extractEnumValues(content: string, startIdx: number): string[] {
-    const values: string[] = [];
-    const afterEnum = content.slice(startIdx);
-    const openBrace = afterEnum.indexOf("{");
-    if (openBrace === -1) return values;
-
-    const closeBrace = this.findClosingBrace(afterEnum);
-    const body = afterEnum.slice(openBrace + 1, closeBrace);
-
-    const valueRegex = /^\s*(\w+)\s*=/gm;
-    let match;
-    while ((match = valueRegex.exec(body)) !== null) {
-      values.push(match[1]);
-    }
-
-    return values;
-  }
-
-  private findClosingBrace(content: string): number {
-    return findClosingBrace(content, PROTOBUF_SYNTAX, "protobuf-parser");
+    return { functions: [], classes: [], imports: [], exports: [], definitions, endpoints };
   }
 }

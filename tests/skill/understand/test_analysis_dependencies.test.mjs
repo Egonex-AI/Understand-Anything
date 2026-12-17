@@ -23,8 +23,10 @@ function installation() {
     cpSync(join(plugin, path), destination, { recursive: true });
   }
   const dependencies = JSON.parse(readFileSync(join(plugin, 'packages/core/package.json'), 'utf8')).dependencies;
+  const requiredGrammars = new Set(['tree-sitter-typescript', 'tree-sitter-bash',
+    '@tree-sitter-grammars/tree-sitter-hcl', 'tree-sitter-wasm']);
   for (const name of Object.keys(dependencies)) {
-    if (name !== 'tree-sitter-typescript' && /^(tree-sitter-|@tree-sitter-|@understand-anything\/)/.test(name)) continue;
+    if (!requiredGrammars.has(name) && /^(tree-sitter-|@tree-sitter-|@understand-anything\/)/.test(name)) continue;
     const destination = join(root, 'packages/core/node_modules', name);
     mkdirSync(dirname(destination), { recursive: true });
     cpSync(join(plugin, 'packages/core/node_modules', name), destination, { recursive: true, dereference: true });

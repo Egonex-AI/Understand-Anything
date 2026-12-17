@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { serialize, deserialize } from 'node:v8';
 import { LanguageRegistry, PluginRegistry, TreeSitterPlugin, registerAllParsers, resolveUaDir } from '../../packages/core/dist/index.js';
+import { BLOCK_GRAMMARS } from '../../packages/core/dist/plugins/parsers/block-grammars.js';
 import { analyzeFileWithOutcomes, isValidStructuralAnalysis, isValidCallGraph } from '../../skills/understand/extract-structure-result.mjs';
 
 const coreRoot = fileURLToPath(new URL('../../packages/core/', import.meta.url));
@@ -63,6 +64,10 @@ function parserVersion(config) {
   if (config?.treeSitter) {
     fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/${config.treeSitter.wasmFile}`);
     if (id === 'typescript') fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/tree-sitter-tsx.wasm`);
+  }
+  if (Object.hasOwn(BLOCK_GRAMMARS, id)) {
+    const specifier = BLOCK_GRAMMARS[id];
+    hash.update(specifier).update(readFileSync(require.resolve(specifier)));
   }
   const result = hash.digest('hex');
   languageVersions.set(id, result);
