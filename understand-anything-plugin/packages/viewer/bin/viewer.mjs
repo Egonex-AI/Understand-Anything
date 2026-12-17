@@ -335,6 +335,11 @@ const server = createServer((req, res) => {
     return;
   }
 
+  if (fs.existsSync(path.join(graphDir, "publication.json"))) {
+    sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
+    return;
+  }
+
   if (pathname === "/file-content.json") {
     const result = readSourceFile(url);
     sendJson(res, result.statusCode, result.payload);
@@ -387,6 +392,11 @@ const server = createServer((req, res) => {
 function listen(attemptPort, attemptsLeft) {
   server.once("error", (err) => {
     if (err.code === "EADDRINUSE" && !portExplicit && attemptsLeft > 0) {
+      // server.listen(port, host, cb) registers cb with once("listening"), and a
+      // failed bind leaves it attached. Drop it before retrying, or every failed
+      // attempt's callback fires on the eventual successful bind (duplicate
+      // banners, one browser tab per attempt).
+      server.removeAllListeners("listening");
       listen(attemptPort + 1, attemptsLeft - 1);
     } else {
       console.error(`Error: could not bind 127.0.0.1:${attemptPort} — ${err.message}`);
@@ -401,7 +411,9 @@ function listen(attemptPort, attemptsLeft) {
     console.log(`  🔑  Dashboard URL: ${dashboardUrl}\n`);
     if (openBrowser) {
       const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-      spawn(opener, [dashboardUrl], { shell: process.platform === "win32", stdio: "ignore", detached: true }).unref();
+      spawn(opener, [dashboardUrl], { shell: process.platform === "win32", stdio: "ignore", detached: true })
+        .on("error", () => {})
+        .unref();
     }
   });
 }

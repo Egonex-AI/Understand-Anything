@@ -13,82 +13,45 @@
  *   { projectRoot, batchFiles: [{path, language, sizeLines, fileCategory}], batchImportData }
  *
  * Output JSON:
- *   { scriptCompleted, filesAnalyzed, filesSkipped, filesUnreadable, results: [...] }
+ *   { scriptCompleted, analysisStatus, failures, filesAnalyzed, filesSkipped, filesUnreadable, results: [...] }
  *
- * `filesSkipped` lists every batch file that produced no result, and
- * `filesUnreadable` is the subset of those that could not be read at all
- * (ENOENT / EACCES / ...). Only the latter points at a broken `projectRoot`;
- * a file skipped for having no registered parser is expected and benign.
+ * `filesSkipped` contains readable files without a registered parser.
+ * Parser failures are recorded per file; successful files remain available.
+ * Read failures stop extraction because the scanned source snapshot is unavailable.
  */
 
-import { createRequire } from 'node:module';
-import { dirname, resolve, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import {
-  analyzeFileWithOutcomes,
   buildResult as buildExtractResult,
 } from './extract-structure-result.mjs';
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
 
 export {
   analyzeFileWithOutcomes,
   buildResult,
 } from './extract-structure-result.mjs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-// skills/understand/ -> plugin root is two dirs up
-const pluginRoot = resolve(__dirname, '../..');
-const require = createRequire(resolve(pluginRoot, 'package.json'));
-
-// ---------------------------------------------------------------------------
-// Resolve @understand-anything/core
-//
-// Node ESM dynamic import() requires a file:// URL on Windows; passing a raw
-// absolute path like "C:\..." throws ERR_UNSUPPORTED_ESM_URL_SCHEME because the
-// loader parses "C:" as a URL scheme. Wrap both resolutions in pathToFileURL().
-// ---------------------------------------------------------------------------
-let core;
-try {
-  core = await import(pathToFileURL(require.resolve('@understand-anything/core')).href);
-} catch {
-  // Fallback: direct path for installed plugin cache layouts
-  core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
-}
-
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers } = core;
-
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
-async function main() {
-  const [,, inputPath, outputPath] = process.argv;
-  if (!inputPath || !outputPath) {
-    process.stderr.write('Usage: node extract-structure.mjs <input.json> <output.json>\n');
-    process.exit(1);
-  }
-
-  // Read input
-  const inputRaw = readFileSync(inputPath, 'utf-8');
-  const input = JSON.parse(inputRaw);
+export async function extractStructure(input) {
   const { projectRoot, batchFiles, batchImportData } = input;
 
   if (!projectRoot || !Array.isArray(batchFiles)) {
     throw new Error('Invalid input: must contain projectRoot and batchFiles array');
   }
 
-  // Create tree-sitter plugin with all configs that have WASM grammars
-  const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
-  const tsPlugin = new TreeSitterPlugin(tsConfigs);
-  await tsPlugin.init();
-
-  // Create registry and register tree-sitter + all non-code parsers
-  const registry = new PluginRegistry();
-  registry.register(tsPlugin);
-  registerAllParsers(registry);
+  const runtime = new AnalysisRuntime(projectRoot);
 
   const results = [];
   const filesSkipped = [];
   const filesUnreadable = [];
+  const failures = [];
+  const sourceHashes = Object.create(null);
   const analysisOutcomes = {
     structure: { succeeded: 0, failed: 0 },
     callGraph: { succeeded: 0, failed: 0, skipped: 0 },
@@ -97,22 +60,9 @@ async function main() {
   for (const file of batchFiles) {
     const absolutePath = join(projectRoot, file.path);
 
-    // Read file content
-    let content;
-    try {
-      content = readFileSync(absolutePath, 'utf-8');
-    } catch (err) {
-      // Keep the path in filesSkipped so "every batch file is accounted for"
-      // still holds for callers that only read that field, but also record it
-      // in filesUnreadable so a wrong projectRoot stays distinguishable from a
-      // file that merely has no parser.
-      filesSkipped.push(file.path);
-      filesUnreadable.push({
-        path: file.path,
-        code: typeof err?.code === 'string' ? err.code : null,
-      });
-      continue;
-    }
+    const bytes = readFileSync(absolutePath);
+    const content = bytes.toString('utf8');
+    sourceHashes[file.path] = createHash('sha256').update(bytes).digest('hex');
 
     // Line counts. POSIX text files end in a trailing newline, which makes
     // `split('\n')` produce one extra empty element. Match `wc -l` semantics
@@ -122,7 +72,7 @@ async function main() {
     const nonEmptyLines = lines.filter(l => l.trim().length > 0).length;
 
     const { analysis, callGraph, structureOutcome, callGraphOutcome } =
-      analyzeFileWithOutcomes(registry, file, content);
+      await runtime.analyze(file, content, failure => failures.push({ ...failure, filePath: file.path }));
 
     if (structureOutcome === 'skipped') {
       filesSkipped.push(file.path);
@@ -131,6 +81,7 @@ async function main() {
 
     analysisOutcomes.structure[structureOutcome] += 1;
     analysisOutcomes.callGraph[callGraphOutcome] += 1;
+    if (structureOutcome === 'failed' || callGraphOutcome === 'failed') continue;
 
     // Build result object
     const result = buildExtractResult(file, totalLines, nonEmptyLines, analysis, callGraph, batchImportData);
@@ -138,14 +89,29 @@ async function main() {
   }
 
   // Write output
-  const output = {
+  return {
     scriptCompleted: true,
+    analysisStatus: failures.length ? 'partial' : 'complete',
+    failures,
     filesAnalyzed: results.length,
     filesSkipped,
     filesUnreadable,
     analysisOutcomes,
+    sourceHashes,
     results,
   };
+}
+
+async function main() {
+  const [,, inputPath, outputPath] = process.argv;
+  if (inputPath === '--session') {
+    for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+      if (line.trim()) console.log(JSON.stringify(await extractStructure(JSON.parse(line))));
+    }
+    return;
+  }
+  if (!inputPath || !outputPath) throw new Error('Usage: node extract-structure.mjs <input.json> <output.json> | --session');
+  const output = await extractStructure(JSON.parse(readFileSync(inputPath, 'utf8')));
 
   writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');
 
@@ -153,24 +119,6 @@ async function main() {
     throw new Error(`output file missing after write: ${outputPath}`);
   }
 
-  if (filesUnreadable.length > 0) {
-    process.stderr.write(
-      `extract-structure.mjs: ${filesUnreadable.length}/${batchFiles.length} batch file(s) could not be read ` +
-      `(e.g. ${filesUnreadable[0].path} [${filesUnreadable[0].code ?? 'unknown error'}]); ` +
-      `verify that projectRoot resolves: ${projectRoot}\n`,
-    );
-  }
-
-  // A batch where nothing at all could be read is always a configuration
-  // error (wrong projectRoot, mismatched mount, ...), never a property of the
-  // analyzed code. Report it as a failure instead of a clean run so callers
-  // cannot mistake it for "every file simply lacks a parser".
-  if (batchFiles.length > 0 && filesUnreadable.length === batchFiles.length) {
-    throw new Error(
-      `no file in the batch could be read (${filesUnreadable.length}/${batchFiles.length}); ` +
-      `projectRoot is likely wrong: ${projectRoot}`,
-    );
-  }
 }
 
 // ---------------------------------------------------------------------------

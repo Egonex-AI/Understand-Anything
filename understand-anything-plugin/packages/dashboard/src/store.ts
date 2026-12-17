@@ -8,6 +8,7 @@ import type {
   TourStep,
 } from "@understand-anything/core/types";
 import type { ReactFlowInstance } from "@xyflow/react";
+import { containmentChain } from "./utils/containment";
 
 export type Persona = "non-technical" | "junior" | "experienced";
 export type NavigationLevel = "overview" | "layer-detail";
@@ -110,8 +111,7 @@ interface DashboardStore {
   searchQuery: string;
   searchResults: SearchResult[];
   searchEngine: SearchEngine | null;
-  searchMode: "fuzzy" | "semantic";
-  setSearchMode: (mode: "fuzzy" | "semantic") => void;
+  domainSearchEngine: SearchEngine | null;
 
   // Lens navigation
   navigationLevel: NavigationLevel;
@@ -159,6 +159,7 @@ interface DashboardStore {
   selectNode: (nodeId: string | null) => void;
   navigateToNode: (nodeId: string) => void;
   navigateToNodeInLayer: (nodeId: string) => void;
+  navigateToSearchResult: (nodeId: string) => void;
   navigateToHistoryIndex: (index: number) => void;
   goBackNode: () => void;
   drillIntoLayer: (layerId: string) => void;
@@ -296,7 +297,7 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   searchQuery: "",
   searchResults: [],
   searchEngine: null,
-  searchMode: "fuzzy",
+  domainSearchEngine: null,
 
   navigationLevel: "overview",
   activeLayerId: null,
@@ -366,10 +367,11 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   setGraph: (graph) => {
     const searchEngine = new SearchEngine(graph.nodes);
     const query = get().searchQuery;
-    const searchResults = query.trim() ? searchEngine.search(query) : [];
     const { viewMode, domainGraph, activeDomainId } = get();
     // Preserve domain view if a domain graph is already loaded
     const keepDomainView = viewMode === "domain" && domainGraph !== null;
+    const activeEngine = keepDomainView ? get().domainSearchEngine : searchEngine;
+    const searchResults = query.trim() ? activeEngine?.search(query) ?? [] : [];
     const { nodesById, nodeIdToLayerId, nodeIdToLayerIds } = buildGraphIndexes(graph);
     set({
       graph,
@@ -411,10 +413,42 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
     get().navigateToNodeInLayer(nodeId);
   },
 
+  navigateToSearchResult: (nodeId) => {
+    const { viewMode, domainGraph } = get();
+    if (viewMode !== "domain") {
+      get().navigateToNodeInLayer(nodeId);
+      return;
+    }
+    const node = domainGraph?.nodes.find((candidate) => candidate.id === nodeId);
+    if (!node || !domainGraph) return;
+    const ancestors = [nodeId];
+    const seen = new Set(ancestors);
+    let domainId: string | null = null;
+    for (let index = 0; index < ancestors.length; index++) {
+      const id = ancestors[index];
+      if (domainGraph.nodes.some((candidate) => candidate.id === id && candidate.type === "domain")) {
+        domainId = id;
+        break;
+      }
+      for (const edge of domainGraph.edges) {
+        if (edge.target === id && ["contains_flow", "flow_step"].includes(edge.type) && !seen.has(edge.source)) {
+          seen.add(edge.source);
+          ancestors.push(edge.source);
+        }
+      }
+    }
+    set({ activeDomainId: node.type === "domain" ? null : domainId, focusNodeId: nodeId });
+    get().selectNode(nodeId);
+  },
+
   navigateToNodeInLayer: (nodeId) => {
     const { graph, selectedNodeId, nodeHistory, nodeIdToLayerId, activeLayerId } = get();
     if (!graph) return;
-    const layerId = nodeIdToLayerId.get(nodeId) ?? null;
+    // Functions and classes belong to no layer: open the layer of the file that contains them.
+    const layerId =
+      containmentChain(graph, nodeId)
+        .map((id) => nodeIdToLayerId.get(id))
+        .find((id) => id !== undefined) ?? null;
     const newHistory =
       selectedNodeId && nodeId !== selectedNodeId
         ? [...nodeHistory, selectedNodeId].slice(-MAX_HISTORY)
@@ -529,17 +563,13 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
       expandedContainers: new Set(),
       pendingFocusContainer: null,
     }),
-  setSearchMode: (mode) => set({ searchMode: mode }),
   setSearchQuery: (query) => {
-    const engine = get().searchEngine;
-    const mode = get().searchMode;
+    const state = get();
+    const engine = state.viewMode === "domain" ? state.domainSearchEngine : state.searchEngine;
     if (!engine || !query.trim()) {
       set({ searchQuery: query, searchResults: [] });
       return;
     }
-    // Currently both modes use the same fuzzy engine
-    // When embeddings are available, "semantic" mode will use SemanticSearchEngine
-    void mode;
     const searchResults = engine.search(query);
     set({ searchQuery: query, searchResults });
   },
@@ -688,7 +718,11 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   activeDomainId: null,
 
   setDomainGraph: (graph) => {
-    set({ domainGraph: graph });
+    const domainSearchEngine = new SearchEngine(graph.nodes);
+    const { viewMode, searchQuery } = get();
+    set({ domainGraph: graph, domainSearchEngine,
+      ...(viewMode === "domain" ? { searchResults: searchQuery.trim() ? domainSearchEngine.search(searchQuery) : [] } : {}),
+    });
   },
 
   setIsKnowledgeGraph: (value) => {
@@ -696,8 +730,11 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   },
 
   setViewMode: (mode) => {
+    const state = get();
+    const engine = mode === "domain" ? state.domainSearchEngine : state.searchEngine;
     set({
       viewMode: mode,
+      searchResults: state.searchQuery.trim() ? engine?.search(state.searchQuery) ?? [] : [],
       selectedNodeId: null,
       focusNodeId: null,
       codeViewerOpen: false,
@@ -707,12 +744,13 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
   },
 
   navigateToDomain: (domainId) => {
-    const { selectedNodeId, nodeHistory } = get();
+    const { selectedNodeId, nodeHistory, domainSearchEngine, searchQuery } = get();
     const newHistory = selectedNodeId
       ? [...nodeHistory, selectedNodeId].slice(-MAX_HISTORY)
       : nodeHistory;
     set({
       viewMode: "domain" as const,
+      searchResults: searchQuery.trim() ? domainSearchEngine?.search(searchQuery) ?? [] : [],
       activeDomainId: domainId,
       focusNodeId: null,
       nodeHistory: newHistory,
@@ -794,4 +832,3 @@ export const useDashboardStore = create<DashboardStore>()((set, get) => ({
     }),
   clearLayoutIssues: () => set({ layoutIssues: [] }),
 }));
-

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -93,6 +93,13 @@ describe('changedFiles — non-ASCII paths', () => {
 });
 
 describe('changedFiles — staged and base modes', () => {
+  it('reports both sides of a rename for complete impact mapping', () => {
+    const { root, service } = makeRepo();
+    renameSync(join(service, 'src/main.py'), join(service, 'src/renamed.py'));
+    git(root, ['add', '-A']);
+    expect(changedFiles(service, { staged: true }).sort()).toEqual(['src/main.py', 'src/renamed.py']);
+    expect(() => changedFiles(service, { staged: true, base: 'HEAD' })).toThrow(/either staged/);
+  });
   it('staged=true reports only the index, relative to the subproject', () => {
     const { root, service } = makeRepo();
     write(service, 'src/中文.py', 'v2\n');

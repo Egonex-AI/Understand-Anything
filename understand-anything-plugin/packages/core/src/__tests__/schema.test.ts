@@ -58,6 +58,44 @@ const validGraph: KnowledgeGraph = {
 };
 
 describe("schema validation", () => {
+  it.each([undefined, "codebase", "knowledge", "design"] as const)(
+    "preserves kind %s and graph contents across repeated JSON round trips",
+    (kind) => {
+      const input = kind === "design" ? designGraph() : { ...validGraph, ...(kind ? { kind } : {}) };
+      if (kind === "design") input.nodes.push({ id: "page:1:0", type: "page", name: "Overview", summary: "s", tags: [], complexity: "simple" });
+      const original = structuredClone(input);
+      const first = validateGraph(input);
+      expect(first.success).toBe(true);
+      expect(first.data?.kind).toBe(kind);
+      const second = validateGraph(JSON.parse(JSON.stringify(first.data)));
+      expect(second.success).toBe(true);
+      expect(second.data).toEqual(first.data);
+      expect(second.issues).toEqual([]);
+      expect(input).toEqual(original);
+    },
+  );
+
+  it.each(["unknown", null, 1, {}])("rejects unsupported graph kind %j", (kind) => {
+    const result = validateGraph({ ...validGraph, kind });
+    expect(result.success).toBe(false);
+    expect(result.issues).toContainEqual(expect.objectContaining({ category: "invalid-kind", path: "kind" }));
+  });
+
+  it("reports duplicate identities and every removed layer or tour reference", () => {
+    const input = structuredClone(validGraph);
+    input.nodes.push({ ...input.nodes[0], summary: "Conflicting duplicate" });
+    input.layers[0].nodeIds.push("absent");
+    input.layers[0].containerLabels = [{ name: "missing", nodeIds: ["absent"] }];
+    input.tour[0].nodeIds.push("absent");
+    const result = validateGraph(input);
+    expect(result.success).toBe(true);
+    expect(result.data?.nodes).toHaveLength(1);
+    expect(result.issues.map(issue => issue.path)).toEqual([
+      "nodes[1]", "layers[0].nodeIds[1]", "layers[0].containerLabels[0].nodeIds[0]", "tour[0].nodeIds[1]",
+    ]);
+    expect(validateGraph(result.data).issues).toEqual([]);
+  });
+
   it("validates a correct knowledge graph", () => {
     const result = validateGraph(validGraph);
     expect(result.success).toBe(true);
@@ -577,6 +615,26 @@ describe("permissive validation", () => {
     const result = validateGraph(graph);
     expect(result.success).toBe(true);
     expect(result.data!.layers[0].nodeIds).toEqual(["node-1"]);
+  });
+
+  it("keeps container labels and filters dangling nodeIds from them", () => {
+    const graph = structuredClone(validGraph);
+    (graph.layers[0] as any).containerLabels = [
+      { name: "Billing", nodeIds: ["node-1", "non-existent-node"] },
+      { name: "Gone", nodeIds: ["non-existent-node"] },
+    ];
+
+    const result = validateGraph(graph);
+    expect(result.success).toBe(true);
+    expect(result.data!.layers[0].containerLabels).toEqual([
+      { name: "Billing", nodeIds: ["node-1"] },
+    ]);
+  });
+
+  it("accepts layers without container labels", () => {
+    const result = validateGraph(structuredClone(validGraph));
+    expect(result.success).toBe(true);
+    expect(result.data!.layers[0].containerLabels).toBeUndefined();
   });
 
   it("filters dangling nodeIds from tour steps", () => {

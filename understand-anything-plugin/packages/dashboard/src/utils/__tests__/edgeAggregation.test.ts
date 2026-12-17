@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aggregateContainerEdges } from "../edgeAggregation";
+import { aggregateContainerEdges, indexContainerEdges } from "../edgeAggregation";
 import type { GraphEdge, EdgeType } from "@understand-anything/core/types";
 
 const ce = (source: string, target: string, type: EdgeType = "calls"): GraphEdge => ({
@@ -11,6 +11,14 @@ const ce = (source: string, target: string, type: EdgeType = "calls"): GraphEdge
 });
 
 describe("aggregateContainerEdges", () => {
+  it("indexes directed container pairs without collisions and preserves parallel edge order", () => {
+    const edges = [ce("one", "two"), ce("two", "one"), ce("one", "two", "imports"), ce("three", "four"), ce("missing", "two")];
+    const index = indexContainerEdges(edges, new Map([["one", "a|b"], ["two", "c"], ["three", "a"], ["four", "b|c"]]));
+    expect(index.get("a|b")?.get("c")).toEqual([edges[0], edges[2]]);
+    expect(index.get("c")?.get("a|b")).toEqual([edges[1]]);
+    expect(index.get("a")?.get("b|c")).toEqual([edges[3]]);
+    expect(index.has("missing")).toBe(false);
+  });
   it("returns empty arrays for empty input", () => {
     const r = aggregateContainerEdges([], new Map());
     expect(r.intraContainer).toEqual([]);

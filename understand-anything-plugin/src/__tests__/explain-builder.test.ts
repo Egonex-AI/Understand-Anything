@@ -76,7 +76,35 @@ describe("explain-builder", () => {
     it("produces helpful message for unknown path", () => {
       const ctx = buildExplainContext(sampleGraph, "src/unknown.ts");
       const prompt = formatExplainPrompt(ctx);
-      expect(prompt).toContain("not found");
+      expect(prompt).toContain("No unique component matches");
     });
+  });
+
+  it("resolves IDs and unique names, and ranks ambiguous or conceptual targets without choosing one", () => {
+    expect(buildExplainContext(sampleGraph, "function:src/auth.ts:login").targetNode?.name).toBe("login");
+    expect(buildExplainContext(sampleGraph, "login").targetNode?.id).toBe("function:src/auth.ts:login");
+    const ambiguous = { ...sampleGraph, nodes: [...sampleGraph.nodes, { ...sampleGraph.nodes[1], id: "other:login", filePath: "other.ts" }] };
+    const ctx = buildExplainContext(ambiguous, "login");
+    expect(ctx.targetNode).toBeNull();
+    expect(ctx.candidates.map((node) => node.id)).toEqual(expect.arrayContaining(["other:login", "function:src/auth.ts:login"]));
+    expect(formatExplainPrompt(ctx)).toContain("Ranked candidates");
+    expect(buildExplainContext(sampleGraph, "Token verification").candidates[0].name).toBe("verify");
+  });
+
+  it("prefers the file-level node when symbols precede it in the graph", () => {
+    const reordered = { ...sampleGraph, nodes: [...sampleGraph.nodes].reverse() };
+    expect(buildExplainContext(reordered, "src/auth.ts").targetNode?.id).toBe("file:src/auth.ts");
+  });
+
+  it("keeps overloaded file:function targets ambiguous until an exact ID is supplied", () => {
+    const overloaded = { ...sampleGraph, nodes: [...sampleGraph.nodes,
+      { ...sampleGraph.nodes[1], id: "function:src/auth.ts:login:overload" }] };
+    const ctx = buildExplainContext(overloaded, "src/auth.ts:login");
+    expect(ctx.targetNode).toBeNull();
+    expect(ctx.candidates.map((node) => node.id)).toEqual(expect.arrayContaining([
+      "function:src/auth.ts:login", "function:src/auth.ts:login:overload",
+    ]));
+    expect(buildExplainContext(overloaded, "function:src/auth.ts:login:overload").targetNode?.id)
+      .toBe("function:src/auth.ts:login:overload");
   });
 });

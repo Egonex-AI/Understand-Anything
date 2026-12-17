@@ -74,11 +74,7 @@ export function mergeDesignGraph(
     tour.push({ order: order++, title: l.name, description: `Screens on the "${l.name}" page.`, nodeIds: l.nodeIds.slice(0, 8) });
   }
 
-  // 5. assemble + validate, then re-attach kind (validateGraph drops it)
+  // 5. assemble + validate
   const graph: KnowledgeGraph = { version: "1.0.0", kind: "design", project, nodes, edges, layers, tour };
-  const result = validateGraph(graph);
-  if (result.success && result.data) {
-    (result.data as KnowledgeGraph).kind = "design";
-  }
-  return result;
+  return validateGraph(graph);
 }
