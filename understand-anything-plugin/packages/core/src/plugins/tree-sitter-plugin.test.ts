@@ -390,6 +390,16 @@ export class Greeter {
       expect(strict.symbolEvidence?.coverage.gaps.some(gap => gap.name === "keep")).toBe(false);
     });
 
+    it.each(["const", "export const", "var"])("matches multiline expressions in a %s declaration", prefix => {
+      const strict = plugin.analyzeFileStrict("test.ts", `${prefix} first =\n  () => 1,\n  second =\n  function () { return 2; };`);
+      expect(strict.status).toBe("succeeded");
+      expect(strict.symbolEvidence?.functions).toEqual([
+        { name: "first", scope: { kind: "file" }, lineRange: [1, 4] },
+        { name: "second", scope: { kind: "file" }, lineRange: [1, 4] },
+      ]);
+      expect(strict.symbolEvidence?.coverage.gaps).toEqual([]);
+    });
+
     it("retains scoped evidence for same-line duplicate declarations", () => {
       const strict = plugin.analyzeFileStrict("test.js", "function f() {} function f() {}");
       expect(strict.status).toBe("succeeded");
