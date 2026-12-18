@@ -43,6 +43,7 @@ trae|$HOME/.trae/skills|per-skill
 nanobot|$HOME/.nanobot/workspace/skills|per-skill
 kiro|$HOME/.kiro/skills|per-skill
 devin|$HOME/.agents/skills|per-skill
+omp|$HOME/.omp/agent/skills|per-skill
 EOF
 }
 
@@ -119,16 +120,27 @@ list_skills() {
 }
 
 link_skills() {
-  local target="$1" style="$2"
+  local target="$1" style="$2" id="$3"
   local root
   root="$(skills_root)"
   mkdir -p "$target"
   case "$style" in
     per-skill)
-      local skill
+      local skill link
       while IFS= read -r skill; do
-        ln -sfn "$root/$skill" "$target/$skill"
-        printf '  ✓ %s → %s\n' "$target/$skill" "$root/$skill"
+        link="$target/$skill"
+        if [[ "$id" == "omp" ]]; then
+          if [[ -L "$link" || -e "$link" ]]; then
+            printf '  • %s already exists, leaving as-is\n' "$link"
+            continue
+          fi
+          # Let ln pick the basename in the parent directory. This avoids
+          # entering an existing skill directory if one appears concurrently.
+          ln -s "$root/$skill" "$target/"
+        else
+          ln -sfn "$root/$skill" "$link"
+        fi
+        printf '  ✓ %s → %s\n' "$link" "$root/$skill"
       done < <(list_skills)
       ;;
     folder)
@@ -142,12 +154,24 @@ link_skills() {
   esac
 }
 
+is_installer_link() {
+  [[ -L "$1" && "$(readlink "$1")" == "$2" ]]
+}
+
 unlink_skills() {
-  local target="$1" style="$2"
+  local target="$1" style="$2" id="$3"
   [[ -d "$target" ]] || return 0
   case "$style" in
     per-skill)
-      if [[ -d "$(skills_root)" ]]; then
+      if [[ "$id" == "omp" ]]; then
+        local link root
+        root="$(skills_root)"
+        for link in "$target"/*; do
+          if is_installer_link "$link" "$root/${link##*/}"; then
+            rm -f "$link"
+          fi
+        done
+      elif [[ -d "$(skills_root)" ]]; then
         local skill
         while IFS= read -r skill; do
           [[ -L "$target/$skill" ]] && rm -f "$target/$skill"
@@ -186,9 +210,10 @@ cmd_install() {
   target="$(printf '%s\n' "$row" | cut -d'|' -f2)"
   style="$(printf '%s\n' "$row" | cut -d'|' -f3)"
 
+  if [[ "$id" == "omp" && "$REPO_DIR" != /* ]]; then REPO_DIR="$PWD/$REPO_DIR"; fi
   clone_or_update
   printf -- '→ Linking skills for %s (%s → %s)\n' "$id" "$style" "$target"
-  link_skills "$target" "$style"
+  link_skills "$target" "$style" "$id"
   printf -- '→ Linking universal plugin root\n'
   link_plugin_root
 
@@ -247,13 +272,19 @@ cmd_uninstall() {
   target="$(printf '%s\n' "$row" | cut -d'|' -f2)"
   style="$(printf '%s\n' "$row" | cut -d'|' -f3)"
 
+  if [[ "$id" == "omp" && "$REPO_DIR" != /* ]]; then REPO_DIR="$PWD/$REPO_DIR"; fi
   printf -- '→ Removing skill links for %s\n' "$id"
-  unlink_skills "$target" "$style"
+  unlink_skills "$target" "$style" "$id"
   if [[ "$id" == "kiro" && -f "$HOME/.kiro/agents/understand.json" ]]; then
     rm -f "$HOME/.kiro/agents/understand.json"
     printf '  ✓ removed %s\n' "$HOME/.kiro/agents/understand.json"
   fi
-  if [[ -L "$PLUGIN_LINK" ]]; then
+  if [[ "$id" == "omp" ]]; then
+    if is_installer_link "$PLUGIN_LINK" "$REPO_DIR/understand-anything-plugin"; then
+      rm -f "$PLUGIN_LINK"
+      printf '  ✓ removed %s\n' "$PLUGIN_LINK"
+    fi
+  elif [[ -L "$PLUGIN_LINK" ]]; then
     rm -f "$PLUGIN_LINK"
     printf '  ✓ removed %s\n' "$PLUGIN_LINK"
   fi

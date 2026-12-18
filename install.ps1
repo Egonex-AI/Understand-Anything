@@ -43,6 +43,7 @@ $Platforms = [ordered]@{
     nanobot     = @{ Target = (Join-Path $HOME '.nanobot\workspace\skills');  Style = 'per-skill' }
     kiro        = @{ Target = (Join-Path $HOME '.kiro\skills');               Style = 'per-skill' }
     devin       = @{ Target = (Join-Path $HOME '.agents\skills');             Style = 'per-skill' }
+    omp         = @{ Target = (Join-Path $HOME '.omp\agent\skills');          Style = 'per-skill' }
 }
 
 function Show-Usage {
@@ -111,12 +112,14 @@ function Test-IsReparse([string]$Path) {
     return ($item.LinkType -eq 'Junction' -or $item.LinkType -eq 'SymbolicLink')
 }
 
-function Remove-Reparse([string]$Path) {
+function Remove-Reparse([string]$Path, [string]$ExpectedTarget) {
     # Removes a junction/symlink without touching its target. Refuses to touch
     # real files or directories so an existing user folder at the same path is
     # never destroyed.
-    if (-not (Test-Path $Path)) { return $false }
-    $item = Get-Item -LiteralPath $Path -Force
+    if (-not $ExpectedTarget -and -not (Test-Path $Path)) { return $false }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return $false }
+    if ($ExpectedTarget -and [string]$item.Target -cne $ExpectedTarget) { return $false }
     if ($item.LinkType -eq 'Junction' -or $item.LinkType -eq 'SymbolicLink') {
         $item.Delete()
         return $true
@@ -125,8 +128,13 @@ function Remove-Reparse([string]$Path) {
     return $false
 }
 
-function New-Junction([string]$LinkPath, [string]$TargetPath) {
-    if (Test-Path $LinkPath) {
+function New-Junction([string]$LinkPath, [string]$TargetPath, [switch]$PreserveExisting) {
+    if ($PreserveExisting) {
+        if (Get-Item -LiteralPath $LinkPath -Force -ErrorAction SilentlyContinue) {
+            Write-Host "  * $LinkPath already exists, leaving as-is"
+            return
+        }
+    } elseif (Test-Path $LinkPath) {
         if (Test-IsReparse $LinkPath) {
             (Get-Item -LiteralPath $LinkPath -Force).Delete()
         } else {
@@ -134,9 +142,10 @@ function New-Junction([string]$LinkPath, [string]$TargetPath) {
         }
     }
     New-Item -ItemType Junction -Path $LinkPath -Target $TargetPath | Out-Null
+    Write-Host "  OK $LinkPath -> $TargetPath"
 }
 
-function Link-Skills([string]$Target, [string]$Style) {
+function Link-Skills([string]$Target, [string]$Style, [switch]$PreserveExisting) {
     $root = Get-SkillsRoot
     if (-not (Test-Path $Target)) { New-Item -ItemType Directory -Path $Target | Out-Null }
 
@@ -145,25 +154,27 @@ function Link-Skills([string]$Target, [string]$Style) {
             foreach ($skill in Get-SkillNames) {
                 $link = Join-Path $Target $skill
                 $src  = Join-Path $root $skill
-                New-Junction $link $src
-                Write-Host "  OK $link -> $src"
+                New-Junction $link $src -PreserveExisting:$PreserveExisting
             }
         }
         'folder' {
             $link = Join-Path $Target 'understand-anything'
             New-Junction $link $root
-            Write-Host "  OK $link -> $root"
         }
         default { Write-Error "Unknown style: $Style" }
     }
 }
 
-function Unlink-Skills([string]$Target, [string]$Style) {
+function Unlink-Skills([string]$Target, [string]$Style, [switch]$RequireOwnedLink) {
     if (-not (Test-Path $Target)) { return }
     switch ($Style) {
         'per-skill' {
             $skillsRoot = Get-SkillsRoot
-            if (Test-Path $skillsRoot) {
+            if ($RequireOwnedLink) {
+                foreach ($item in Get-ChildItem -LiteralPath $Target -Force) {
+                    Remove-Reparse $item.FullName (Join-Path $skillsRoot $item.Name) | Out-Null
+                }
+            } elseif (Test-Path $skillsRoot) {
                 foreach ($skill in Get-SkillNames) {
                     Remove-Reparse (Join-Path $Target $skill) | Out-Null
                 }
@@ -185,8 +196,10 @@ function Unlink-Skills([string]$Target, [string]$Style) {
     }
 }
 
-function Link-Plugin-Root {
-    if (Test-Path $PluginLink) {
+function Link-Plugin-Root([switch]$PreserveExisting) {
+    if ($PreserveExisting) {
+        New-Junction $PluginLink (Join-Path $RepoDir 'understand-anything-plugin') -PreserveExisting
+    } elseif (Test-Path $PluginLink) {
         Write-Host "  * $PluginLink already exists, leaving as-is"
     } else {
         $src = Join-Path $RepoDir 'understand-anything-plugin'
@@ -202,11 +215,15 @@ function ConvertTo-FileUri([string]$Path) {
 
 function Cmd-Install([string]$Id) {
     $cfg = Resolve-Platform $Id
+    $preserveExisting = $Id -eq 'omp'
+    if ($preserveExisting) {
+        $RepoDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RepoDir)
+    }
     Clone-Or-Update
     Write-Host "-> Linking skills for $Id ($($cfg.Style) -> $($cfg.Target))"
-    Link-Skills $cfg.Target $cfg.Style
+    Link-Skills $cfg.Target $cfg.Style -PreserveExisting:$preserveExisting
     Write-Host '-> Linking universal plugin root'
-    Link-Plugin-Root
+    Link-Plugin-Root -PreserveExisting:$preserveExisting
 
     if ($Id -eq 'kiro') {
         Write-Host '-> Creating Kiro agent configuration'
@@ -255,8 +272,14 @@ function Cmd-Install([string]$Id) {
 
 function Cmd-Uninstall([string]$Id) {
     $cfg = Resolve-Platform $Id
+    $requireOwnedLink = $Id -eq 'omp'
+    $expectedPluginTarget = $null
+    if ($requireOwnedLink) {
+        $RepoDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RepoDir)
+        $expectedPluginTarget = Join-Path $RepoDir 'understand-anything-plugin'
+    }
     Write-Host "-> Removing skill links for $Id"
-    Unlink-Skills $cfg.Target $cfg.Style
+    Unlink-Skills $cfg.Target $cfg.Style -RequireOwnedLink:$requireOwnedLink
     if ($Id -eq 'kiro') {
         $agentJson = Join-Path $HOME '.kiro\agents\understand.json'
         if (Test-Path $agentJson) {
@@ -264,7 +287,7 @@ function Cmd-Uninstall([string]$Id) {
             Write-Host "  OK removed $agentJson"
         }
     }
-    if (Remove-Reparse $PluginLink) {
+    if (Remove-Reparse $PluginLink $expectedPluginTarget) {
         Write-Host "  OK removed $PluginLink"
     }
     if (Test-Path $RepoDir) {

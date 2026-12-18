@@ -123,4 +123,13 @@ describe('installer platform table consistency', () => {
       expect(shIds.has(id), `"install.sh ${id}" in README compatibility table`).toBe(true);
     }
   });
+
+  it('supports oh-my-pi with per-skill links in its native directory', () => {
+    expect(shRows).toContainEqual({
+      id: 'omp',
+      target: '$HOME/.omp/agent/skills',
+      style: 'per-skill',
+    });
+    expect(parseReadmeCompatTableIds(readme)).toContain('omp');
+  });
 });
