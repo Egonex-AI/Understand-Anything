@@ -22,6 +22,10 @@ export async function buildChatPromptWithProvider(
 
 function formatChatPrompt(context: ChatContext, query: string): string {
   const formattedContext = formatContextForPrompt(context);
+  const MAX_CONTEXT_CHARS = 2000;
+  const truncatedContext = formattedContext.length > MAX_CONTEXT_CHARS
+    ? formattedContext.slice(0, MAX_CONTEXT_CHARS) + "\n...[truncated]"
+    : formattedContext;
 
   return [
     "You are a knowledgeable assistant that answers questions about a software codebase.",
@@ -32,7 +36,7 @@ function formatChatPrompt(context: ChatContext, query: string): string {
     "",
     "---",
     "",
-    formattedContext,
+    truncatedContext,
     "---",
     "",
     `**User question:** ${query}`,
