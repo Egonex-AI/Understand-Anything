@@ -40,26 +40,28 @@ export class MarkdownParser implements AnalyzerPlugin {
 
   private extractSections(content: string): SectionInfo[] {
     const sections: SectionInfo[] = [];
-    const lines = content.split("\n");
-    let inFence = false;
-    let fenceMarker: string | null = null;
+    const lines = content.split(/\r?\n/);
+    let fence: string | undefined;
     for (let i = 0; i < lines.length; i++) {
-      // Toggle fenced-code-block state. Headings inside ``` or ~~~ blocks are
-      // shell-style comments, not document headings, and must be ignored.
-      const fenceMatch = lines[i].match(/^(```+|~~~+)/);
-      if (fenceMatch) {
-        if (!inFence) {
-          inFence = true;
-          fenceMarker = fenceMatch[1][0];
-        } else if (fenceMarker && lines[i].startsWith(fenceMarker)) {
-          inFence = false;
-          fenceMarker = null;
+      const line = lines[i];
+      const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (fence !== undefined) {
+        // A shorter or annotated fence can be literal content in a Markdown example.
+        if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length
+          && /^[ \t]*$/.test(line.slice(marker[0].length))) {
+          fence = undefined;
         }
         continue;
       }
-      if (inFence) continue;
+      if (marker) {
+        // Backtick fence info strings may not contain backticks.
+        if (marker[1][0] === "~" || !line.slice(marker[0].length).includes("`")) {
+          fence = marker[1];
+        }
+        continue;
+      }
 
-      const match = lines[i].match(/^(#{1,6})\s+(.+)/);
+      const match = line.match(/^(#{1,6})\s+(.+)/);
       if (match) {
         sections.push({
           name: match[2].trim(),
