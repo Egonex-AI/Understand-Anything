@@ -53,7 +53,9 @@ export class MarkdownParser implements AnalyzerPlugin {
         }
         continue;
       }
-      if (marker) {
+      // Only open fences at column zero. Without parsing list containers,
+      // an indented marker could be a list fence's closer, not a new opener.
+      if (marker && marker[0] === marker[1]) {
         // Backtick fence info strings may not contain backticks.
         if (marker[1][0] === "~" || !line.slice(marker[0].length).includes("`")) {
           fence = marker[1];

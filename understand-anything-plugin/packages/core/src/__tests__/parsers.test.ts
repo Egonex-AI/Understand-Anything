@@ -98,7 +98,7 @@ describe("MarkdownParser", () => {
 
   it("only closes a fence with a matching marker and no info string", () => {
     const content = [
-      "  ~~~ example",
+      "~~~ example",
       "~~~ another example",
       "# still in the fence",
       "````",
@@ -117,6 +117,17 @@ describe("MarkdownParser", () => {
     const content = "```example with `inline code`\n# A heading";
     expect(parser.analyzeFile("doc.md", content).sections).toEqual([
       { name: "A heading", level: 1, lineRange: [2, 2] },
+    ]);
+  });
+
+  it.each([
+    ["bulleted", "- ```sh", "  echo ready", "  ```"],
+    ["numbered", "1. ~~~sh", "   echo ready", "   ~~~"],
+  ])("keeps headings after fenced code in a %s list", (_type, opening, body, closing) => {
+    const content = ["# Guide", "", opening, body, closing, "", "## Deploy"].join("\n");
+    expect(parser.analyzeFile("doc.md", content).sections).toEqual([
+      { name: "Guide", level: 1, lineRange: [1, 6] },
+      { name: "Deploy", level: 2, lineRange: [7, 7] },
     ]);
   });
 
