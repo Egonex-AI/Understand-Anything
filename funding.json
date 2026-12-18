@@ -1,0 +1,58 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "entity": {
+    "type": "organisation",
+    "role": "maintainer",
+    "name": "Infinite Universe, Inc.",
+    "email": "contact@knowifylab.com",
+    "description": "Infinite Universe, Inc. co-holds copyright in the MIT-licensed Understand Anything project. This request supports maintenance of the public open-source repository, not the commercial hosted service.",
+    "webpageUrl": {
+      "url": "https://github.com/KnowifyLab"
+    }
+  },
+  "projects": [
+    {
+      "guid": "understand-anything",
+      "name": "Understand Anything",
+      "description": "An MIT-licensed developer tool that turns source code into explorable knowledge graphs, architecture maps, and guided tours.",
+      "webpageUrl": {
+        "url": "https://github.com/KnowifyLab/Understand-Anything"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/KnowifyLab/Understand-Anything"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "developer-tools",
+        "code-analysis",
+        "knowledge-graph"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-transfer",
+        "type": "bank",
+        "description": "Payment instructions are shared privately after award verification."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "oss-maintenance",
+        "status": "active",
+        "name": "Public open-source maintenance",
+        "description": "Six-month plan: USD 4,000 for maintainer triage and releases; USD 3,000 for cross-platform CI and regression fixtures; USD 2,000 for contributor and onboarding documentation and accessibility; USD 1,000 for public demo and release-artifact hosting. No commercial Cloud or customer inference is included.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "bank-transfer"
+        ]
+      }
+    ]
+  },
+  "version": "v1.1.1"
+}
