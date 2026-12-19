@@ -121,6 +121,17 @@ class TestTitleCaseWiki(unittest.TestCase):
         # Nested Index.md IS content
         self.assertIn("article:concepts/Index", article_ids)
 
+    def test_article_file_paths_are_relative_to_project_root(self) -> None:
+        manifest = pkb.parse_wiki(self.tmp)
+        articles = [n for n in manifest["nodes"] if n["type"] == "article"]
+        self.assertEqual(
+            {n["filePath"] for n in articles},
+            {"wiki/concepts/Index.md", "wiki/projects/Personal Wiki Second Brain.md"},
+        )
+        for article in articles:
+            with self.subTest(article=article["id"]):
+                self.assertTrue((self.tmp / article["filePath"]).is_file())
+
     def test_root_prefixed_category_links_resolve(self) -> None:
         """[[wiki/concepts/Index]] must map to article:concepts/Index when
         wiki/ is the detected article root (the #342 pilot saw every node
@@ -176,6 +187,17 @@ class TestLowercaseWikiStillWorks(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_article_file_paths_stay_unprefixed_without_wiki_directory(self) -> None:
+        manifest = pkb.parse_wiki(self.tmp)
+        articles = [n for n in manifest["nodes"] if n["type"] == "article"]
+        self.assertEqual(
+            {n["filePath"] for n in articles},
+            {"concepts/attention.md", "concepts/transformer.md"},
+        )
+        for article in articles:
+            with self.subTest(article=article["id"]):
+                self.assertTrue((self.tmp / article["filePath"]).is_file())
 
     def test_lowercase_layout_parses_with_categories_and_edges(self) -> None:
         signals = pkb.detect_format(self.tmp)
