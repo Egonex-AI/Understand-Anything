@@ -318,6 +318,15 @@ export const ja = {
     sourceNotUploaded: "ソースコードは Understand Anything Cloud にアップロードされません。リポジトリでファイルを開いてください。",
     viewSource: "リポジトリでソースを表示",
     madeWith: "Understand Anything で作成",
+    teamNotes: "チームのメモ",
+    notePlaceholder: "このコードについてチームが知っていることを書く",
+    addNote: "メモを追加",
+    saveNote: "保存",
+    cancelNote: "キャンセル",
+    editNote: "編集",
+    deleteNote: "削除",
+    notesPublic: "公開マップのメモは、リンクを知っている人なら誰でも見られます。",
+    noteFailed: "メモを保存できませんでした。もう一度お試しください。",
   },
 };
 

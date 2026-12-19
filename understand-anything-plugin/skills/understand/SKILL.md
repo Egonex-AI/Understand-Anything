@@ -10,6 +10,14 @@ Analyze the current codebase and produce a `knowledge-graph.json` file in the pr
 
 ## Options
 
+For focused questions about an existing published graph, read
+`$PLUGIN_ROOT/skills/graph-retrieval.md` after resolving `PLUGIN_ROOT` in Phase 0.
+Run `node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --
+"<question>"` to retrieve ranked context from the published baseline, and repeat
+after successful publication for questions about the new graph. Carry its
+freshness and completeness warnings into answers. The analysis pipeline below
+continues to use its complete scan, batches, validation, and publication inputs.
+
 - `$ARGUMENTS` may contain:
   - `--full` — Force a full rebuild, ignoring any existing graph
   - `--auto-update` — Enable automatic graph updates on commit (writes `autoUpdate: true` to `$UA_DIR/config.json`)
@@ -222,7 +230,7 @@ Determine whether to run a full analysis or incremental update.
    - `$UA_DIR/intermediate/scan-result.json`
    - `$UA_DIR/intermediate/changed-files.json`
    - `$UA_DIR/intermediate/batch-existing.json` for partial/architecture updates
-   - `$UA_DIR/intermediate/incremental-symbol-baseline.json`, the previous node inventory for reanalyzed files, bound to the base/head commits
+   - `$UA_DIR/intermediate/incremental-symbol-baseline.json`, the previous node inventory for reanalyzed files and the previous edges into them from other files, bound to the base/head commits
 
    Read `incremental-plan.json` and store its `action`, `filesToReanalyze`, `deletedFiles`, `rerunArchitecture`, and `rerunTour` values. Follow this gate:
 
@@ -338,6 +346,14 @@ Recovery also schedules source files whose semantic edges previously targeted a 
 
 Both forms read the freshly reconciled `$UA_DIR/intermediate/scan-result.json` and write `$UA_DIR/intermediate/batches.json`.
 
+Prepare structural evidence for every selected batch before dispatching file analyzers:
+
+```bash
+node "<SKILL_DIR>/prepare-structure.mjs" "$PROJECT_ROOT"
+```
+
+The helper uses a bounded pool of reusable workers and the shared content/version cache. It writes `structure-<batchIndex>.json` and `analysis-schedule.json` under `intermediate/`. Read the schedule and dispatch in its order, which places batches with larger measured input payloads first. Keep at most five file-analyzer tasks active and respect the host's model concurrency and token limits. A non-zero helper exit stops this phase. Preserve and report per-file extraction outcomes in the prepared evidence.
+
 Capture stderr. Append any line starting with `Warning:` to `$PHASE_WARNINGS` for the final report.
 
 If the script exits non-zero, the failure is hard — relay the full stderr to the user as a Phase 1.5 failure. Do not attempt to recover; the script's internal fallback (count-based) already handles recoverable issues. A non-zero exit means a fundamental problem (missing input file, malformed JSON, etc.).
@@ -348,7 +364,7 @@ If the script exits non-zero, the failure is hard — relay the full stderr to t
 
 ### Full analysis path
 
-Load `$UA_DIR/intermediate/batches.json` (produced by Phase 1.5). Iterate the `batches[]` array.
+Load `$UA_DIR/intermediate/batches.json` and dispatch its batches in the order recorded in `analysis-schedule.json`.
 
 Report: `[Phase 2/7] Analyzing files — <totalFiles> files in <totalBatches> batches (up to 5 concurrent)...`
 
@@ -371,7 +387,8 @@ Include the `Full analysis completion` line only for full-analysis dispatches. O
 > Languages: `<languages>`
 > Batch: `<batchIndex>/<totalBatches>`
 > Skill directory (for bundled scripts): `<SKILL_DIR>`
-> Output: write to `$UA_DIR/intermediate/batch-<batchIndex>.json` (single-file mode) OR `batch-<batchIndex>-part-<k>.json` (split mode, per Step B of your output protocol).
+> Prepared structure: `$UA_DIR/intermediate/structure-<batchIndex>.json`. Use this run's evidence and write semantic annotations to `$UA_DIR/intermediate/semantic-<batchIndex>.json`; run `materialize-batch.mjs` to generate the complete batch output and its part count.
+> Output: `materialize-batch.mjs` writes `$UA_DIR/intermediate/batch-<batchIndex>.json` or numbered `batch-<batchIndex>-part-<k>.json` files according to the output limits.
 > Full analysis completion: after all output parts for this batch are written, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>`. A single output uses partCount 1. Do not report success until this command succeeds. It records the run ID and exact output parts for the merge and publication checks.
 >
 > Pre-resolved import data for this batch (use directly — do NOT re-resolve imports from source):
@@ -436,6 +453,8 @@ The merge combines `batch-existing.json` with any fresh batch output. Its import
 
 Before dropping dangling endpoints, merge records normalized edge candidates from fresh batches in `incremental-edge-candidates.json`, bound to the base/head commits. Every successful validation reconciles their source and target IDs against accepted symbol replacements, including first-pass updates that need no retry. Retry also preserves these alongside surviving current edges, so an edge to the initially omitted symbol can be restored after repair. Edges from `batch-existing.json` are not collected as fresh evidence.
 
+No analyzer revisits a file that is not reanalyzed, so its previous edges into reanalyzed files (such as `calls` or `documents`) are kept as `inboundEdges` in `incremental-symbol-baseline.json` rather than in `batch-existing.json`. Every successful validation maps their targets through the accepted symbol replacements, never through an old ID the current analysis reused, adds them only where the candidate lacks the same edge, and drops those whose target no longer exists. `imports` edges are excluded because the refreshed `importMap` rebuilds them.
+
 Candidate endpoints use the current analysis's node and ownership descriptors before any baseline alias is applied: an ID reused by a different current symbol must keep its current meaning. During repair, incoming edges are deferred outside the ordinary retained batch until those original HEAD descriptors can be matched against replacement nodes, so temporary ID reuse cannot create a false edge during merge.
 
 The strict parser emits versioned, scoped symbol evidence with separate declaration-coverage gaps and runtime effects. Each entry records its kind, scope, name, source location, and reason. File, named-class, local, and unknown scopes are distinct; local scopes never act as wildcard uncertainty. Unknown names are explicit; a known declaration or installer on `B` cannot preserve a missing `A` symbol. Static keys retain their exact names, including the distinction between Ruby readers and writers. Dynamic keys, unresolved receiver bindings, installer aliases, and arbitrary evaluation only block identities compatible with that uncertainty. The report includes the matching evidence for investigation.
@@ -452,7 +471,7 @@ When the report has `unresolvedFiles`, prepare exactly one repair:
 node "<SKILL_DIR>/prepare-symbol-retry.mjs" "$PROJECT_ROOT"
 ```
 
-This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the file-analyzer prompt with the `Full analysis completion` line omitted and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
+This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. It prepares fresh `structure-<batchIndex>.json` files and `analysis-schedule.json` from the retry manifest, bound to the current run ID and manifest digest. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the file-analyzer prompt with the `Full analysis completion` line omitted and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
 
 If repair preparation fails, stop and retain diagnostics. If the repair dispatch or second symbol check still cannot account for a file, record that file with `record-incremental-failure.mjs`, including the unresolved IDs and reason. Remove all of that file's nodes and incident edges from the current batches, then merge the retained successful results. The published analysis report marks the omitted file as pending; it receives no analyzed fingerprint. Never concatenate old nodes or old semantic edges into the candidate to satisfy the gate. Other merge failures without eligible unresolved files stop immediately. On success, continue to the applicable architecture/tour phases.
 
@@ -875,7 +894,7 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
    - Code lessons written (detailed / overview-only counts; report when skipped)
    - Any warnings from the reviewer
    - Path to the output file: `$UA_DIR/knowledge-graph.json`
-   - Unless `~/.understand-anything/cloud.json` exists (the user already publishes to the cloud), one closing line in the output language: the graph can be shared as a link, or privately with a team, with the `understand-publish` skill (`/understand-publish` on most platforms); public graphs are free — https://understand-anything.com/pricing
+   - Unless `~/.understand-anything/cloud.json` exists (the user already publishes to the cloud), one closing line in the output language: the graph can be shared as a link, or privately with a team, with the `understand-publish` skill (`/understand-publish` on most platforms); plans start at $5/month — https://understand-anything.com/pricing
    - The update notice, if any: run `node "$PLUGIN_ROOT/hooks/update-check.mjs"`. If it prints a line, end the summary with it (translate the sentence into the output language if needed, but keep version numbers, commands and links unchanged). It prints nothing when the plugin is current, the check is turned off, or GitHub is unreachable; never report its silence as an error.
 
 4. After successful publication, automatically launch the dashboard by invoking the `/understand-dashboard` skill.

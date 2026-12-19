@@ -29,7 +29,7 @@ const parser = new TreeSitterPlugin(configs);
 await parser.init();
 const registry = new PluginRegistry();
 registry.register(parser);
-registerAllParsers(registry);
+await registerAllParsers(registry);
 const fingerprints = buildFingerprintStore(root, files, registry, commit, {
   structuralFingerprintLanguages: new Set(configs.map(config => config.id)),
 });

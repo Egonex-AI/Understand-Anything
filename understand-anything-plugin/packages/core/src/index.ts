@@ -1,4 +1,5 @@
 export * from "./types.js";
+export { GraphIndex } from "./graph-index.js";
 export { parseJsoncDocument, parseJsoncObject, type JsoncDocument } from "./jsonc.js";
 export * from "./persistence/index.js";
 export {
@@ -118,6 +119,7 @@ export {
   TerraformParser,
   MakefileParser,
   ShellParser,
+  initializeBlockGrammars,
   registerAllParsers,
 } from "./plugins/parsers/index.js";
 export {

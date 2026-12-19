@@ -6,6 +6,8 @@ import {
   BackgroundVariant,
   Controls,
   MiniMap,
+  useNodesInitialized,
+  useReactFlow,
 } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -168,6 +170,10 @@ function DomainGraphViewInner() {
   const domainGraph = useDashboardStore((s) => s.domainGraph);
   const activeDomainId = useDashboardStore((s) => s.activeDomainId);
   const clearActiveDomain = useDashboardStore((s) => s.clearActiveDomain);
+  const focusNodeId = useDashboardStore((s) => s.focusNodeId);
+  const searchResults = useDashboardStore((s) => s.searchResults);
+  const nodesInitialized = useNodesInitialized();
+  const { fitView } = useReactFlow();
   const { t } = useI18n();
 
   // Build structural nodes/edges/dims synchronously; only the layout call
@@ -218,7 +224,20 @@ function DomainGraphViewInner() {
     };
   }, [built]);
 
-  const { nodes, edges } = layout;
+  const { edges } = layout;
+  const nodes = useMemo(() => {
+    const matched = new Set(searchResults.map((result) => result.nodeId));
+    return layout.nodes.map((node) => ({ ...node, style: {
+      ...node.style,
+      ...(matched.has(node.id) ? { boxShadow: "0 0 0 2px var(--color-accent)", borderRadius: 12 } : {}),
+    } }));
+  }, [layout.nodes, searchResults]);
+
+  useEffect(() => {
+    if (nodesInitialized && focusNodeId && layout.nodes.some((node) => node.id === focusNodeId)) {
+      void fitView({ nodes: [{ id: focusNodeId }], padding: 0.4, duration: 300, maxZoom: 1.2 });
+    }
+  }, [nodesInitialized, focusNodeId, layout.nodes, fitView]);
 
   // Double-click is handled by individual node components (e.g. DomainClusterNode)
 

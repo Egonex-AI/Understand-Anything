@@ -39,7 +39,7 @@
 </p>
 
 > [!TIP]
-> **New: Understand Anything Cloud.** Share a graph as a link, or keep one private map for your whole team, with `/understand-publish`. Public graphs are free. [See plans →](https://understand-anything.com/pricing)
+> **New: Understand Anything Cloud.** Analyze once, then share the graph as a link or keep one private map for your whole team with `/understand-publish`. Teammates open it without running the analysis again. Plans start at $5/month. [See plans →](https://understand-anything.com/pricing)
 
 ---
 
@@ -345,7 +345,7 @@ git add .gitattributes .ua/
 
 ### Publish to Understand Anything Cloud
 
-`/understand-publish` uploads the graph to [understand-anything.com](https://understand-anything.com) and prints a link to the full interactive dashboard — nothing to commit, nothing for teammates to install. Public graphs are free. Pro and Team keep graphs private, add a shared team workspace and multi-repo views, and serve the graph to your agents over MCP. Details in [docs/cloud.md](docs/cloud.md); plans at [understand-anything.com/pricing](https://understand-anything.com/pricing).
+`/understand-publish` uploads the graph to [understand-anything.com](https://understand-anything.com) and prints a link to the full interactive dashboard — nothing to commit, nothing for teammates to install. Uploading is part of the Pro and Team plans: graphs stay private or are shared by link, Team adds a shared team workspace and multi-repo views, and both serve the graph to your agents over MCP. Details in [docs/cloud.md](docs/cloud.md); plans at [understand-anything.com/pricing](https://understand-anything.com/pricing).
 
 ### View the dashboard without Claude Code
 

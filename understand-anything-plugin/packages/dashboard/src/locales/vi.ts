@@ -318,6 +318,15 @@ export const vi = {
     sourceNotUploaded: "Mã nguồn không được tải lên Understand Anything Cloud. Hãy mở tệp trong kho mã.",
     viewSource: "Xem mã nguồn trong kho mã",
     madeWith: "Tạo bằng Understand Anything",
+    teamNotes: "Ghi chú của nhóm",
+    notePlaceholder: "Thêm những gì nhóm biết về phần này",
+    addNote: "Thêm ghi chú",
+    saveNote: "Lưu",
+    cancelNote: "Hủy",
+    editNote: "Sửa",
+    deleteNote: "Xóa",
+    notesPublic: "Ghi chú trên bản đồ công khai hiển thị với bất kỳ ai có liên kết.",
+    noteFailed: "Không lưu được ghi chú. Hãy thử lại.",
   },
 };
 

@@ -31,7 +31,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -53,7 +53,8 @@ try {
 } catch {
   core = await import(pathToFileURL(resolve(PLUGIN_ROOT, 'packages/core/dist/index.js')).href);
 }
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers, resolveUaDir } = core;
+const { resolveUaDir } = core;
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
 
 import Graph from 'graphology';
 import louvain from 'graphology-communities-louvain';
@@ -66,21 +67,7 @@ import louvain from 'graphology-communities-louvain';
  * Returns Map<path, string[]>.
  */
 async function extractExports(projectRoot, codeFiles) {
-  let registry;
-  try {
-    const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
-    const tsPlugin = new TreeSitterPlugin(tsConfigs);
-    await tsPlugin.init();
-    registry = new PluginRegistry();
-    registry.register(tsPlugin);
-    registerAllParsers(registry);
-  } catch (err) {
-    process.stderr.write(
-      `Warning: compute-batches: tree-sitter init failed (${err.message}) ` +
-      `— all symbols=[] in neighborMap — cross-batch edges limited to file-level\n`,
-    );
-    return new Map(codeFiles.map(f => [f.path, []]));
-  }
+  const runtime = new AnalysisRuntime(projectRoot);
 
   const exportsByPath = new Map();
 
@@ -121,7 +108,9 @@ async function extractExports(projectRoot, codeFiles) {
         continue;
       }
       try {
-        const analysis = registry.analyzeFile(file.path, content);
+        const { analysis } = await runtime.analyze(file, content, (failure) => {
+          throw new Error(failure.message);
+        });
         const names = (analysis?.exports || []).map(e => e.name).filter(Boolean);
         exportsByPath.set(file.path, names);
       } catch (err) {
@@ -666,6 +655,7 @@ async function main() {
   writeFileSync(outPath, JSON.stringify(output, null, 2), 'utf-8');
   writeFileSync(join(dirname(outPath), 'analysis-run.json'), JSON.stringify({
     runId,
+    manifestFile: basename(outPath),
     manifestDigest: createHash('sha256').update(readFileSync(outPath)).digest('hex'),
   }, null, 2));
   const batchSizes = finalBatches.map(b => b.files.length);
