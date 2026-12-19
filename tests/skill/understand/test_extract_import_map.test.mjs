@@ -62,6 +62,20 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each([false, true])('selects tsconfig before parsing a superseded jsconfig (reverse=%s)', (reverse) => {
+    const source = {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      'jsconfig.json': '{ invalid',
+      'src/index.js': "import '@/helper';",
+      'src/helper.js': 'export const helper = 1;',
+    };
+    projectRoot = setupTree(source);
+    const files = Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'javascript', fileCategory: path.endsWith('.json') ? 'config' : 'code' }));
+    const result = runScript(projectRoot, { projectRoot, files: reverse ? files.reverse() : files });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.js']).toEqual(['src/helper.js']);
+  });
+
   let projectRoot;
 
   afterEach(() => {
@@ -740,6 +754,56 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toMatch(/[Cc]ircular/);
     expect(result.output).toBeNull();
+  });
+
+  it.each(['jsconfig.json', 'tsconfig.json'])('resolves declaration-relative inherited aliases in %s', configName => {
+    projectRoot = setupTree({
+      'config/base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../lib/*'] } } }),
+      [configName]: JSON.stringify({ extends: './config/base.json' }),
+      'app/page.js': "import { value } from '@/thing.js'; export { value };",
+      'lib/thing.js': 'export const value = 1;',
+    });
+    const result = runScript(projectRoot, { projectRoot, files: [
+      { path: configName, language: 'json', fileCategory: 'config' },
+      { path: 'app/page.js', language: 'javascript', fileCategory: 'code' },
+      { path: 'lib/thing.js', language: 'javascript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/page.js']).toEqual(['lib/thing.js']);
+  });
+
+  it('resolves jsconfig.json paths aliases in a JS-only project', () => {
+    projectRoot = setupTree({
+      'jsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'] } } }),
+      'app/page.js': "import { value } from '@/lib/thing.js'; export { value };",
+      'lib/thing.js': 'export const value = 1;',
+    });
+    const result = runScript(projectRoot, { projectRoot, files: [
+      { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'app/page.js', language: 'javascript', fileCategory: 'code' },
+      { path: 'lib/thing.js', language: 'javascript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/page.js']).toContain('lib/thing.js');
+  });
+
+  it('prefers tsconfig.json over jsconfig.json when a directory holds both', () => {
+    projectRoot = setupTree({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@ts/*': ['./lib/*'] } } }),
+      'jsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@js/*': ['./lib/*'] } } }),
+      'src/app.ts': "import { value } from '@ts/thing'; import { other } from '@js/other'; export { value, other };",
+      'lib/thing.ts': 'export const value = 1;',
+      'lib/other.ts': 'export const other = 2;',
+    });
+    const result = runScript(projectRoot, { projectRoot, files: [
+      { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
+      { path: 'lib/thing.ts', language: 'typescript', fileCategory: 'code' },
+      { path: 'lib/other.ts', language: 'typescript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/app.ts']).toEqual(['lib/thing.ts']);
   });
 
   // ── #294: NodeNext / ESM TypeScript `.js → .ts` rewrite ────────────────

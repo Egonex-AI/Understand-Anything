@@ -249,6 +249,7 @@ function parseTsConfigText(raw, filename, cache) {
  * Returns an empty map if no tsconfigs are found — many JS-only projects
  * have none, and relative imports still resolve without one. Malformed
  * tsconfigs stop extraction before an incomplete import map is written.
+ * `jsconfig.json` supplies aliases when its directory has no tsconfig.json.
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
@@ -257,22 +258,25 @@ async function loadTsConfigs(projectRoot, files) {
   const failures = [];
   // Collect the candidate paths in the original file order before reading,
   // so warning emit order matches the previous sequential implementation.
-  const candidates = [];
+  const candidates = new Map();
   for (const f of files) {
     const p = toPosix(f.path);
     const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
-    if (base !== 'tsconfig.json') continue;
+    if (base !== 'tsconfig.json' && base !== 'jsconfig.json') continue;
     const absPath = join(projectRoot, p);
-    if (!existsSync(absPath)) continue;
-    candidates.push({ key: p, absPath });
+    const directory = dirOf(p);
+    if (base === 'tsconfig.json' || !candidates.has(directory)) {
+      candidates.set(directory, { key: p, absPath });
+    }
   }
-  const reads = await readFilesParallel(candidates);
+  const reads = await readFilesParallel([...candidates.values()]);
   for (const { key: p, raw, err } of reads) {
+    const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
     if (err) {
       failures.push({ path: p, stage: 'resolver-config-read', message: err.message });
       // absPath isn't carried through the helper return shape; reconstruct it.
       warnings.push(
-        `Warning: extract-import-map: tsconfig.json at ${join(projectRoot, p)} failed ` +
+        `Warning: extract-import-map: ${base} at ${join(projectRoot, p)} failed ` +
         `to read (${err.message}) — path aliases from this config will ` +
         `not be applied — relative imports unaffected\n`,
       );
