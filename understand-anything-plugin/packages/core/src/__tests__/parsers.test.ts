@@ -76,6 +76,61 @@ describe("MarkdownParser", () => {
     expect(result.sections!.map((s) => s.name)).toEqual(["Real Title", "Real Section"]);
   });
 
+  it("keeps shorter nested fences inside Markdown examples", () => {
+    const content = [
+      "# Guide",
+      "",
+      "````markdown",
+      "```sh",
+      "# not a heading",
+      "echo ready",
+      "```",
+      "````",
+      "",
+      "## Deploy",
+      "Copy the build.",
+    ].join("\n");
+    expect(parser.analyzeFile("README.md", content).sections).toEqual([
+      { name: "Guide", level: 1, lineRange: [1, 9] },
+      { name: "Deploy", level: 2, lineRange: [10, 11] },
+    ]);
+  });
+
+  it("only closes a fence with a matching marker and no info string", () => {
+    const content = [
+      "~~~ example",
+      "~~~ another example",
+      "# still in the fence",
+      "````",
+      "# still in the fence",
+      "    ~~~~",
+      "# still in the fence",
+      "   ~~~~\t",
+      "# After fence",
+    ].join("\r\n");
+    expect(parser.analyzeFile("doc.md", content).sections).toEqual([
+      { name: "After fence", level: 1, lineRange: [9, 9] },
+    ]);
+  });
+
+  it("does not open a backtick fence when its info string contains a backtick", () => {
+    const content = "```example with `inline code`\n# A heading";
+    expect(parser.analyzeFile("doc.md", content).sections).toEqual([
+      { name: "A heading", level: 1, lineRange: [2, 2] },
+    ]);
+  });
+
+  it.each([
+    ["bulleted", "- ```sh", "  echo ready", "  ```"],
+    ["numbered", "1. ~~~sh", "   echo ready", "   ~~~"],
+  ])("keeps headings after fenced code in a %s list", (_type, opening, body, closing) => {
+    const content = ["# Guide", "", opening, body, closing, "", "## Deploy"].join("\n");
+    expect(parser.analyzeFile("doc.md", content).sections).toEqual([
+      { name: "Guide", level: 1, lineRange: [1, 6] },
+      { name: "Deploy", level: 2, lineRange: [7, 7] },
+    ]);
+  });
+
   it("re-enters heading detection after the fence closes", () => {
     const content = [
       "```",
