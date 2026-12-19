@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // This synchronous subprocess suite can exceed 60 seconds on Windows. Yield
@@ -1272,18 +1273,32 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
   it('does not connect workspace imports blocked by the export map', () => {
     const result = runFixture({
       'package.json': '{"workspaces":["packages/*"]}',
-      'packages/shared/package.json': '{"name":"shared","exports":{".":null,"./public":"./public.ts","./blocked":null}}',
+      'packages/shared/package.json': '{"name":"shared","exports":{".":null,"./public":"./public.ts","./blocked":null,"./conditional":{"require":"./private.ts"}}}',
       'packages/shared/src/index.ts': 'export {};',
       'packages/shared/public.ts': 'export {};',
       'packages/shared/private.ts': 'export {};',
       'packages/shared/blocked.ts': 'export {};',
+      'packages/shared/conditional.ts': 'export {};',
       'packages/root-only/package.json': '{"name":"root-only","exports":"./index.ts"}',
       'packages/root-only/index.ts': 'export {};',
       'packages/root-only/private.ts': 'export {};',
-      'src/main.ts': "import 'shared'; import 'shared/public'; import 'shared/private'; import 'shared/blocked'; import 'root-only/private';",
+      'src/main.ts': "import 'shared'; import 'shared/public'; import 'shared/private'; import 'shared/blocked'; import 'shared/conditional'; import 'root-only/private';",
     });
     expect(result.status, result.stderr).toBe(0);
     expect(result.output.importMap['src/main.ts']).toEqual(['packages/shared/public.ts']);
+  });
+
+  it('respects null conditional exports without selecting later defaults', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/blocked/package.json': '{"name":"blocked","exports":{"node":{"require":null},"default":"./index.js"}}',
+      'packages/blocked/index.js': 'module.exports = 1;',
+      'src/main.cjs': "require('blocked');",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/main.cjs']).toEqual([]);
+    const nativeRequire = createRequire(join(projectRoot, 'packages/blocked/consumer.cjs'));
+    expect(() => nativeRequire.resolve('blocked')).toThrow(expect.objectContaining({ code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }));
   });
 
   it('uses a runtime default before a nested type-only workspace target', () => {

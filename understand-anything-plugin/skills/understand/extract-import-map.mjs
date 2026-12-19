@@ -1009,25 +1009,29 @@ function workspaceExportTargets(value, conditions) {
   const runtime = [];
   const fallback = [];
   function visit(target, fallbackOnly = false) {
+    if (target === null) return true;
     if (typeof target === 'string') {
       (fallbackOnly ? fallback : runtime).push(target);
       return;
     }
     if (Array.isArray(target)) {
-      for (const entry of target) visit(entry, fallbackOnly);
-      return;
+      const before = runtime.length + fallback.length;
+      let blocked = target.length === 0;
+      for (const entry of target) blocked = visit(entry, fallbackOnly) || blocked;
+      return blocked && runtime.length + fallback.length === before;
     }
     if (!target || typeof target !== 'object') return;
     const keys = Object.keys(target);
-    if (keys.includes('source')) visit(target.source, fallbackOnly);
+    if (keys.includes('source') && visit(target.source, fallbackOnly)) return true;
     for (const key of keys) {
-      if (conditions.runtime.has(key)) visit(target[key], fallbackOnly);
+      if (conditions.runtime.has(key) && visit(target[key], fallbackOnly)) return true;
     }
     for (const key of keys) {
       if (conditions.fallback.has(key)) visit(target[key], true);
     }
   }
-  visit(value);
+  const blocked = visit(value);
+  if (blocked && runtime.length === 0) return [];
   return [...runtime, ...fallback];
 }
 
@@ -1189,7 +1193,9 @@ function resolveWorkspaceImport(specifier, ctx, isRequire = false) {
       const conditions = isRequire
         ? WORKSPACE_REQUIRE_CONDITIONS
         : WORKSPACE_IMPORT_CONDITIONS;
-      for (const target of workspaceExportTargets(match.value, conditions)) {
+      const targets = workspaceExportTargets(match.value, conditions);
+      if (targets.length === 0) return null;
+      for (const target of targets) {
         const expanded = match.capture === null ? target : target.replaceAll('*', () => match.capture);
         const probed = probeWorkspaceTarget(pkg.dir, expanded, ctx);
         if (probed) return probed;
