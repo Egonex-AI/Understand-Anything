@@ -949,7 +949,17 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
     }
     const candidateModule = rootParts.concat(tailSegments);
     const matches = resolvePythonProbe(candidateModule, specifiers, ctx);
-    if (matches.length > 0) return matches.filter((target) => target !== importerPath);
+    if (matches.length > 0) return matches.filter(target => target !== importerPath);
+
+    // PEP 517 / setuptools src-layout: probe `<ancestor>/src` as a sibling
+    // Python root unless that `src/` directory is itself a Python package
+    // (`src/__init__.py` present).
+    const srcParts = rootParts.concat('src');
+    const srcInit = `${srcParts.join('/')}/__init__.py`;
+    if (!ctx.fileSet.has(srcInit)) {
+      const srcMatches = resolvePythonProbe(srcParts.concat(tailSegments), specifiers, ctx);
+      if (srcMatches.length > 0) return srcMatches.filter(target => target !== importerPath);
+    }
   }
   return [];
 }
@@ -978,23 +988,17 @@ function resolvePythonProbe(moduleParts, specifiers, ctx) {
   }
   if (ctx.fileSet.has(packageInit)) {
     matches.push(packageInit);
-    // Package match: probe each specifier as a submodule
-    if (Array.isArray(specifiers)) {
-      for (const spec of specifiers) {
-        // Wildcard `*` and qualified specifiers (`Foo.bar`) skip; the
-        // surface name is what tree-sitter records for `from pkg import x`.
-        if (!spec || spec === '*' || spec.includes('.')) continue;
-        const subFile = `${base}/${spec}.py`;
-        const subInit = `${base}/${spec}/__init__.py`;
-        if (ctx.fileSet.has(subFile)) matches.push(subFile);
-        else if (ctx.fileSet.has(subInit)) matches.push(subInit);
-      }
-    }
-    return matches;
   }
-
-  // No match — external package.
-  return [];
+  if (Array.isArray(specifiers)) {
+    for (const spec of specifiers) {
+      if (!spec || spec === '*' || spec.includes('.')) continue;
+      const subFile = `${base}/${spec}.py`;
+      const subInit = `${base}/${spec}/__init__.py`;
+      if (ctx.fileSet.has(subFile)) matches.push(subFile);
+      else if (ctx.fileSet.has(subInit)) matches.push(subInit);
+    }
+  }
+  return matches;
 }
 
 // ---------------------------------------------------------------------------
