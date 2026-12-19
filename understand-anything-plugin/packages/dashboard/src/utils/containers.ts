@@ -103,18 +103,23 @@ const MIN_LABEL_OVERLAP = 0.5;
  * Replaces the fallback "Cluster X" names of community containers with
  * names from `labels`. Matching uses member overlap, not ids: community ids
  * are numbered by the detection run and can shift when the graph changes.
+ * Only nodes in the clustering basis count toward overlap. A label can also
+ * list documents or services that the dashboard did not cluster.
  * Each label names at most one container (best overlap first).
  */
 function applyLabels(
   containers: DerivedContainer[],
   labels: ContainerLabel[],
 ): DerivedContainer[] {
+  const basis = new Set(containers.flatMap((container) => container.nodeIds));
+  const labelMembers = labels.map(
+    ({ nodeIds }) => new Set(nodeIds.filter((id) => basis.has(id))),
+  );
   const pairs: { ci: number; li: number; score: number }[] = [];
   containers.forEach((c, ci) => {
     if (c.strategy !== "community") return;
     const members = new Set(c.nodeIds);
-    labels.forEach((l, li) => {
-      const labelIds = new Set(l.nodeIds);
+    labelMembers.forEach((labelIds, li) => {
       let shared = 0;
       for (const id of labelIds) if (members.has(id)) shared++;
       const union = members.size + labelIds.size - shared;
