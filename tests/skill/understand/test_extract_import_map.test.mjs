@@ -674,6 +674,19 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
 });
 
 describe('extract-import-map.mjs — Python resolver', () => {
+  it('resolves namespace package submodules in src layouts without creating package nodes', () => {
+    const source = {
+      'tests/test_namespace.py': 'from namespace_pkg import helper\nfrom namespace_pkg.deep import child\nfrom namespace_pkg import absent\n',
+      'src/namespace_pkg/helper.py': 'VALUE = 42\n',
+      'src/namespace_pkg/deep/child.py': 'VALUE = 43\n',
+      'src/namespace_pkg/other.py': 'VALUE = 44\n',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'python', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['tests/test_namespace.py']).toEqual(['src/namespace_pkg/deep/child.py', 'src/namespace_pkg/helper.py']);
+  });
+
   it('excludes relative self imports and stops at the first absolute module', async () => {
     const { resolvePythonImport } = await import(pathToFileURL(SCRIPT).href);
     const context = { fileSet: new Set(['src/main.py', 'main.py', 'src/helper.py']) };
