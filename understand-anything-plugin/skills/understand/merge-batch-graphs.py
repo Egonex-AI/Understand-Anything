@@ -1,12 +1,14 @@
 import json
 import hashlib
 import os
+import posixpath
 import re
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 
 def resolve_ua_dir(root: Path) -> Path:
@@ -1290,8 +1292,8 @@ def _cs_path_inside_dir(path: str, directory: str) -> bool:
 
 
 def _cs_project_key_for_path(file_path: str, project_dirs: list[str]) -> str | None:
-    if len(project_dirs) <= 1:
-        return project_dirs[0] if project_dirs else "__implicit_csharp_project__"
+    if not project_dirs:
+        return "__implicit_csharp_project__"
     matches = [
         directory
         for directory in project_dirs
@@ -1300,6 +1302,36 @@ def _cs_project_key_for_path(file_path: str, project_dirs: list[str]) -> str | N
     if not matches:
         return None
     return sorted(matches, key=lambda directory: (-len(directory.split("/")), directory))[0]
+
+
+def _cs_visible_projects(paths: list[str], project_root: Path | None) -> dict[str, set[str]]:
+    projects = {path for path in paths if _cs_is_project_path(path)}
+    references = {_cs_dir_of(path): {_cs_dir_of(path)} for path in projects}
+    if project_root is not None:
+        for path in projects:
+            def visit(element: ElementTree.Element, excluded: bool = False) -> None:
+                excluded = excluded or bool(element.get("Condition"))
+                if element.tag.rsplit("}", 1)[-1] == "ProjectReference":
+                    include = element.get("Include", "")
+                    output = element.get("ReferenceOutputAssembly", "true")
+                    for child in element:
+                        if child.tag.rsplit("}", 1)[-1] == "ReferenceOutputAssembly":
+                            output = child.text or ""
+                    if not excluded and output.strip().lower() != "false" and include and not re.search(r"[$*?;]", include):
+                        target = posixpath.normpath(posixpath.join(_cs_dir_of(path), include.replace("\\", "/")))
+                        if target in projects:
+                            references[_cs_dir_of(path)].add(_cs_dir_of(target))
+                for child in element:
+                    visit(child, excluded)
+            visit(ElementTree.parse(project_root / path).getroot())
+    for visible in references.values():
+        pending = list(visible)
+        while pending:
+            for target in references.get(pending.pop(), set()):
+                if target not in visible:
+                    visible.add(target)
+                    pending.append(target)
+    return references
 
 
 def _cs_project_paths_from_assembled(assembled: dict[str, Any]) -> list[str]:
@@ -1371,6 +1403,7 @@ def _load_csharp_extract_results(
 def _cs_build_indexes(
     results: list[dict[str, Any]],
     project_paths: list[str] | None = None,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
     files: dict[str, dict[str, Any]] = {}
     full_name_index: dict[str, list[dict[str, Any]]] = {}
@@ -1401,6 +1434,8 @@ def _cs_build_indexes(
             "classes": [],
             "classNameCounts": Counter(),
             "functions": [],
+            "typeArities": {re.sub(r"\s+", "", entry["text"]): entry.get("arity", 0)
+                            for entry in result.get("typeReferences", []) if isinstance(entry.get("text"), str)},
             "functionNameCounts": Counter(),
             "callGraph": result.get("callGraph", [])
             if isinstance(result.get("callGraph"), list)
@@ -1461,6 +1496,7 @@ def _cs_build_indexes(
         "files": files,
         "fullNameIndex": full_name_index,
         "projectDirs": project_dirs,
+        "visibleProjects": _cs_visible_projects(project_paths or [], project_root),
         "globalUsingNamespacesByProject": global_using_namespaces_by_project,
     }
 
@@ -1474,6 +1510,9 @@ def _cs_resolve_type(
     type_name = _cs_strip_type(type_text)
     if not type_name or type_name in _CS_BUILTIN_TYPES:
         return "unresolved", None
+    normalized = re.sub(r"\s+", "", str(type_text))
+    normalized = re.sub(r"(?:\[\]|\?)+$", "", normalized)
+    arity = indexes.get("typeArities", {}).get(normalized) if "<" in normalized else 0
 
     candidate_groups: list[list[str]] = []
 
@@ -1510,7 +1549,7 @@ def _cs_resolve_type(
             scope = scope.rsplit(".", 1)[0] if "." in scope else ""
     for candidates in candidate_groups:
         matches = [declaration for candidate in dict.fromkeys(candidates) for declaration in indexes["fullNameIndex"].get(candidate, [])
-                   if bool(declaration.get("typeParameters")) == ("<" in str(type_text))]
+                   if len(declaration.get("typeParameters", [])) == arity]
         if len(matches) == 1:
             return "resolved", matches[0]
         if len(matches) > 1:
@@ -1603,8 +1642,8 @@ def _cs_declared_dependency_types(
     unique: list[str] = []
     seen: set[str] = set()
     for reference in references:
-        normalized = _cs_strip_type(reference)
-        if not normalized or normalized in seen or normalized in cls.get("typeParameters", []):
+        normalized = re.sub(r"\s+", "", reference)
+        if not normalized or normalized in seen or _cs_strip_type(reference) in cls.get("typeParameters", []):
             continue
         seen.add(normalized)
         unique.append(reference)
@@ -1802,7 +1841,7 @@ def link_csharp_deterministic_edges(
     if not results:
         return stats, warnings
 
-    indexes = _cs_build_indexes(results, _cs_project_paths_from_assembled(assembled))
+    indexes = _cs_build_indexes(results, _cs_project_paths_from_assembled(assembled), project_root)
     node_ids = {
         node.get("id")
         for node in assembled.get("nodes", [])
@@ -1826,8 +1865,23 @@ def link_csharp_deterministic_edges(
         stats["dependsOnSkipped"] += 1
         stats[reason] += 1
 
-    for file_path in sorted(indexes["files"]):
-        file_info = indexes["files"][file_path]
+    all_indexes = indexes
+    scoped_indexes = {}
+    for file_path in sorted(all_indexes["files"]):
+        file_info = all_indexes["files"][file_path]
+        project = _cs_project_key_for_path(file_path, all_indexes["projectDirs"])
+        visible = all_indexes["visibleProjects"].get(project, {project})
+        if project not in scoped_indexes:
+            full_name_index = {}
+            for name, declarations in all_indexes["fullNameIndex"].items():
+                own = [entry for entry in declarations if _cs_project_key_for_path(entry["filePath"], all_indexes["projectDirs"]) == project]
+                own_arities = {len(entry.get("typeParameters", [])) for entry in own}
+                matches = own + [entry for entry in declarations if len(entry.get("typeParameters", [])) not in own_arities
+                                 and _cs_project_key_for_path(entry["filePath"], all_indexes["projectDirs"]) in visible]
+                if matches:
+                    full_name_index[name] = matches
+            scoped_indexes[project] = full_name_index
+        indexes = {**all_indexes, "fullNameIndex": scoped_indexes[project], "typeArities": file_info["typeArities"]}
         for cls in sorted(
             file_info["classes"],
             key=lambda item: (item["lineRange"][0], item.get("name", "")),
@@ -1977,9 +2031,12 @@ def link_csharp_deterministic_edges(
                         if isinstance(field, dict) and field.get("name") == receiver:
                             receiver_type = field.get("type")
                             break
-                if receiver_type is None:
+                static_receiver = receiver_type is None
+                if static_receiver and receiver in caller_cls.get("properties", []):
                     skip_call("callsNoReceiverType")
                     continue
+                if static_receiver:
+                    receiver_type = receiver
 
                 stats["receiverTypesFound"] += 1
                 status, target_class = _cs_resolve_type(
@@ -2002,6 +2059,9 @@ def link_csharp_deterministic_edges(
                     skip_call("callsTargetMethodAmbiguous")
                     continue
                 if target_status != "resolved" or target_fn is None:
+                    skip_call("callsTargetMethodMissing")
+                    continue
+                if static_receiver and not target_fn.get("isStatic"):
                     skip_call("callsTargetMethodMissing")
                     continue
                 stats["targetMethodsResolved"] += 1
@@ -2028,7 +2088,7 @@ def link_csharp_deterministic_edges(
                 continue
 
             if _CS_IDENTIFIER_RE.match(callee):
-                if callee in caller_fn.get("localNames", []) or callee in caller_fn.get("params", []):
+                if callee in caller_fn.get("localNames", []) or callee in caller_fn.get("params", []) or callee in caller_cls.get("properties", []):
                     skip_call("callsUnsupportedCallee")
                     continue
                 containing_methods = [
@@ -2036,12 +2096,30 @@ def link_csharp_deterministic_edges(
                     if fn.get("name") == callee
                     and caller_cls["lineRange"][0] <= fn["lineRange"][0] <= caller_cls["lineRange"][1]
                 ]
+                target_class = caller_cls
+                if not containing_methods:
+                    static_targets = []
+                    for entry in using_namespaces:
+                        if entry.get("kind") != "static":
+                            continue
+                        status, candidate = _cs_resolve_type(entry["source"], entry.get("namespace", ""), using_namespaces, indexes)
+                        if status == "resolved" and candidate is not None:
+                            method_status, method = _cs_target_method_function(candidate, callee, indexes)
+                            if method_status == "resolved" and method is not None and method.get("isStatic"):
+                                if (candidate, method) not in static_targets:
+                                    static_targets.append((candidate, method))
+                    if len(static_targets) == 1:
+                        target_class, method = static_targets[0]
+                        containing_methods = [method]
+                    elif len(static_targets) > 1:
+                        skip_call("callsTargetMethodAmbiguous")
+                        continue
                 if not containing_methods:
                     skip_call("callsTargetMethodMissing")
                     continue
                 if (
                     len(containing_methods) != 1
-                    or file_info["functionNameCounts"].get(callee, 0) != 1
+                    or indexes["files"][target_class["filePath"]]["functionNameCounts"].get(callee, 0) != 1
                 ):
                     skip_call("callsTargetMethodAmbiguous")
                     continue
@@ -2059,8 +2137,8 @@ def link_csharp_deterministic_edges(
                     node_ids,
                     existing_edges,
                     containing_methods[0],
-                    caller_cls,
-                    file_info["path"],
+                    target_class,
+                    target_class["filePath"],
                     stats,
                 )
                 if _cs_add_edge(assembled["edges"], existing_edges, caller_id, target_id, "calls", 0.8):

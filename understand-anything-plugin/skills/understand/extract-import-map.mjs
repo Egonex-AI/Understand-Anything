@@ -74,6 +74,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // skills/understand/ -> plugin root is two dirs up
 const pluginRoot = resolve(__dirname, '../..');
 const require = createRequire(resolve(pluginRoot, 'package.json'));
+const sax = require('sax');
 
 // ---------------------------------------------------------------------------
 // Resolve @understand-anything/core
@@ -1396,9 +1397,7 @@ function pathIsInsideDir(path, dir) {
 }
 
 function csharpProjectKeyForPath(filePath, projectDirs) {
-  if (projectDirs.length <= 1) {
-    return projectDirs[0] ?? '__implicit_csharp_project__';
-  }
+  if (projectDirs.length === 0) return '__implicit_csharp_project__';
   const matches = projectDirs
     .filter(dir => pathIsInsideDir(filePath, dir))
     .sort((a, b) => {
@@ -1406,6 +1405,50 @@ function csharpProjectKeyForPath(filePath, projectDirs) {
       return depthDiff || comparePaths(a, b);
     });
   return matches[0] ?? null;
+}
+
+function csharpVisibleProjects(projectRoot, files) {
+  const projects = new Set(files.map(file => toPosix(file.path)).filter(isCSharpProjectPath));
+  const references = new Map([...projects].map(path => [dirOf(path), new Set([dirOf(path)])]));
+  for (const path of projects) {
+    const parser = sax.parser(true, { xmlns: true });
+    const stack = [];
+    parser.onopentag = tag => {
+      const attributes = Object.fromEntries(Object.values(tag.attributes).map(attribute => [attribute.local, attribute.value]));
+      stack.push({ name: tag.local, attributes, text: '', excluded: stack.at(-1)?.excluded || Boolean(attributes.Condition) });
+    };
+    parser.ontext = text => { if (stack.length) stack.at(-1).text += text; };
+    parser.oncdata = parser.ontext;
+    parser.onclosetag = () => {
+      const entry = stack.pop();
+      if (entry.name === 'ReferenceOutputAssembly' && entry.text.trim().toLowerCase() === 'false' && stack.length) stack.at(-1).excluded = true;
+      if (entry.name !== 'ProjectReference' || entry.excluded || entry.attributes.ReferenceOutputAssembly?.toLowerCase() === 'false') return;
+      const include = entry.attributes.Include;
+      if (!include || /[$*?;]/.test(include)) return;
+      const target = posix.normalize(posix.join(dirOf(path), include.replaceAll('\\', '/')));
+      if (projects.has(target)) references.get(dirOf(path)).add(dirOf(target));
+    };
+    parser.write(readFileSync(join(projectRoot, path), 'utf8')).close();
+  }
+  for (const visible of references.values()) {
+    for (const project of visible) {
+      for (const target of references.get(project) ?? []) visible.add(target);
+    }
+  }
+  return references;
+}
+
+function csharpScopedTypeIndex(index, project, projectDirs, visibleProjects) {
+  const visible = visibleProjects.get(project) ?? new Set([project]);
+  const fullNameIndex = new Map();
+  for (const [name, declarations] of index.fullNameIndex) {
+    const own = declarations.filter(declaration => csharpProjectKeyForPath(declaration.filePath, projectDirs) === project);
+    const ownArities = new Set(own.map(declaration => declaration.classInfo.typeParameters?.length ?? 0));
+    const matches = [...own, ...declarations.filter(declaration => !ownArities.has(declaration.classInfo.typeParameters?.length ?? 0)
+      && visible.has(csharpProjectKeyForPath(declaration.filePath, projectDirs)))];
+    if (matches.length) fullNameIndex.set(name, matches);
+  }
+  return { ...index, fullNameIndex };
 }
 
 function collectCSharpGlobalUsingNamespaces(analysesByPath, projectDirs) {
@@ -1456,6 +1499,8 @@ async function buildCSharpAnalysisContext(projectRoot, files, runtime) {
     failedPaths,
     typeIndex: buildCSharpTypeIndex(analysesByPath),
     projectDirs,
+    visibleProjects: csharpVisibleProjects(projectRoot, files),
+    scopedIndexes: new Map(),
     globalUsingNamespacesByProject: collectCSharpGlobalUsingNamespaces(analysesByPath, projectDirs),
   };
 }
@@ -1514,6 +1559,10 @@ function resolveCSharpFileDependencies(file, analysis, ctx) {
   const resolvedSet = new Set();
   const sourcePath = toPosix(file.path);
   const project = csharpProjectKeyForPath(sourcePath, ctx.csharp.projectDirs);
+  if (!ctx.csharp.scopedIndexes.has(project)) {
+    ctx.csharp.scopedIndexes.set(project, csharpScopedTypeIndex(ctx.csharp.typeIndex, project, ctx.csharp.projectDirs, ctx.csharp.visibleProjects));
+  }
+  ctx = { ...ctx, csharp: { ...ctx.csharp, typeIndex: ctx.csharp.scopedIndexes.get(project) } };
   const imports = [...analysis.imports];
   for (const [path, other] of ctx.csharp.analysesByPath) {
     if (path !== sourcePath && project !== null && csharpProjectKeyForPath(path, ctx.csharp.projectDirs) === project) {
@@ -1523,6 +1572,12 @@ function resolveCSharpFileDependencies(file, analysis, ctx) {
 
   const resolveReference = (reference) => {
     const { name: typeText, scope, isAttribute } = reference;
+    if (reference.isStaticReceiver) {
+      const receiver = typeText.split('.')[0];
+      const contains = entry => entry.lineRange[0] <= reference.lineNumber && reference.lineNumber <= entry.lineRange[1];
+      if (analysis.functions.filter(contains).some(entry => entry.localNames?.includes(receiver) || entry.params.includes(receiver))
+        || analysis.classes.filter(contains).some(entry => entry.properties.includes(receiver) || entry.primaryConstructorParams?.some(parameter => parameter.name === receiver))) return;
+    }
     const visibleImports = imports.filter(entry => !entry.scopeRange || (entry.scopeRange[0] <= reference.lineNumber && reference.lineNumber <= entry.scopeRange[1]));
     const names = isAttribute ? [typeText, `${typeText}Attribute`] : [typeText];
     const resolutions = names.map(name => resolveUniqueCSharpType(name, scope, visibleImports, ctx, reference.arity));
@@ -1533,6 +1588,9 @@ function resolveCSharpFileDependencies(file, analysis, ctx) {
     }
   };
   for (const reference of analysis.typeReferences ?? []) resolveReference(reference);
+  for (const entry of imports.filter(entry => entry.kind === 'static')) {
+    resolveReference({ name: entry.source, scope: entry.namespace ?? '', lineNumber: entry.lineNumber, arity: 0 });
+  }
 
   return [...resolvedSet].sort(comparePaths);
 }

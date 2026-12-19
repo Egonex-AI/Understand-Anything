@@ -520,6 +520,7 @@ export class CSharpExtractor implements LanguageExtractor {
       returnType,
       typedParams,
       kind: "method",
+      isStatic: hasModifier(node, "static"),
       localNames: collectCSharpLocalNames(node.childForFieldName("body")),
     });
 

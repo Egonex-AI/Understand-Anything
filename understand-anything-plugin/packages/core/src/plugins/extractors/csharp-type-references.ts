@@ -45,15 +45,15 @@ export function collectCSharpTypeReferences(root: TreeSitterNode): NonNullable<S
       }
     }
 
-    const record = (name: string, typeNode: TreeSitterNode, isAttribute = false): void => {
+    const record = (name: string, typeNode: TreeSitterNode, isAttribute = false, isStaticReceiver = false): void => {
       if (!name || parameters.has(name)) return;
       let terminal = typeNode;
       while (["qualified_name", "alias_qualified_name"].includes(terminal.type)) terminal = terminal.childForFieldName("name")!;
       const arity = terminal.namedChildren.find(child => child.type === "type_argument_list")?.namedChildren.length ?? 0;
-      const key = `${name}|${scope}|${typeNode.startPosition.row}|${isAttribute}|${arity}`;
+      const key = `${name}|${scope}|${typeNode.startPosition.row}|${isAttribute}|${arity}|${isStaticReceiver}`;
       if (seen.has(key)) return;
       seen.add(key);
-      references.push({ name, namespace, scope, lineNumber: typeNode.startPosition.row + 1, arity, ...(isAttribute ? { isAttribute: true } : {}) });
+      references.push({ name, text: typeNode.text, namespace, scope, lineNumber: typeNode.startPosition.row + 1, arity, ...(isAttribute ? { isAttribute: true } : {}), ...(isStaticReceiver ? { isStaticReceiver: true } : {}) });
     };
     const nameOf = (typeNode: TreeSitterNode): string => {
       if (typeNode.type === "generic_name") return typeNode.namedChildren.find(child => child.type === "identifier")?.text ?? "";
@@ -98,6 +98,12 @@ export function collectCSharpTypeReferences(root: TreeSitterNode): NonNullable<S
     if (node.type === "attribute") {
       const name = node.childForFieldName("name");
       if (name) collectType(name, true);
+    }
+    if (node.type === "member_access_expression") {
+      const receiver = node.childForFieldName("expression");
+      if (receiver && ["identifier", "generic_name", "qualified_name", "alias_qualified_name", "member_access_expression"].includes(receiver.type)) {
+        record(nameOf(receiver), receiver, false, true);
+      }
     }
     for (const child of node.namedChildren) {
       if (child.type === "file_scoped_namespace_declaration") {

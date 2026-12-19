@@ -70,6 +70,7 @@ const STRUCTURE_ENTRY_VALIDATORS = {
     hasValidOptionalField(entry, 'returnType', value => typeof value === 'string') &&
     hasValidOptionalField(entry, 'typedParams', isTypedNameArray) &&
     hasValidOptionalField(entry, 'localNames', isStringArray) &&
+    hasValidOptionalField(entry, 'isStatic', value => typeof value === 'boolean') &&
     hasValidOptionalField(entry, 'kind', value =>
       ['method', 'constructor'].includes(value)),
   classes: entry =>
@@ -99,7 +100,10 @@ const STRUCTURE_ENTRY_VALIDATORS = {
     isFiniteInteger(entry.lineNumber) &&
     hasValidOptionalField(entry, 'isDefault', value => typeof value === 'boolean'),
   typeReferences: entry => typeof entry.name === 'string' && typeof entry.namespace === 'string'
-    && typeof entry.scope === 'string' && isFiniteInteger(entry.lineNumber),
+    && typeof entry.scope === 'string' && isFiniteInteger(entry.lineNumber)
+    && hasValidOptionalField(entry, 'text', value => typeof value === 'string')
+    && hasValidOptionalField(entry, 'arity', value => isFiniteInteger(value) && value >= 0)
+    && hasValidOptionalField(entry, 'isStaticReceiver', value => typeof value === 'boolean'),
   sections: entry =>
     typeof entry.name === 'string' &&
     isFiniteInteger(entry.level) &&
@@ -277,9 +281,12 @@ export function buildResult(file, totalLines, nonEmptyLines, analysis, callGraph
       ...(fn.returnType ? { returnType: fn.returnType } : {}),
       ...(fn.typedParams ? { typedParams: fn.typedParams } : {}),
       ...(fn.localNames ? { localNames: fn.localNames } : {}),
+      ...(fn.isStatic !== undefined ? { isStatic: fn.isStatic } : {}),
       ...(fn.kind ? { kind: fn.kind } : {}),
     }));
   }
+
+  if (analysis.typeReferences) base.typeReferences = analysis.typeReferences;
 
   if (analysis.classes && analysis.classes.length > 0) {
     base.classes = analysis.classes.map(cls => ({

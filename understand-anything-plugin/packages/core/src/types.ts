@@ -259,6 +259,7 @@ export interface StructuralAnalysis {
     owner?: string | null;
     typedParams?: TypedParameter[];
     localNames?: string[];
+    isStatic?: boolean;
     kind?: "method" | "constructor";
   }>;
   classes: Array<{
@@ -286,7 +287,7 @@ export interface StructuralAnalysis {
     scopeRange?: [number, number];
   }>;
   exports: Array<{ name: string; lineNumber: number; isDefault?: boolean }>;
-  typeReferences?: Array<{ name: string; namespace: string; scope: string; lineNumber: number; arity?: number; isAttribute?: boolean }>;
+  typeReferences?: Array<{ name: string; text?: string; namespace: string; scope: string; lineNumber: number; arity?: number; isAttribute?: boolean; isStaticReceiver?: boolean }>;
   // Non-code structural data (all optional for backward compat)
   sections?: SectionInfo[];
   definitions?: DefinitionInfo[];
