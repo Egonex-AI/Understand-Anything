@@ -1,11 +1,14 @@
 import json
+import hashlib
 import os
+import posixpath
 import re
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 
 def resolve_ua_dir(root: Path) -> Path:
@@ -1256,6 +1259,990 @@ def recover_imports_from_scan(
     return recovered, lines
 
 
+# ── Deterministic C# linker from extraction artifacts ─────────────────────
+
+_CS_BUILTIN_TYPES = {
+    "bool", "byte", "sbyte", "char", "decimal", "double", "float",
+    "int", "uint", "long", "ulong", "object", "short", "ushort",
+    "string", "void", "dynamic",
+}
+
+_CS_MEMBER_CALL_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$")
+_CS_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _cs_line_range(entry: dict[str, Any]) -> tuple[int, int] | None:
+    start = entry.get("startLine")
+    end = entry.get("endLine")
+    if isinstance(start, int) and isinstance(end, int):
+        return start, end
+    rng = entry.get("lineRange")
+    if (
+        isinstance(rng, list)
+        and len(rng) == 2
+        and isinstance(rng[0], int)
+        and isinstance(rng[1], int)
+    ):
+        return rng[0], rng[1]
+    return None
+
+
+def _cs_strip_type(type_text: Any) -> str:
+    out = str(type_text or "").strip()
+    while out.endswith("?"):
+        out = out[:-1].strip()
+    while out.endswith("[]"):
+        out = out[:-2].strip()
+    generic_start = out.find("<")
+    if generic_start != -1:
+        out = out[:generic_start].strip()
+    return out
+
+
+def _cs_dir_of(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _cs_is_project_path(path: str) -> bool:
+    return path.lower().endswith(".csproj")
+
+
+def _cs_project_dirs(paths: list[str]) -> list[str]:
+    return sorted({_cs_dir_of(path) for path in paths if _cs_is_project_path(path)})
+
+
+def _cs_path_inside_dir(path: str, directory: str) -> bool:
+    return directory == "" or path == directory or path.startswith(f"{directory}/")
+
+
+def _cs_project_key_for_path(file_path: str, project_dirs: list[str]) -> str | None:
+    if not project_dirs:
+        return "__implicit_csharp_project__"
+    matches = [
+        directory
+        for directory in project_dirs
+        if _cs_path_inside_dir(file_path, directory)
+    ]
+    if not matches:
+        return None
+    return sorted(matches, key=lambda directory: (-len(directory.split("/")), directory))[0]
+
+
+def _cs_visible_projects(paths: list[str], project_root: Path | None) -> dict[str, set[str]]:
+    projects = {path for path in paths if _cs_is_project_path(path)}
+    references = {_cs_dir_of(path): {_cs_dir_of(path)} for path in projects}
+    if project_root is not None:
+        for path in projects:
+            def visit(element: ElementTree.Element, excluded: bool = False) -> None:
+                excluded = excluded or bool(element.get("Condition"))
+                if element.tag.rsplit("}", 1)[-1] == "ProjectReference":
+                    include = element.get("Include", "")
+                    output = element.get("ReferenceOutputAssembly", "true")
+                    for child in element:
+                        if child.tag.rsplit("}", 1)[-1] == "ReferenceOutputAssembly":
+                            output = child.text or ""
+                    if not excluded and output.strip().lower() != "false" and include and not re.search(r"[$*?;]", include):
+                        target = posixpath.normpath(posixpath.join(_cs_dir_of(path), include.replace("\\", "/")))
+                        if target in projects:
+                            references[_cs_dir_of(path)].add(_cs_dir_of(target))
+                for child in element:
+                    visit(child, excluded)
+            visit(ElementTree.parse(project_root / path).getroot())
+    for visible in references.values():
+        pending = list(visible)
+        while pending:
+            for target in references.get(pending.pop(), set()):
+                if target not in visible:
+                    visible.add(target)
+                    pending.append(target)
+    return references
+
+
+def _cs_project_paths_from_assembled(assembled: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for node in assembled.get("nodes", []):
+        if not isinstance(node, dict):
+            continue
+        path = node.get("filePath")
+        if not isinstance(path, str) or not path:
+            node_id = node.get("id")
+            if isinstance(node_id, str) and node_id.startswith("file:"):
+                path = node_id[len("file:"):]
+        if isinstance(path, str) and _cs_is_project_path(path):
+            paths.append(path)
+    return paths
+
+
+def _load_csharp_extract_results(
+    tmp_dir: Path,
+    project_root: Path | None = None,
+    allowed_files: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    results: dict[str, dict[str, Any]] = {}
+    warnings: list[str] = []
+    paths = sorted(tmp_dir.glob("ua-file-extract-results-*.json"))
+    run = None
+    if project_root is not None:
+        intermediate = resolve_ua_dir(project_root) / "intermediate"
+        schedule_path = intermediate / "analysis-schedule.json"
+        if schedule_path.is_file():
+            run = json.loads((intermediate / "analysis-run.json").read_text(encoding="utf-8"))
+            schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
+            manifest_path = intermediate / run.get("manifestFile", "batches.json")
+            manifest_digest = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+            if schedule.get("runId") != run.get("runId") or schedule.get("manifestDigest") != manifest_digest or run.get("manifestDigest") != manifest_digest:
+                raise ValueError("C# prepared extraction schedule does not match the current analysis run")
+            paths = []
+            for batch in schedule["batches"]:
+                path = (intermediate / batch["structurePath"]).resolve()
+                if not path.is_relative_to(intermediate.resolve()):
+                    raise ValueError("C# prepared extraction path escapes the intermediate directory")
+                paths.append(path)
+    for path in paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if run is not None and (data.get("runId") != run.get("runId") or data.get("manifestDigest") != run.get("manifestDigest")):
+            raise ValueError(f"C# prepared extraction belongs to a different analysis run: {path.name}")
+        entries = data.get("results")
+        if not isinstance(entries, list):
+            raise ValueError(f"C# extraction has no results array: {path.name}")
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("language") != "csharp":
+                continue
+            file_path = entry.get("path")
+            if allowed_files is not None and file_path not in allowed_files:
+                continue
+            if project_root is not None:
+                source = (project_root / file_path).resolve()
+                if not source.is_relative_to(project_root.resolve()):
+                    raise ValueError(f"C# extraction path escapes project root: {file_path}")
+                actual_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+                if data.get("sourceHashes", {}).get(file_path) != actual_hash:
+                    raise ValueError(f"C# extraction is stale or lacks source evidence: {path.name}: {file_path}")
+            if file_path in results and results[file_path] != entry:
+                raise ValueError(f"Conflicting C# extraction results for {file_path}")
+            results[file_path] = entry
+    return list(results.values()), warnings
+
+
+def _cs_build_indexes(
+    results: list[dict[str, Any]],
+    project_paths: list[str] | None = None,
+    project_root: Path | None = None,
+) -> dict[str, Any]:
+    files: dict[str, dict[str, Any]] = {}
+    full_name_index: dict[str, list[dict[str, Any]]] = {}
+    project_dirs = _cs_project_dirs(
+        [result.get("path", "") for result in results if isinstance(result.get("path"), str)]
+        + (project_paths or [])
+    )
+
+    for result in results:
+        file_path = result.get("path")
+        if not isinstance(file_path, str) or not file_path:
+            continue
+        imports = []
+        for imp in result.get("imports", []):
+            if not isinstance(imp, dict) or not isinstance(imp.get("source"), str):
+                continue
+            imports.append({
+                "source": imp.get("source"),
+                "kind": imp.get("kind", "namespace"),
+                "namespace": imp.get("namespace", ""),
+                "isGlobal": imp.get("isGlobal") is True,
+                "alias": imp.get("alias"),
+                "scopeRange": imp.get("scopeRange"),
+            })
+        file_info = {
+            "path": file_path,
+            "imports": imports,
+            "classes": [],
+            "classNameCounts": Counter(),
+            "functions": [],
+            "typeArities": {re.sub(r"\s+", "", entry["text"]): entry.get("arity", 0)
+                            for entry in result.get("typeReferences", []) if isinstance(entry.get("text"), str)},
+            "functionNameCounts": Counter(),
+            "callGraph": result.get("callGraph", [])
+            if isinstance(result.get("callGraph"), list)
+            else [],
+        }
+        files[file_path] = file_info
+
+        for raw_fn in result.get("functions", []) or []:
+            if not isinstance(raw_fn, dict):
+                continue
+            rng = _cs_line_range(raw_fn)
+            if rng is None or not isinstance(raw_fn.get("name"), str):
+                continue
+            fn = dict(raw_fn)
+            fn["lineRange"] = rng
+            file_info["functions"].append(fn)
+            file_info["functionNameCounts"][fn["name"]] += 1
+
+        for raw_cls in result.get("classes", []) or []:
+            if not isinstance(raw_cls, dict):
+                continue
+            rng = _cs_line_range(raw_cls)
+            name = raw_cls.get("name")
+            if rng is None or not isinstance(name, str):
+                continue
+            namespace = raw_cls.get("namespace") if isinstance(raw_cls.get("namespace"), str) else ""
+            full_name = raw_cls.get("fullName") if isinstance(raw_cls.get("fullName"), str) else ""
+            if not full_name:
+                full_name = f"{namespace}.{name}" if namespace else name
+            cls = dict(raw_cls)
+            cls["lineRange"] = rng
+            cls["namespace"] = namespace
+            cls["fullName"] = full_name
+            cls["filePath"] = file_path
+            file_info["classes"].append(cls)
+            file_info["classNameCounts"][name] += 1
+            full_name_index.setdefault(full_name, []).append(cls)
+
+    global_using_namespaces_by_project: dict[str, list[str]] = {}
+    global_using_namespace_sets: dict[str, set[str]] = {}
+    for file_info in files.values():
+        project_key = _cs_project_key_for_path(file_info["path"], project_dirs)
+        if project_key is None:
+            continue
+        namespace_set = global_using_namespace_sets.setdefault(project_key, set())
+        for imp in file_info["imports"]:
+            if (
+                imp.get("isGlobal") is True
+                and imp.get("kind", "namespace") == "namespace"
+                and isinstance(imp.get("source"), str)
+                and imp.get("source")
+            ):
+                namespace_set.add(imp["source"])
+    for project_key, namespaces in global_using_namespace_sets.items():
+        global_using_namespaces_by_project[project_key] = sorted(namespaces)
+
+    return {
+        "files": files,
+        "fullNameIndex": full_name_index,
+        "projectDirs": project_dirs,
+        "visibleProjects": _cs_visible_projects(project_paths or [], project_root),
+        "globalUsingNamespacesByProject": global_using_namespaces_by_project,
+    }
+
+
+def _cs_resolve_type(
+    type_text: Any,
+    namespace: str,
+    using_namespaces: list[dict[str, Any]],
+    indexes: dict[str, Any],
+) -> tuple[str, dict[str, Any] | None]:
+    type_name = _cs_strip_type(type_text)
+    if not type_name or type_name in _CS_BUILTIN_TYPES:
+        return "unresolved", None
+    normalized = re.sub(r"\s+", "", str(type_text))
+    normalized = re.sub(r"(?:\[\]|\?)+$", "", normalized)
+    arity = indexes.get("typeArities", {}).get(normalized) if "<" in normalized else 0
+
+    candidate_groups: list[list[str]] = []
+
+    def qualify(entry: dict[str, Any]) -> str:
+        source = _cs_strip_type(entry["source"])
+        if source.startswith("global::"):
+            return source.removeprefix("global::")
+        scope = entry.get("namespace", "")
+        while scope:
+            candidate = f"{scope}.{source}"
+            if any(name == candidate or name.startswith(f"{candidate}.") for name in indexes["fullNameIndex"]):
+                return candidate
+            scope = scope.rsplit(".", 1)[0] if "." in scope else ""
+        return source
+
+    if type_name.startswith("global::"):
+        candidate_groups.append([type_name.removeprefix("global::")])
+    else:
+        scope = namespace
+        while True:
+            entries = [entry for entry in using_namespaces if entry.get("namespace", "") == scope]
+            aliases = [entry for entry in entries if entry.get("kind") == "alias" and entry.get("alias")
+                       and (type_name == entry["alias"] or type_name.startswith(f"{entry['alias']}.") or type_name.startswith(f"{entry['alias']}::"))]
+            direct = f"{scope}.{type_name}" if scope else type_name
+            if aliases and direct in indexes["fullNameIndex"]:
+                return "ambiguous", None
+            candidate_groups.append([direct])
+            if aliases:
+                candidate_groups.append([qualify(entry) + type_name[len(entry["alias"]):].replace("::", ".", 1) for entry in aliases])
+                break
+            candidate_groups.append([f"{qualify(entry)}.{type_name}" for entry in entries if entry.get("kind") != "alias"])
+            if not scope:
+                break
+            scope = scope.rsplit(".", 1)[0] if "." in scope else ""
+    for candidates in candidate_groups:
+        matches = [declaration for candidate in dict.fromkeys(candidates) for declaration in indexes["fullNameIndex"].get(candidate, [])
+                   if len(declaration.get("typeParameters", [])) == arity]
+        if len(matches) == 1:
+            return "resolved", matches[0]
+        if len(matches) > 1:
+            return "ambiguous", None
+    return "unresolved", None
+
+
+def _cs_using_namespaces_for(
+    file_info: dict[str, Any],
+    namespace: str,
+    indexes: dict[str, Any],
+    line_number: int,
+) -> list[dict[str, Any]]:
+    project_key = _cs_project_key_for_path(file_info["path"], indexes.get("projectDirs", []))
+    entries = []
+    for other in indexes["files"].values():
+        if other is not file_info and project_key is not None and _cs_project_key_for_path(other["path"], indexes.get("projectDirs", [])) == project_key:
+            entries.extend(entry for entry in other["imports"] if entry.get("isGlobal"))
+    for imp in file_info.get("imports", []):
+        scope_range = imp.get("scopeRange")
+        if scope_range and not scope_range[0] <= line_number <= scope_range[1]:
+            continue
+        entries.append(imp)
+    return entries
+
+
+def _cs_target_method_function(
+    target_class: dict[str, Any],
+    method_name: str,
+    indexes: dict[str, Any],
+) -> tuple[str, dict[str, Any] | None]:
+    file_path = target_class.get("filePath", "")
+    file_info = indexes["files"].get(file_path)
+    if file_info is None:
+        return "missing", None
+
+    matches = [
+        fn for fn in file_info["functions"]
+        if fn.get("name") == method_name
+        and target_class["lineRange"][0] <= fn["lineRange"][0] <= target_class["lineRange"][1]
+    ]
+    if not matches:
+        return "missing", None
+    if len(matches) != 1:
+        return "ambiguous", None
+    if file_info["functionNameCounts"].get(method_name, 0) != 1:
+        return "ambiguous", None
+    return "resolved", matches[0]
+
+
+def _cs_declared_dependency_types(
+    cls: dict[str, Any],
+    file_info: dict[str, Any],
+) -> list[str]:
+    references: list[str] = []
+
+    def append_types(entries: Any) -> None:
+        if not isinstance(entries, list):
+            return
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            type_text = entry.get("type")
+            if isinstance(type_text, str) and type_text:
+                references.append(type_text)
+
+    append_types(cls.get("primaryConstructorParams"))
+
+    class_name = cls.get("name", "")
+    for function in file_info["functions"]:
+        if not (
+            cls["lineRange"][0]
+            <= function["lineRange"][0]
+            <= cls["lineRange"][1]
+        ):
+            continue
+        function_kind = function.get("kind")
+        is_constructor = function_kind == "constructor" or (
+            function_kind is None and function.get("name") == class_name
+        )
+        if is_constructor:
+            append_types(function.get("typedParams"))
+
+    instance_fields = [
+        field for field in cls.get("fields", []) or []
+        if isinstance(field, dict) and field.get("isStatic") is not True
+    ]
+    append_types(instance_fields)
+
+    unique: list[str] = []
+    seen: set[str] = set()
+    for reference in references:
+        normalized = re.sub(r"\s+", "", reference)
+        if not normalized or normalized in seen or _cs_strip_type(reference) in cls.get("typeParameters", []):
+            continue
+        seen.add(normalized)
+        unique.append(reference)
+    return unique
+
+
+def _cs_add_edge(
+    edges: list[dict[str, Any]],
+    existing: set[tuple[str, str, str]],
+    source: str,
+    target: str,
+    edge_type: str,
+    weight: float,
+) -> bool:
+    if source == target:
+        return False
+    key = (source, target, edge_type)
+    if key in existing:
+        return False
+    edges.append({
+        "source": source,
+        "target": target,
+        "type": edge_type,
+        "direction": "forward",
+        "weight": weight,
+        "deterministic": True,
+    })
+    existing.add(key)
+    return True
+
+
+def _cs_synthesized_complexity(line_range: tuple[int, int]) -> str:
+    line_count = max(1, line_range[1] - line_range[0] + 1)
+    if line_count <= 10:
+        return "simple"
+    if line_count <= 50:
+        return "moderate"
+    return "complex"
+
+
+def _cs_ensure_endpoint_node(
+    assembled: dict[str, Any],
+    node_ids: set[str],
+    existing_edges: set[tuple[str, str, str]],
+    node_type: str,
+    file_path: str,
+    name: str,
+    line_range: tuple[int, int],
+    summary: str,
+    tags: list[str],
+    stats: dict[str, int],
+) -> str:
+    node_id = f"{node_type}:{file_path}:{name}"
+    if node_id in node_ids:
+        return node_id
+
+    assembled["nodes"].append({
+        "id": node_id,
+        "type": node_type,
+        "name": name,
+        "filePath": file_path,
+        "lineRange": [line_range[0], line_range[1]],
+        "summary": summary,
+        "tags": tags + ["auto-linked"],
+        "complexity": _cs_synthesized_complexity(line_range),
+        "deterministic": True,
+    })
+    node_ids.add(node_id)
+    stats[f"{node_type}NodesSynthesized"] += 1
+
+    file_id = f"file:{file_path}"
+    if file_id in node_ids:
+        if _cs_add_edge(
+            assembled["edges"], existing_edges, file_id, node_id, "contains", 1.0
+        ):
+            stats["containsEdgesAdded"] += 1
+    else:
+        stats["synthesizedEndpointsMissingFileNode"] += 1
+    return node_id
+
+
+def _cs_has_unique_class_endpoint(
+    cls: dict[str, Any],
+    indexes: dict[str, Any],
+) -> bool:
+    file_path = cls.get("filePath", "")
+    name = cls.get("name", "")
+    file_info = indexes["files"].get(file_path)
+    return not (
+        file_info is None
+        or not isinstance(name, str)
+        or not name
+        or file_info["classNameCounts"].get(name, 0) != 1
+    )
+
+
+def _cs_ensure_class_endpoint(
+    assembled: dict[str, Any],
+    node_ids: set[str],
+    existing_edges: set[tuple[str, str, str]],
+    cls: dict[str, Any],
+    stats: dict[str, int],
+) -> str:
+    file_path = cls.get("filePath", "")
+    name = cls.get("name", "")
+
+    kind = cls.get("kind") if isinstance(cls.get("kind"), str) else "type"
+    full_name = cls.get("fullName") if isinstance(cls.get("fullName"), str) else name
+    return _cs_ensure_endpoint_node(
+        assembled,
+        node_ids,
+        existing_edges,
+        "class",
+        file_path,
+        name,
+        cls["lineRange"],
+        f"C# {kind} {full_name}.",
+        ["csharp", kind],
+        stats,
+    )
+
+
+def _cs_ensure_function_endpoint(
+    assembled: dict[str, Any],
+    node_ids: set[str],
+    existing_edges: set[tuple[str, str, str]],
+    function: dict[str, Any],
+    containing_class: dict[str, Any],
+    file_path: str,
+    stats: dict[str, int],
+) -> str:
+    name = function.get("name", "")
+    class_name = containing_class.get("fullName") or containing_class.get("name") or "type"
+    return _cs_ensure_endpoint_node(
+        assembled,
+        node_ids,
+        existing_edges,
+        "function",
+        file_path,
+        name,
+        function["lineRange"],
+        f"C# method {class_name}.{name}.",
+        ["csharp", "method"],
+        stats,
+    )
+
+
+def link_csharp_deterministic_edges(
+    assembled: dict[str, Any],
+    tmp_dir: Path,
+    project_root: Path | None = None,
+) -> tuple[dict[str, int], list[str]]:
+    """Add C# edges and synthesize uniquely proven endpoints from extraction output."""
+    allowed_files = {node["filePath"] for node in assembled.get("nodes", [])
+                     if isinstance(node.get("filePath"), str) and node["filePath"].lower().endswith(".cs")}
+    results, warnings = _load_csharp_extract_results(tmp_dir, project_root, allowed_files) if allowed_files else ([], [])
+    stats = {
+        "filesScanned": len(results),
+        "classNodesSynthesized": 0,
+        "functionNodesSynthesized": 0,
+        "containsEdgesAdded": 0,
+        "synthesizedEndpointsMissingFileNode": 0,
+        "identifierMemberCalls": 0,
+        "receiverTypesFound": 0,
+        "receiverTypesResolved": 0,
+        "targetMethodsResolved": 0,
+        "callsAdded": 0,
+        "callsSkipped": 0,
+        "callsNoContainingFunction": 0,
+        "callsAmbiguousContainingFunction": 0,
+        "callsNoContainingClass": 0,
+        "callsAmbiguousContainingClass": 0,
+        "callsAmbiguousCallerId": 0,
+        "callsNoReceiverType": 0,
+        "callsReceiverTypeUnresolved": 0,
+        "callsReceiverTypeAmbiguous": 0,
+        "callsTargetMethodMissing": 0,
+        "callsTargetMethodAmbiguous": 0,
+        "callsUnsupportedCallee": 0,
+        "baseTypesScanned": 0,
+        "inheritanceAdded": 0,
+        "inheritanceSkipped": 0,
+        "inheritanceTypeUnresolved": 0,
+        "inheritanceTypeAmbiguous": 0,
+        "inheritanceEndpointAmbiguous": 0,
+        "inheritanceKindUnsupported": 0,
+        "declaredDependenciesScanned": 0,
+        "dependsOnAdded": 0,
+        "dependsOnSkipped": 0,
+        "dependsOnTypeUnresolved": 0,
+        "dependsOnTypeAmbiguous": 0,
+        "dependsOnEndpointAmbiguous": 0,
+        "dependsOnSelfReference": 0,
+    }
+    if not results:
+        return stats, warnings
+
+    indexes = _cs_build_indexes(results, _cs_project_paths_from_assembled(assembled), project_root)
+    node_ids = {
+        node.get("id")
+        for node in assembled.get("nodes", [])
+        if isinstance(node, dict) and isinstance(node.get("id"), str)
+    }
+    existing_edges = {
+        (edge.get("source", ""), edge.get("target", ""), edge.get("type", ""))
+        for edge in assembled.get("edges", [])
+        if isinstance(edge, dict)
+    }
+
+    def skip_call(reason: str) -> None:
+        stats["callsSkipped"] += 1
+        stats[reason] += 1
+
+    def skip_inheritance(reason: str) -> None:
+        stats["inheritanceSkipped"] += 1
+        stats[reason] += 1
+
+    def skip_dependency(reason: str) -> None:
+        stats["dependsOnSkipped"] += 1
+        stats[reason] += 1
+
+    all_indexes = indexes
+    scoped_indexes = {}
+    for file_path in sorted(all_indexes["files"]):
+        file_info = all_indexes["files"][file_path]
+        project = _cs_project_key_for_path(file_path, all_indexes["projectDirs"])
+        visible = all_indexes["visibleProjects"].get(project, {project})
+        if project not in scoped_indexes:
+            full_name_index = {}
+            for name, declarations in all_indexes["fullNameIndex"].items():
+                own = [entry for entry in declarations if _cs_project_key_for_path(entry["filePath"], all_indexes["projectDirs"]) == project]
+                own_arities = {len(entry.get("typeParameters", [])) for entry in own}
+                matches = own + [entry for entry in declarations if len(entry.get("typeParameters", [])) not in own_arities
+                                 and _cs_project_key_for_path(entry["filePath"], all_indexes["projectDirs"]) in visible]
+                if matches:
+                    full_name_index[name] = matches
+            scoped_indexes[project] = full_name_index
+        indexes = {**all_indexes, "fullNameIndex": scoped_indexes[project], "typeArities": file_info["typeArities"]}
+        for cls in sorted(
+            file_info["classes"],
+            key=lambda item: (item["lineRange"][0], item.get("name", "")),
+        ):
+            source_kind = cls.get("kind")
+            using_namespaces = _cs_using_namespaces_for(file_info, cls.get("namespace", ""), indexes, cls["lineRange"][0])
+            for base_type in cls.get("baseTypes", []) or []:
+                stats["baseTypesScanned"] += 1
+                status, target = _cs_resolve_type(
+                    base_type,
+                    cls.get("fullName", cls.get("namespace", "")),
+                    using_namespaces,
+                    indexes,
+                )
+                if status == "ambiguous":
+                    skip_inheritance("inheritanceTypeAmbiguous")
+                    continue
+                if status != "resolved" or target is None:
+                    skip_inheritance("inheritanceTypeUnresolved")
+                    continue
+                if not _cs_has_unique_class_endpoint(cls, indexes) or not _cs_has_unique_class_endpoint(
+                    target, indexes
+                ):
+                    skip_inheritance("inheritanceEndpointAmbiguous")
+                    continue
+                target_kind = target.get("kind")
+                if target_kind == "interface" and source_kind in {"class", "record", "struct"}:
+                    edge_type = "implements"
+                elif source_kind in {"class", "record"} and target_kind in {"class", "record"}:
+                    edge_type = "inherits"
+                elif source_kind == "interface" and target_kind == "interface":
+                    edge_type = "inherits"
+                else:
+                    skip_inheritance("inheritanceKindUnsupported")
+                    continue
+                source_id = _cs_ensure_class_endpoint(
+                    assembled, node_ids, existing_edges, cls, stats
+                )
+                target_id = _cs_ensure_class_endpoint(
+                    assembled, node_ids, existing_edges, target, stats
+                )
+                if _cs_add_edge(assembled["edges"], existing_edges, source_id, target_id, edge_type, 0.8):
+                    stats["inheritanceAdded"] += 1
+
+            for dependency_type in _cs_declared_dependency_types(cls, file_info):
+                stats["declaredDependenciesScanned"] += 1
+                status, target = _cs_resolve_type(
+                    dependency_type,
+                    cls.get("fullName", cls.get("namespace", "")),
+                    using_namespaces,
+                    indexes,
+                )
+                if status == "ambiguous":
+                    skip_dependency("dependsOnTypeAmbiguous")
+                    continue
+                if status != "resolved" or target is None:
+                    skip_dependency("dependsOnTypeUnresolved")
+                    continue
+                if (
+                    cls.get("filePath") == target.get("filePath")
+                    and cls.get("name") == target.get("name")
+                ):
+                    skip_dependency("dependsOnSelfReference")
+                    continue
+                if not _cs_has_unique_class_endpoint(cls, indexes) or not _cs_has_unique_class_endpoint(
+                    target, indexes
+                ):
+                    skip_dependency("dependsOnEndpointAmbiguous")
+                    continue
+                source_id = _cs_ensure_class_endpoint(
+                    assembled, node_ids, existing_edges, cls, stats
+                )
+                target_id = _cs_ensure_class_endpoint(
+                    assembled, node_ids, existing_edges, target, stats
+                )
+                if _cs_add_edge(
+                    assembled["edges"], existing_edges, source_id, target_id, "depends_on", 0.6
+                ):
+                    stats["dependsOnAdded"] += 1
+
+        for call in sorted(
+            file_info["callGraph"],
+            key=lambda item: (
+                item.get("lineNumber", -1)
+                if isinstance(item, dict) and isinstance(item.get("lineNumber"), int)
+                else -1,
+                item.get("callee", "")
+                if isinstance(item, dict) and isinstance(item.get("callee"), str)
+                else "",
+            ),
+        ):
+            if not isinstance(call, dict):
+                continue
+            callee = call.get("callee")
+            line_number = call.get("lineNumber")
+            if not isinstance(callee, str) or not isinstance(line_number, int):
+                continue
+
+            caller_functions = [
+                fn for fn in file_info["functions"]
+                if fn["lineRange"][0] <= line_number <= fn["lineRange"][1]
+            ]
+            if not caller_functions:
+                skip_call("callsNoContainingFunction")
+                continue
+            if len(caller_functions) != 1:
+                skip_call("callsAmbiguousContainingFunction")
+                continue
+            caller_fn = caller_functions[0]
+
+            caller_classes = [
+                cls for cls in file_info["classes"]
+                if cls["lineRange"][0] <= line_number <= cls["lineRange"][1]
+            ]
+            if not caller_classes:
+                skip_call("callsNoContainingClass")
+                continue
+            if len(caller_classes) != 1:
+                skip_call("callsAmbiguousContainingClass")
+                continue
+            caller_cls = caller_classes[0]
+
+            if file_info["functionNameCounts"].get(caller_fn.get("name", ""), 0) != 1:
+                skip_call("callsAmbiguousCallerId")
+                continue
+            using_namespaces = _cs_using_namespaces_for(file_info, caller_cls.get("namespace", ""), indexes, line_number)
+
+            member_match = _CS_MEMBER_CALL_RE.match(callee)
+            if member_match:
+                stats["identifierMemberCalls"] += 1
+                receiver, method_name = member_match.groups()
+                if receiver in caller_fn.get("localNames", []):
+                    skip_call("callsNoReceiverType")
+                    continue
+                receiver_type = None
+                for param in caller_fn.get("typedParams", []) or []:
+                    if isinstance(param, dict) and param.get("name") == receiver:
+                        receiver_type = param.get("type")
+                        break
+                if receiver_type is None:
+                    for param in caller_cls.get("primaryConstructorParams", []) or []:
+                        if isinstance(param, dict) and param.get("name") == receiver:
+                            receiver_type = param.get("type")
+                            break
+                if receiver_type is None:
+                    for field in caller_cls.get("fields", []) or []:
+                        if isinstance(field, dict) and field.get("name") == receiver:
+                            receiver_type = field.get("type")
+                            break
+                static_receiver = receiver_type is None
+                if static_receiver and receiver in caller_cls.get("properties", []):
+                    skip_call("callsNoReceiverType")
+                    continue
+                if static_receiver:
+                    receiver_type = receiver
+
+                stats["receiverTypesFound"] += 1
+                status, target_class = _cs_resolve_type(
+                    receiver_type,
+                    caller_cls.get("fullName", caller_cls.get("namespace", "")),
+                    using_namespaces,
+                    indexes,
+                )
+                if status == "ambiguous":
+                    skip_call("callsReceiverTypeAmbiguous")
+                    continue
+                if status != "resolved" or target_class is None:
+                    skip_call("callsReceiverTypeUnresolved")
+                    continue
+                stats["receiverTypesResolved"] += 1
+                target_status, target_fn = _cs_target_method_function(
+                    target_class, method_name, indexes
+                )
+                if target_status == "ambiguous":
+                    skip_call("callsTargetMethodAmbiguous")
+                    continue
+                if target_status != "resolved" or target_fn is None:
+                    skip_call("callsTargetMethodMissing")
+                    continue
+                if static_receiver and not target_fn.get("isStatic"):
+                    skip_call("callsTargetMethodMissing")
+                    continue
+                stats["targetMethodsResolved"] += 1
+                caller_id = _cs_ensure_function_endpoint(
+                    assembled,
+                    node_ids,
+                    existing_edges,
+                    caller_fn,
+                    caller_cls,
+                    file_info["path"],
+                    stats,
+                )
+                target_id = _cs_ensure_function_endpoint(
+                    assembled,
+                    node_ids,
+                    existing_edges,
+                    target_fn,
+                    target_class,
+                    target_class.get("filePath", ""),
+                    stats,
+                )
+                if _cs_add_edge(assembled["edges"], existing_edges, caller_id, target_id, "calls", 0.8):
+                    stats["callsAdded"] += 1
+                continue
+
+            if _CS_IDENTIFIER_RE.match(callee):
+                if callee in caller_fn.get("localNames", []) or callee in caller_fn.get("params", []) or callee in caller_cls.get("properties", []):
+                    skip_call("callsUnsupportedCallee")
+                    continue
+                containing_methods = [
+                    fn for fn in file_info["functions"]
+                    if fn.get("name") == callee
+                    and caller_cls["lineRange"][0] <= fn["lineRange"][0] <= caller_cls["lineRange"][1]
+                ]
+                target_class = caller_cls
+                if not containing_methods:
+                    static_targets = []
+                    for entry in using_namespaces:
+                        if entry.get("kind") != "static":
+                            continue
+                        status, candidate = _cs_resolve_type(entry["source"], entry.get("namespace", ""), using_namespaces, indexes)
+                        if status == "resolved" and candidate is not None:
+                            method_status, method = _cs_target_method_function(candidate, callee, indexes)
+                            if method_status == "resolved" and method is not None and method.get("isStatic"):
+                                if (candidate, method) not in static_targets:
+                                    static_targets.append((candidate, method))
+                    if len(static_targets) == 1:
+                        target_class, method = static_targets[0]
+                        containing_methods = [method]
+                    elif len(static_targets) > 1:
+                        skip_call("callsTargetMethodAmbiguous")
+                        continue
+                if not containing_methods:
+                    skip_call("callsTargetMethodMissing")
+                    continue
+                if (
+                    len(containing_methods) != 1
+                    or indexes["files"][target_class["filePath"]]["functionNameCounts"].get(callee, 0) != 1
+                ):
+                    skip_call("callsTargetMethodAmbiguous")
+                    continue
+                caller_id = _cs_ensure_function_endpoint(
+                    assembled,
+                    node_ids,
+                    existing_edges,
+                    caller_fn,
+                    caller_cls,
+                    file_info["path"],
+                    stats,
+                )
+                target_id = _cs_ensure_function_endpoint(
+                    assembled,
+                    node_ids,
+                    existing_edges,
+                    containing_methods[0],
+                    target_class,
+                    target_class["filePath"],
+                    stats,
+                )
+                if _cs_add_edge(assembled["edges"], existing_edges, caller_id, target_id, "calls", 0.8):
+                    stats["callsAdded"] += 1
+                continue
+
+            skip_call("callsUnsupportedCallee")
+
+    lines = [
+        f"  C# files scanned: {stats['filesScanned']}",
+        f"  identifier.Method calls: {stats['identifierMemberCalls']}",
+        f"  receiver types found: {stats['receiverTypesFound']}",
+        f"  receiver types uniquely resolved: {stats['receiverTypesResolved']}",
+        f"  target methods uniquely resolved: {stats['targetMethodsResolved']}",
+        f"  calls added: {stats['callsAdded']}",
+        f"  calls skipped: {stats['callsSkipped']}",
+        f"  base types scanned: {stats['baseTypesScanned']}",
+        f"  implements/inherits added: {stats['inheritanceAdded']}",
+        f"  implements/inherits skipped: {stats['inheritanceSkipped']}",
+        f"  constructor/field dependencies scanned: {stats['declaredDependenciesScanned']}",
+        f"  class-level depends_on added: {stats['dependsOnAdded']}",
+        f"  class-level depends_on skipped: {stats['dependsOnSkipped']}",
+        (
+            "  endpoint nodes synthesized: "
+            f"{stats['classNodesSynthesized']} class, "
+            f"{stats['functionNodesSynthesized']} function"
+        ),
+    ]
+    call_skip_reasons = [
+        ("no containing function", "callsNoContainingFunction"),
+        ("ambiguous containing function", "callsAmbiguousContainingFunction"),
+        ("no containing class", "callsNoContainingClass"),
+        ("ambiguous containing class", "callsAmbiguousContainingClass"),
+        ("ambiguous caller ID", "callsAmbiguousCallerId"),
+        ("no receiver type", "callsNoReceiverType"),
+        ("unresolved receiver type", "callsReceiverTypeUnresolved"),
+        ("ambiguous receiver type", "callsReceiverTypeAmbiguous"),
+        ("missing target method", "callsTargetMethodMissing"),
+        ("ambiguous target method", "callsTargetMethodAmbiguous"),
+        ("unsupported callee", "callsUnsupportedCallee"),
+    ]
+    call_parts = [f"{label}: {stats[key]}" for label, key in call_skip_reasons if stats[key]]
+    if call_parts:
+        lines.append(f"  call skip reasons: {', '.join(call_parts)}")
+
+    inheritance_skip_reasons = [
+        ("unresolved type", "inheritanceTypeUnresolved"),
+        ("ambiguous type", "inheritanceTypeAmbiguous"),
+        ("ambiguous endpoint ID", "inheritanceEndpointAmbiguous"),
+        ("unsupported kind", "inheritanceKindUnsupported"),
+    ]
+    inheritance_parts = [
+        f"{label}: {stats[key]}"
+        for label, key in inheritance_skip_reasons
+        if stats[key]
+    ]
+    if inheritance_parts:
+        lines.append(f"  inheritance skip reasons: {', '.join(inheritance_parts)}")
+
+    dependency_skip_reasons = [
+        ("unresolved type", "dependsOnTypeUnresolved"),
+        ("ambiguous type", "dependsOnTypeAmbiguous"),
+        ("ambiguous endpoint ID", "dependsOnEndpointAmbiguous"),
+        ("self reference", "dependsOnSelfReference"),
+    ]
+    dependency_parts = [
+        f"{label}: {stats[key]}"
+        for label, key in dependency_skip_reasons
+        if stats[key]
+    ]
+    if dependency_parts:
+        lines.append(f"  depends_on skip reasons: {', '.join(dependency_parts)}")
+    if stats["synthesizedEndpointsMissingFileNode"]:
+        lines.append(
+            "  synthesized endpoints without file nodes: "
+            f"{stats['synthesizedEndpointsMissingFileNode']}"
+        )
+    return stats, warnings + lines
+
+
 # ── Main ──────────────────────────────────────────────────────────────────
 
 def main() -> None:
@@ -1467,6 +2454,14 @@ def main() -> None:
         report.append("")
         report.append("Imports edge recovery:")
         report.extend(recovery_report)
+
+    csharp_stats, csharp_report = link_csharp_deterministic_edges(
+        assembled, resolve_ua_dir(project_root) / "tmp", project_root
+    )
+    if csharp_report:
+        report.append("")
+        report.append("C# deterministic linker:")
+        report.extend(csharp_report)
 
     # Print report
     print("", file=sys.stderr)

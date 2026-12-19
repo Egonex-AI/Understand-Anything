@@ -236,6 +236,17 @@ export interface ReferenceResolution {
   line?: number;
 }
 
+export interface TypedParameter {
+  name: string;
+  type: string;
+}
+
+export interface TypedField {
+  name: string;
+  type: string;
+  isStatic?: boolean;
+}
+
 // Plugin interfaces
 export interface StructuralAnalysis {
   functions: Array<{
@@ -246,10 +257,39 @@ export interface StructuralAnalysis {
     /** Declaring type/scope; empty means free function, null means unresolved.
      * Omitted by extractors that only represent methods in classes[].methods. */
     owner?: string | null;
+    typedParams?: TypedParameter[];
+    localNames?: string[];
+    isStatic?: boolean;
+    kind?: "method" | "constructor";
   }>;
-  classes: Array<{ name: string; lineRange: [number, number]; methods: string[]; properties: string[] }>;
-  imports: Array<{ source: string; specifiers: string[]; lineNumber: number; isRequire?: boolean; isDynamic?: boolean }>;
+  classes: Array<{
+    name: string;
+    lineRange: [number, number];
+    methods: string[];
+    properties: string[];
+    kind?: "class" | "interface" | "struct" | "record" | "enum" | "delegate";
+    isPartial?: boolean;
+    typeParameters?: string[];
+    namespace?: string;
+    fullName?: string;
+    baseTypes?: string[];
+    primaryConstructorParams?: TypedParameter[];
+    fields?: TypedField[];
+  }>;
+  imports: Array<{
+    source: string;
+    specifiers: string[];
+    lineNumber: number;
+    kind?: "namespace" | "alias" | "static";
+    isRequire?: boolean;
+    isDynamic?: boolean;
+    alias?: string;
+    isGlobal?: boolean;
+    namespace?: string;
+    scopeRange?: [number, number];
+  }>;
   exports: Array<{ name: string; lineNumber: number; isDefault?: boolean }>;
+  typeReferences?: Array<{ name: string; text?: string; namespace: string; scope: string; lineNumber: number; arity?: number; isAttribute?: boolean; isStaticReceiver?: boolean }>;
   // Non-code structural data (all optional for backward compat)
   sections?: SectionInfo[];
   definitions?: DefinitionInfo[];

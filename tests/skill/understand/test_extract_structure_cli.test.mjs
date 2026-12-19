@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 // This synchronous subprocess suite can exceed 60 seconds on Windows. Yield
@@ -183,6 +184,53 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
     expect(run.output.filesAnalyzed).toBe(0);
     expect(run.output.filesUnreadable).toEqual([]);
     expect(run.output.filesSkipped).toEqual([]);
+  });
+
+  it.each(['standalone', 'prepared'])('links %s C# extraction artifacts without binding shadowed receivers to fields', mode => {
+    const sources = {
+      'Consumer.cs': 'using Alias = Models.Service;\nnamespace App;\npublic class Consumer(Alias service) {\n public void Run() { service.Save(); }\n public void Shadow() { var service = new Other(); service.Save(); }\n}\npublic class Other { public void Save() {} }',
+      'Service.cs': 'namespace Models;\npublic class Service {\n public void Save() {}\n}',
+    };
+    projectRoot = setupTree(sources);
+    const run = runScript({ projectRoot, batchFiles: Object.keys(sources).map(path => batchFile(path, 'csharp')), batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.output.analysisStatus).toBe('complete');
+    const artifacts = join(projectRoot, 'artifacts');
+    mkdirSync(artifacts);
+    writeFileSync(join(artifacts, 'ua-file-extract-results-1.json'), JSON.stringify(run.output));
+    if (mode === 'prepared') {
+      const intermediate = join(projectRoot, '.ua', 'intermediate');
+      mkdirSync(intermediate, { recursive: true });
+      const manifest = JSON.stringify({ batches: [{ batchIndex: 1, files: Object.keys(sources).map(path => ({ ...batchFile(path, 'csharp'), sizeLines: sources[path].split('\n').length })), batchImportData: {} }] });
+      writeFileSync(join(intermediate, 'batches.json'), manifest);
+      writeFileSync(join(intermediate, 'analysis-run.json'), JSON.stringify({ runId: 'csharp-flow', manifestDigest: createHash('sha256').update(manifest).digest('hex') }));
+      const prepared = spawnSync(process.execPath, [resolve(dirname(SCRIPT), 'prepare-structure.mjs'), projectRoot, '1'], { encoding: 'utf-8' });
+      expect(prepared.status, prepared.stderr).toBe(0);
+      writeFileSync(join(artifacts, 'ua-file-extract-results-1.json'), 'outdated standalone artifact');
+    }
+    const graph = { nodes: Object.keys(sources).map(path => ({ id: `file:${path}`, type: 'file', name: path, filePath: path })), edges: [] };
+    const graphPath = join(projectRoot, 'graph.json');
+    writeFileSync(graphPath, JSON.stringify(graph));
+    const mergeScript = resolve(dirname(SCRIPT), 'merge-batch-graphs.py');
+    const program = [
+      'import importlib.util, json, sys',
+      'from pathlib import Path',
+      'spec = importlib.util.spec_from_file_location("merge_graph", sys.argv[1])',
+      'module = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(module)',
+      'graph = json.loads(Path(sys.argv[2]).read_text())',
+      'module.link_csharp_deterministic_edges(graph, Path(sys.argv[3]), Path(sys.argv[4]))',
+      'print(json.dumps(graph))',
+    ].join('\n');
+    const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', program, mergeScript, graphPath, artifacts, projectRoot], { encoding: 'utf-8' });
+    expect(result.status, result.stderr).toBe(0);
+    const linked = JSON.parse(result.stdout);
+    expect(linked.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'class:Consumer.cs:Consumer', target: 'class:Service.cs:Service', type: 'depends_on' }),
+      expect.objectContaining({ source: 'function:Consumer.cs:Run', target: 'function:Service.cs:Save', type: 'calls' }),
+    ]));
+    expect(linked.edges.some(edge => edge.source === 'function:Consumer.cs:Shadow' && edge.target === 'function:Service.cs:Save')).toBe(false);
   });
 
   it('keeps both buckets empty for a fully readable batch', () => {
