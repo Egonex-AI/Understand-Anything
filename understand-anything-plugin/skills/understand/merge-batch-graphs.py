@@ -91,7 +91,7 @@ CANONICAL_WHOLE_FILE_NODE_TYPES = frozenset({
 
 # JS/TS family: a `.test.ts` file may be testing a `.ts`, `.tsx`, `.js`, etc.
 # We try each candidate extension in priority order.
-_JS_TS_EXTS: tuple[str, ...] = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
+_JS_TS_EXTS: tuple[str, ...] = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue")
 _JS_TS_TEST_EXTS: frozenset[str] = frozenset(_JS_TS_EXTS)
 
 # Mirrored production roots — when a test sits under `tests/`, it might be

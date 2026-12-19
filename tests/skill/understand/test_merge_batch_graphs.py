@@ -155,6 +155,17 @@ class IsTestPathTests(unittest.TestCase):
         self.assertTrue(mbg.is_test_path("src/__tests__/foo.test.js"))
         self.assertTrue(mbg.is_test_path("src/__tests__/foo.test.ts"))
 
+    def test_module_test_extensions(self) -> None:
+        for extension in ("mts", "cts", "mjs", "cjs"):
+            for marker in ("test", "spec", "test-d", "spec-d"):
+                path = f"tests/widget.{marker}.{extension}"
+                with self.subTest(path=path):
+                    self.assertTrue(mbg.is_test_path(path))
+            for stem in ("widget", "widget.d", "widget.test-helper", "test_widget"):
+                path = f"tests/{stem}.{extension}"
+                with self.subTest(path=path):
+                    self.assertFalse(mbg.is_test_path(path))
+
     def test_tests_directory_with_test_extension(self) -> None:
         self.assertTrue(mbg.is_test_path("tests/foo/X.test.ts"))
         self.assertTrue(mbg.is_test_path("test/foo/X.test.ts"))
@@ -299,6 +310,20 @@ class ProductionCandidatesTests(unittest.TestCase):
         # Walking out of __tests__/ should produce src/foo/X.ts
         self.assertIn("src/foo/X.ts", cands)
 
+    def test_module_candidates_preserve_extension_priority(self) -> None:
+        for extension in ("mts", "cts"):
+            for directory in ("src", "src/__tests__", "tests"):
+                path = f"{directory}/widget.test-d.{extension}"
+                with self.subTest(path=path):
+                    candidates = mbg.production_candidates(path)
+                    self.assertEqual(candidates[0], f"{directory}/widget.{extension}")
+                    self.assertIn(f"src/widget.{extension}", candidates)
+                    self.assertIn("src/widget.ts", candidates)
+        for extension in ("ts", "js", "mjs", "cjs"):
+            candidates = mbg.production_candidates(f"tests/widget.test.{extension}")
+            self.assertIn("src/widget.mts", candidates)
+            self.assertIn("src/widget.cts", candidates)
+
     def test_mirrored_tests_tree(self) -> None:
         cands = mbg.production_candidates("tests/foo/X.test.ts")
         # Should try src/foo/X.ts, app/foo/X.ts, lib/foo/X.ts, foo/X.ts
@@ -440,6 +465,46 @@ class RustProductionCandidatesTests(unittest.TestCase):
 
 class LinkTestsTests(unittest.TestCase):
     """End-to-end behaviour of the linker against a node/edge set."""
+
+    def test_module_test_edges_are_preserved_and_normalized(self) -> None:
+        for extension in ("mts", "cts"):
+            for marker in ("test", "spec", "test-d", "spec-d"):
+                for inverted in (False, True):
+                    with self.subTest(extension=extension, marker=marker, inverted=inverted):
+                        production = _file_node(f"src/widget.{extension}")
+                        test = _file_node(f"tests/widget.{marker}.{extension}")
+                        nodes = {production["id"]: production, test["id"]: test}
+                        edge = {
+                            "source": test["id"] if inverted else production["id"],
+                            "target": production["id"] if inverted else test["id"],
+                            "type": "tested_by", "direction": "forward", "weight": 0.8,
+                            "description": "explicit module coverage",
+                        }
+                        edges = [edge]
+                        self.assertEqual(mbg.link_tests(nodes, edges), (0, 0, 1, int(inverted)))
+                        self.assertEqual(edges, [{
+                            "source": production["id"], "target": test["id"],
+                            "type": "tested_by", "direction": "forward", "weight": 0.8,
+                            "description": "explicit module coverage" + (" [direction corrected]" if inverted else ""),
+                        }])
+                        self.assertIn("tested", production["tags"])
+                        self.assertNotIn("tested", test["tags"])
+                        self.assertEqual(mbg.link_tests(nodes, edges), (0, 0, 0, 0))
+                        self.assertEqual(edges[0]["description"].count("[direction corrected]"), int(inverted))
+
+    def test_module_test_pairing_uses_the_source_inventory(self) -> None:
+        for production_extension in ("mts", "cts"):
+            for test_extension in ("mts", "cts", "ts", "js"):
+                for directory in ("src", "src/__tests__", "tests"):
+                    with self.subTest(production=production_extension, test=test_extension, directory=directory):
+                        production = _file_node(f"src/widget.{production_extension}")
+                        test = _file_node(f"{directory}/widget.test-d.{test_extension}")
+                        nodes = {production["id"]: production, test["id"]: test}
+                        edges = []
+                        self.assertEqual(mbg.link_tests(nodes, edges), (1, 0, 1, 0))
+                        self.assertEqual(len(edges), 1)
+                        self.assertEqual(edges[0]["source"], production["id"])
+                        self.assertEqual(edges[0]["target"], test["id"])
 
     def test_basic_pairing_emits_forward_edge(self) -> None:
         nodes_by_id = {
