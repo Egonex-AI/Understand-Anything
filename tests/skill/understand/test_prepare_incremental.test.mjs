@@ -1478,6 +1478,24 @@ describe('prepare-incremental.mjs', () => {
     expect(scan.importMap['src/index.ts']).toEqual(['alternate/foo.ts']);
   });
 
+  it('re-resolves Go external tests when a test file beside them changes package', () => {
+    const { root, baseCommit } = setupRepository({
+      'go.mod': 'module example.com/app\n\ngo 1.22\n',
+      'util/util.go': 'package util\n\nfunc Hi() {}\n',
+      'util/export_test.go': 'package util_test\n',
+      'util/util_test.go':
+        'package util_test\n\nimport "example.com/app/util"\n\nvar _ = util.Hi\n',
+    });
+    writeProjectFile(root, 'util/export_test.go', 'package util\n\nvar Hello = Hi\n');
+    commit(root, 'move export_test.go into package util');
+
+    const { scan } = prepare(root, baseCommit);
+    expect(scan.importMap['util/util_test.go']).toEqual([
+      'util/export_test.go',
+      'util/util.go',
+    ]);
+  });
+
   it('aborts without advancing baselines when import extraction reports a config failure', () => {
     const { root, baseCommit } = setupRepository({
       'tsconfig.json': JSON.stringify({

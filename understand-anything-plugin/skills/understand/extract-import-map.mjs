@@ -348,6 +348,77 @@ async function loadGoModules(projectRoot, files) {
 }
 
 /**
+ * Name in a Go file's package clause, skipping the blank lines and comments
+ * (license headers, build constraints) that may come before it or between
+ * `package` and the name. Returns null when there is no package clause.
+ */
+function goPackageName(raw) {
+  const skipBlankAndComments = i => {
+    while (i < raw.length) {
+      if (/\s/.test(raw[i])) {
+        i += 1;
+      } else if (raw.startsWith('//', i)) {
+        const end = raw.indexOf('\n', i);
+        i = end === -1 ? raw.length : end + 1;
+      } else if (raw.startsWith('/*', i)) {
+        const end = raw.indexOf('*/', i + 2);
+        i = end === -1 ? raw.length : end + 2;
+      } else {
+        break;
+      }
+    }
+    return i;
+  };
+  let i = skipBlankAndComments(0);
+  if (!/^package(?![\p{L}\p{N}_])/u.test(raw.slice(i, i + 8))) return null;
+  i = skipBlankAndComments(i + 'package'.length);
+  const m = /^[\p{L}_][\p{L}\p{N}_]*/u.exec(raw.slice(i, i + 256));
+  return m ? m[0] : null;
+}
+
+/**
+ * Group the `_test.go` files that belong to their directory's own package
+ * (`package util`, not the external `package util_test`) by directory.
+ * `go test` builds an external test against the package plus these files,
+ * so the Go resolver adds them when an external test imports its own
+ * directory. A `_test` suffix alone doesn't make a test external: a package
+ * can itself be named `foo_test`, and its external tests are then
+ * `foo_test_test`. So a `_test` name counts as in-package when another test
+ * file beside it uses that name plus `_test`. (With no such external test,
+ * nothing in the directory imports the package and the split doesn't
+ * matter.) Read in batches so a repo with thousands of test files doesn't
+ * open them all at once. A file that can't be read is skipped here; main()
+ * reports read errors for the files it analyzes.
+ */
+async function loadGoInPackageTests(projectRoot, files) {
+  const candidates = [];
+  for (const f of files) {
+    const p = toPosix(f.path);
+    if (p.endsWith('_test.go')) candidates.push({ key: p, absPath: join(projectRoot, p) });
+  }
+  const testsByDir = new Map();
+  for (let i = 0; i < candidates.length; i += 64) {
+    for (const { key: p, raw } of await readFilesParallel(candidates.slice(i, i + 64))) {
+      const name = raw === null ? null : goPackageName(raw);
+      if (!name) continue;
+      const d = dirOf(p);
+      if (!testsByDir.has(d)) testsByDir.set(d, []);
+      testsByDir.get(d).push({ path: p, name });
+    }
+  }
+  const byDir = new Map();
+  for (const [d, tests] of testsByDir) {
+    const names = new Set(tests.map(t => t.name));
+    const inPackage = tests
+      .filter(t => !t.name.endsWith('_test') || names.has(`${t.name}_test`))
+      .map(t => t.path)
+      .sort(comparePaths);
+    if (inPackage.length > 0) byDir.set(d, inPackage);
+  }
+  return byDir;
+}
+
+/**
  * Parse Swift Package.swift target declarations just enough for import-map
  * resolution. Swift imports modules, and SwiftPM target names are module names.
  * The common convention is `Sources/<Target>`, but packages can override the
@@ -486,9 +557,12 @@ function findNearestConfigDir(startDir, configMap) {
  *  - goModules: Map<dir, moduleName> from every go.mod in `files[]`.
  *  - phpAutoloads: Map<dir, autoloadMap> from every composer.json in
  *    `files[]`. Resolved paths are anchored at the composer's directory.
- *  - goFilesByDir: Map<dir, string[]> of .go files per directory (built
- *    once so Go's package-level import dispatch doesn't re-scan the file
- *    set per import).
+ *  - goFilesByDir: Map<dir, string[]> of non-test .go files per directory
+ *    (built once so Go's package-level import dispatch doesn't re-scan the
+ *    file set per import).
+ *  - goInPackageTestsByDir: Map<dir, string[]> of the `_test.go` files that
+ *    belong to the directory's package rather than to its external
+ *    `<name>_test` package.
  *
  * Build once; pass everywhere.
  */
@@ -507,11 +581,12 @@ async function buildResolutionContext(projectRoot, files) {
   // flaky. Drain the buffers in canonical order *after* Promise.all, so
   // a fixture with `(malformed tsconfig.json, malformed composer.json)`
   // always emits `tsconfig…\ncomposer…\n`, never the reverse.
-  const [tsResult, goResult, phpResult, swiftResult] = await Promise.all([
+  const [tsResult, goResult, phpResult, swiftResult, goInPackageTestsByDir] = await Promise.all([
     loadTsConfigs(projectRoot, files),
     loadGoModules(projectRoot, files),
     loadPhpAutoloads(projectRoot, files),
     loadSwiftPackageTargets(projectRoot, files),
+    loadGoInPackageTests(projectRoot, files),
   ]);
   for (const w of tsResult.warnings) process.stderr.write(w);
   for (const w of goResult.warnings) process.stderr.write(w);
@@ -523,9 +598,11 @@ async function buildResolutionContext(projectRoot, files) {
 
   // Index .go files by their parent directory so the Go resolver can
   // expand a package-level import to all member .go files in O(1).
+  // `_test.go` files are not members: `go build` never compiles them into
+  // the package, so importing the package does not reach them.
   const goFilesByDir = new Map();
   for (const f of files) {
-    if (!f.path.endsWith('.go')) continue;
+    if (!f.path.endsWith('.go') || f.path.endsWith('_test.go')) continue;
     const p = toPosix(f.path);
     const d = dirOf(p);
     if (!goFilesByDir.has(d)) goFilesByDir.set(d, []);
@@ -551,6 +628,7 @@ async function buildResolutionContext(projectRoot, files) {
     tsConfigs,
     goModules,
     goFilesByDir,
+    goInPackageTestsByDir,
     javaIndex,
     kotlinIndex,
     scalaIndex,
@@ -989,7 +1067,7 @@ function resolvePythonProbe(moduleParts, specifiers, ctx) {
 // module's prefix; the remainder maps to a directory RELATIVE TO THAT
 // MODULE'S DIRECTORY in the project. Go imports are package-level (not
 // file-level), so a single `import "github.com/foo/bar/util"` produces edges
-// to every .go file inside that module's `util/`.
+// to every non-test .go file inside that module's `util/`.
 //
 // Cross-module imports (`github.com/foo/bar/X` from a file under a module
 // that declares `github.com/foo/baz`) are correctly classified as external —
@@ -1001,8 +1079,9 @@ function resolvePythonProbe(moduleParts, specifiers, ctx) {
 //   - file.path: importer's project-relative path
 //   - ctx.goModules: Map<dir, moduleName> of every go.mod discovered.
 //
-// Result: array of every `<moduleDir>/util/*.go` path in the project
-// (deduped by caller).
+// Result: array of every `<moduleDir>/util/*.go` path in the project,
+// except `_test.go` files (deduped by caller). An external test in `util/`
+// also gets the in-package `_test.go` files, as `go test` builds it.
 // ---------------------------------------------------------------------------
 
 export function resolveGoImport(rawImport, file, ctx) {
@@ -1051,8 +1130,15 @@ export function resolveGoImport(rawImport, file, ctx) {
   const targetDir = nearestModuleDir
     ? (subDir ? `${nearestModuleDir}/${subDir}` : nearestModuleDir)
     : subDir;
-  const files = ctx.goFilesByDir.get(targetDir);
-  return files ? [...files] : [];
+  const files = ctx.goFilesByDir.get(targetDir) ?? [];
+  // An external test (package util_test) importing the package of its own
+  // directory is built against the package plus its in-package _test.go
+  // files, such as an export_test.go that exposes internals to it. An
+  // in-package test can't import its own package (that is an import cycle).
+  if (importerPath.endsWith('_test.go') && importerDir === targetDir) {
+    return [...files, ...(ctx.goInPackageTestsByDir.get(targetDir) ?? [])];
+  }
+  return [...files];
 }
 
 // ---------------------------------------------------------------------------

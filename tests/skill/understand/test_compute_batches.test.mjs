@@ -73,6 +73,76 @@ function setupAmbiguousRingProject() {
   return root;
 }
 
+function setupGoPackageProject() {
+  const root = mkdtempSync(join(tmpdir(), 'ua-cb-go-'));
+  mkdirSync(join(root, '.understand-anything', 'intermediate'), { recursive: true });
+
+  // cmd/* import util; other/* import each other. util/hi_test.go is an
+  // in-package test whose only import is other/p.go.
+  const sources = {
+    'cmd/x.go': 'package cmd\n',
+    'cmd/y.go': 'package cmd\n',
+    'cmd/z.go': 'package cmd\n',
+    'util/a.go': 'package util\n',
+    'util/b.go': 'package util\n',
+    'util/c.go': 'package util\n',
+    'util/hi_test.go': 'package util\n',
+    'other/p.go': 'package other\n',
+    'other/q.go': 'package other\n',
+    'other/r.go': 'package other\n',
+  };
+  for (const [path, content] of Object.entries(sources)) {
+    const absolutePath = join(root, ...path.split('/'));
+    mkdirSync(dirname(absolutePath), { recursive: true });
+    writeFileSync(absolutePath, content);
+  }
+  const util = ['util/a.go', 'util/b.go', 'util/c.go'];
+  const importMap = {
+    'cmd/x.go': util,
+    'cmd/y.go': util,
+    'cmd/z.go': util,
+    'util/a.go': [],
+    'util/b.go': [],
+    'util/c.go': [],
+    'util/hi_test.go': ['other/p.go'],
+    'other/p.go': ['other/q.go', 'other/r.go'],
+    'other/q.go': ['other/p.go', 'other/r.go'],
+    'other/r.go': ['other/p.go', 'other/q.go'],
+  };
+  const files = Object.keys(sources).map(path => ({
+    path,
+    language: 'go',
+    sizeLines: 1,
+    fileCategory: 'code',
+  }));
+  writeFileSync(
+    join(root, '.understand-anything', 'intermediate', 'scan-result.json'),
+    JSON.stringify({ files, importMap }),
+  );
+  return root;
+}
+
+describe('compute-batches.mjs — Go tests', () => {
+  let projectRoot;
+
+  afterEach(() => {
+    if (projectRoot) rmSync(projectRoot, { recursive: true, force: true });
+  });
+
+  it('batches a Go test with the package in its directory', () => {
+    projectRoot = setupGoPackageProject();
+    const result = runScript(projectRoot);
+    expect(result.status).toBe(0);
+
+    const batchOf = new Map();
+    for (const b of readBatches(projectRoot).batches) {
+      for (const f of b.files) batchOf.set(f.path, b.batchIndex);
+    }
+    expect(batchOf.get('util/hi_test.go')).toBe(batchOf.get('util/a.go'));
+    expect(batchOf.get('util/hi_test.go')).not.toBe(batchOf.get('other/p.go'));
+  });
+});
+
 describe('compute-batches.mjs — Louvain basic', () => {
   let projectRoot;
 
