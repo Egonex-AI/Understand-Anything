@@ -175,7 +175,7 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
       'module.link_csharp_deterministic_edges(graph, Path(sys.argv[3]), Path(sys.argv[4]))',
       'print(json.dumps(graph))',
     ].join('\n');
-    const result = spawnSync('python3', ['-c', program, mergeScript, graphPath, artifacts, projectRoot], { encoding: 'utf-8' });
+    const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', program, mergeScript, graphPath, artifacts, projectRoot], { encoding: 'utf-8' });
     expect(result.status, result.stderr).toBe(0);
     const linked = JSON.parse(result.stdout);
     expect(linked.edges).toEqual(expect.arrayContaining([
