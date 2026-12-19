@@ -122,6 +122,40 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     }
   });
 
+  it('resolves Vue script blocks and external scripts through the registered language', () => {
+    const sources = {
+      'src/App.vue': `<template><div>hello</div></template>\n<!-- <script>import './fake';</script> -->\n<script lang="ts">\nimport './normal';\n</script>\n<script setup lang="ts">\nimport Child from './Child.vue';\nimport './setup';\n</script>`,
+      'src/Child.vue': '<script src="./external.ts"></script><template><div/></template>',
+      'src/external.ts': 'export {};',
+      'src/normal.ts': 'export {};',
+      'src/setup.ts': 'export {};',
+      'src/fake.ts': 'export {};',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: Object.keys(sources).map(path => ({ path, language: path.endsWith('.vue') ? 'vue' : 'typescript', fileCategory: 'code' })),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/App.vue']).toEqual(['src/Child.vue', 'src/normal.ts', 'src/setup.ts']);
+    expect(result.output.importMap['src/Child.vue']).toEqual(['src/external.ts']);
+  });
+
+  it.each(['export const value = 1', 'export const value = 1 // module scope'])('resolves independent same-line Vue script imports after %s', moduleSource => {
+    const sources = {
+      'src/Compact.vue': `<script>${moduleSource}</script><script setup>import { helper } from './helper'; helper();</script><template><div/></template>`,
+      'src/helper.ts': 'export function helper() {}',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: Object.keys(sources).map(path => ({ path, language: path.endsWith('.vue') ? 'vue' : 'typescript', fileCategory: 'code' })),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['src/Compact.vue']).toEqual(['src/helper.ts']);
+  });
+
   it('resolves typescript relative imports with extension probes', () => {
     projectRoot = setupTree({
       'src/index.ts': `import { foo } from './utils';\nimport cfg from './config';\nfoo(cfg);\n`,
