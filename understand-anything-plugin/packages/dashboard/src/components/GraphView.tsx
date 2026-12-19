@@ -43,6 +43,8 @@ import {
   mergeElkPositions,
 } from "../utils/layout";
 import { applyElkLayout } from "../utils/elk-layout";
+import { indexContainerEdges } from "../utils/edgeAggregation";
+import { containmentChain } from "../utils/containment";
 import type { ElkChild, ElkEdge, ElkInput } from "../utils/elk-layout";
 import {
   aggregateContainerEdges,
@@ -53,6 +55,7 @@ import {
 import { deriveContainers } from "../utils/containers";
 import type { DerivedContainer } from "../utils/containers";
 import { computeLayerStats } from "../utils/layerStats";
+import { ungroupedOverview } from "../utils/ungroupedOverview";
 
 const nodeTypes = {
   custom: CustomNode,
@@ -206,30 +209,107 @@ function TourFitView() {
   return null;
 }
 
-/** Centers the graph on the selected node (e.g. from search). */
-function SelectedNodeFitView() {
+/**
+ * Centers the graph on the selected node (e.g. from search).
+ *
+ * The selected node is often not drawn yet: a file inside a collapsed folder,
+ * or a function / class that the file view doesn't show. So the folder that
+ * holds it is opened, and the view centers on the nearest drawn node of
+ * function → class → file once it has been measured. If none gets drawn the
+ * view stays where it is: fitting to nodes that aren't drawn moves the
+ * viewport to an empty spot of the canvas.
+ */
+const SELECT_FIT_TIMEOUT_MS = 5000;
+/** After the fit, keep following the node for a while: opening its folder can start another layout pass that moves it. */
+const SELECT_FIT_SETTLE_MS = 3000;
+
+function SelectedNodeFitView({
+  nodeToContainer,
+  layoutStatus,
+}: {
+  nodeToContainer?: Map<string, string>;
+  layoutStatus: "computing" | "ready";
+}) {
   const selectedNodeId = useDashboardStore((s) => s.selectedNodeId);
-  const { fitView } = useReactFlow();
+  const graph = useDashboardStore((s) => s.graph);
+  const expandContainer = useDashboardStore((s) => s.expandContainer);
+  const { fitView, getInternalNode } = useReactFlow();
+  // Re-run when the drawn node set changes (layer layout, folder layout).
+  const nodes = useNodes();
   const prevRef = useRef<string | null>(null);
+  const targetRef = useRef<{
+    chain: string[];
+    deadline: number;
+    opened: Set<string>;
+    fitted?: { id: string; x: number; y: number; until: number };
+  } | null>(null);
 
   useEffect(() => {
-    if (selectedNodeId && selectedNodeId !== prevRef.current) {
-      // Delay slightly so this runs after any layer-level fitView triggered
-      // by navigateToNodeInLayer (which also changes activeLayerId).
-      const timer = setTimeout(() => {
-        fitView({
-          nodes: [{ id: selectedNodeId }],
-          duration: 500,
-          padding: 0.3,
-          maxZoom: 1.2,
-          minZoom: 0.01,
-        });
-      }, 100);
-      prevRef.current = selectedNodeId;
-      return () => clearTimeout(timer);
-    }
+    if (selectedNodeId === prevRef.current) return;
     prevRef.current = selectedNodeId;
-  }, [selectedNodeId, fitView]);
+    targetRef.current =
+      selectedNodeId && graph
+        ? { chain: containmentChain(graph, selectedNodeId), deadline: performance.now() + SELECT_FIT_TIMEOUT_MS, opened: new Set() }
+        : null;
+  }, [selectedNodeId, graph]);
+
+  useEffect(() => {
+    const target = targetRef.current;
+    if (!target) return;
+    if (performance.now() > (target.fitted ? target.fitted.until : target.deadline)) {
+      targetRef.current = null;
+      return;
+    }
+    // Open the folder that holds the node (or its file), once per selection.
+    if (!target.fitted && nodeToContainer) {
+      for (const id of target.chain) {
+        const cid = nodeToContainer.get(id);
+        if (cid && cid !== id) {
+          if (!target.opened.has(cid)) {
+            target.opened.add(cid);
+            expandContainer(cid);
+          }
+          break;
+        }
+      }
+    }
+    // Wait for the layout pass to finish; this effect runs again when it does.
+    if (layoutStatus !== "ready") return;
+    const fitTo = (id: string) => {
+      const p = getInternalNode(id)!.internals.positionAbsolute;
+      target.fitted = { id, x: p.x, y: p.y, until: performance.now() + SELECT_FIT_SETTLE_MS };
+      fitView({ nodes: [{ id }], duration: 500, padding: 0.3, maxZoom: 1.2, minZoom: 0.01 });
+    };
+    if (target.fitted) {
+      // A later layout pass moved the node: follow it. Panning by the user
+      // doesn't move nodes, so it is never undone here.
+      const p = getInternalNode(target.fitted.id)?.internals.positionAbsolute;
+      if (p && (Math.abs(p.x - target.fitted.x) > 1 || Math.abs(p.y - target.fitted.y) > 1)) fitTo(target.fitted.id);
+      return;
+    }
+    let cancelled = false;
+    let rafId = 0;
+    let readyFrames = 0;
+    const tick = () => {
+      if (cancelled || targetRef.current !== target || target.fitted) return;
+      const drawn = target.chain.find((id) => {
+        const n = getInternalNode(id);
+        return Boolean(n?.measured?.width && n?.measured?.height);
+      });
+      // Wait two more frames so a layer-level fit queued for the same
+      // navigation runs first and this one wins.
+      if (drawn && ++readyFrames > 2) {
+        fitTo(drawn);
+        return;
+      }
+      if (performance.now() < target.deadline) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [nodes, nodeToContainer, layoutStatus, selectedNodeId, expandContainer, fitView, getInternalNode]);
 
   return null;
 }
@@ -238,6 +318,7 @@ function SelectedNodeFitView() {
 
 function useOverviewGraph() {
   const graph = useDashboardStore((s) => s.graph);
+  const selectNode = useDashboardStore((s) => s.selectNode);
   const nodesById = useDashboardStore((s) => s.nodesById);
   const nodeIdToLayerId = useDashboardStore((s) => s.nodeIdToLayerId);
   const searchResults = useDashboardStore((s) => s.searchResults);
@@ -252,7 +333,7 @@ function useOverviewGraph() {
     }
     const layers = graph.layers ?? [];
     if (layers.length === 0) {
-      return null;
+      return ungroupedOverview(graph, selectNode);
     }
 
     // Build search match counts per layer using the precomputed
@@ -312,7 +393,7 @@ function useOverviewGraph() {
     }
 
     return { clusterNodes, flowEdges, dims };
-  }, [graph, nodesById, nodeIdToLayerId, searchResults, drillIntoLayer]);
+  }, [graph, nodesById, nodeIdToLayerId, searchResults, drillIntoLayer, selectNode]);
 
   const [overview, setOverview] = useState<{ nodes: Node[]; edges: Edge[] }>({
     nodes: [],
@@ -496,9 +577,22 @@ function useLayerDetailTopology(): LayerDetailTopology & {
     }
 
     // Derive containers + bucket edges
+    const basisNodes = graph.nodes.filter(
+      (n) =>
+        layerNodeIds.has(n.id) &&
+        n.type === "file" &&
+        allVisibleTypes.has(n.type),
+    );
+    const basisIds = new Set(basisNodes.map((n) => n.id));
+    const basisEdges = graph.edges.filter(
+      (e) => basisIds.has(e.source) && basisIds.has(e.target),
+    );
     const { containers, ungrouped } = deriveContainers(
       filteredGraphNodes,
       filteredGraphEdges,
+      activeLayer.containerLabels,
+      "Cluster",
+      { nodes: basisNodes, edges: basisEdges },
     );
     const ungroupedSet = new Set(ungrouped);
     const nodeToContainer = new Map<string, string>();
@@ -1219,6 +1313,11 @@ function useLayerDetailGraph() {
   // nodes), and the edges would silently disappear. Multiple file→file
   // edges that collapse to the same (collapsed-atom → expanded-file)
   // pair are deduped.
+  const containerEdgeIndex = useMemo(
+    () => indexContainerEdges(topo.filteredEdges, topo.nodeToContainer),
+    [topo.filteredEdges, topo.nodeToContainer],
+  );
+
   const expandedEdges = useMemo<Edge[]>(() => {
     if (expandedContainers.size === 0) return topo.edges;
 
@@ -1233,11 +1332,7 @@ function useLayerDetailGraph() {
         out.push(e);
         continue;
       }
-      const matching = topo.filteredEdges.filter((fe) => {
-        const fsc = topo.nodeToContainer.get(fe.source);
-        const ftc = topo.nodeToContainer.get(fe.target);
-        return fsc === srcAtom && ftc === tgtAtom;
-      });
+      const matching = containerEdgeIndex.get(srcAtom)?.get(tgtAtom) ?? [];
       for (const m of matching) {
         const realSrc = srcExpanded ? m.source : srcAtom;
         const realTgt = tgtExpanded ? m.target : tgtAtom;
@@ -1274,7 +1369,7 @@ function useLayerDetailGraph() {
     return out;
   }, [
     topo.edges,
-    topo.filteredEdges,
+    containerEdgeIndex,
     topo.intraContainer,
     topo.nodeToContainer,
     expandedContainers,
@@ -1351,7 +1446,7 @@ function GraphViewInner() {
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
 
-  const { fitView, getViewport, setCenter } = useReactFlow();
+  const { fitView, getViewport, setCenter, getNodes } = useReactFlow();
 
   useEffect(() => {
     setNodes(initialNodes);
@@ -1380,6 +1475,57 @@ function GraphViewInner() {
     });
     return () => cancelAnimationFrame(raf);
   }, [nodes, fitView]);
+
+  // Refit after a filter changes what the layer shows (type chips, file /
+  // class view, persona), so the remaining nodes aren't left in a corner.
+  // The fit waits for the relayout that the change starts: "requested" →
+  // layout computing → new nodes drawn → fit. A change that starts no
+  // relayout (e.g. type chips on the overview) expires without a fit.
+  const nodeTypeFilters = useDashboardStore((s) => s.nodeTypeFilters);
+  const detailLevel = useDashboardStore((s) => s.detailLevel);
+  const showFunctionsInClassView = useDashboardStore((s) => s.showFunctionsInClassView);
+  const persona = useDashboardStore((s) => s.persona);
+  const filterFitRef = useRef<"idle" | "requested" | "laying-out">("idle");
+  const filterFitRafRef = useRef(0);
+  const layoutStatusRef = useRef(layoutStatus);
+  layoutStatusRef.current = layoutStatus;
+  const filterKeyRef = useRef<unknown[] | null>(null);
+  useEffect(() => {
+    const key = [nodeTypeFilters, detailLevel, showFunctionsInClassView, persona];
+    const prev = filterKeyRef.current;
+    filterKeyRef.current = key;
+    if (!prev || prev.every((v, i) => v === key[i])) return;
+    // Changed while a layout is already running: that run is replaced by
+    // one for the new filters without a new "computing" transition.
+    filterFitRef.current = layoutStatusRef.current === "computing" ? "laying-out" : "requested";
+    const t = window.setTimeout(() => {
+      if (filterFitRef.current === "requested") filterFitRef.current = "idle";
+    }, 500);
+    return () => window.clearTimeout(t);
+  }, [nodeTypeFilters, detailLevel, showFunctionsInClassView, persona]);
+  useEffect(() => {
+    if (layoutStatus === "computing" && filterFitRef.current === "requested") filterFitRef.current = "laying-out";
+  }, [layoutStatus]);
+  useEffect(() => {
+    if (filterFitRef.current !== "laying-out" || layoutStatusRef.current !== "ready" || nodes.length === 0) return;
+    filterFitRef.current = "idle";
+    let frames = 0;
+    // Wait until the new nodes have been measured, then fit. Measuring
+    // changes `nodes` again, so the frame loop is not tied to this effect's
+    // cleanup; it is only cancelled on unmount.
+    const tick = () => {
+      const unmeasured = getNodes().some((n) => !n.measured?.width);
+      if (unmeasured && ++frames < 60) {
+        filterFitRafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      filterFitRafRef.current = 0;
+      fitView({ duration: 400, padding: 0.2 });
+    };
+    cancelAnimationFrame(filterFitRafRef.current);
+    filterFitRafRef.current = requestAnimationFrame(tick);
+  }, [nodes, fitView, getNodes]);
+  useEffect(() => () => cancelAnimationFrame(filterFitRafRef.current), []);
 
   // Lock viewport onto a container the user just manually expanded so it
   // appears to expand in place rather than getting yanked off-screen by
@@ -1502,8 +1648,8 @@ function GraphViewInner() {
   }, [onMove]);
 
   const onNodeClick = useCallback(
-    (_: React.MouseEvent, node: { id: string }) => {
-      if (navigationLevel === "overview") {
+    (_: React.MouseEvent, node: Node) => {
+      if (navigationLevel === "overview" && node.type === "layer-cluster") {
         drillIntoLayer(node.id);
       } else if (node.id.startsWith("portal:")) {
         const targetLayerId = node.id.replace("portal:", "");
@@ -1570,7 +1716,7 @@ function GraphViewInner() {
           className="!bg-surface !border !border-border-subtle"
         />
         <TourFitView />
-        <SelectedNodeFitView />
+        <SelectedNodeFitView nodeToContainer={nodeToContainer} layoutStatus={layoutStatus} />
       </ReactFlow>
       {(layoutStatus === "computing" || tourFitPending) && (
         <div

@@ -44,6 +44,9 @@ import { dirname, resolve, join, posix, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
+import { ResolutionCache } from '../../scripts/lib/resolution-cache.mjs';
+import { createHash } from 'node:crypto';
 
 /**
  * Read a list of files concurrently while preserving result order. Failures
@@ -87,7 +90,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers } = core;
+const { parseJsoncObject } = core;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -197,91 +200,11 @@ function dirOf(p) {
 // ---------------------------------------------------------------------------
 
 /**
- * Parse a single tsconfig.json file content and return
- * `{ baseUrl: string, paths: Map<string, string[]> }` or `null` if both the
- * comment-stripped and raw parses fail. Centralizes the "JSONC-then-raw"
- * fallback so callers can iterate many tsconfigs without duplicating the
- * try/catch ladder.
- *
- * Returning `null` (rather than throwing) lets the caller emit a Warning:
- * with the exact tsconfig path that failed; bubbling the error would
- * conceal which file was at fault when many tsconfigs are loaded.
+ * Parse tsconfig through the shared JSONC parser. Invalid input stops
+ * extraction with the configuration filename and parse-error offset.
  */
-function normalizeJsonc(raw) {
-  let withoutComments = '';
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    const next = raw[i + 1];
-    if (inString) {
-      withoutComments += ch;
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      withoutComments += ch;
-      continue;
-    }
-    if (ch === '/' && next === '/') {
-      while (i < raw.length && raw[i] !== '\n') i++;
-      if (i < raw.length) withoutComments += '\n';
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) {
-        if (raw[i] === '\n') withoutComments += '\n';
-        i++;
-      }
-      i++;
-      continue;
-    }
-    withoutComments += ch;
-  }
-
-  let normalized = '';
-  inString = false;
-  escaped = false;
-  for (let i = 0; i < withoutComments.length; i++) {
-    const ch = withoutComments[i];
-    if (inString) {
-      normalized += ch;
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      normalized += ch;
-      continue;
-    }
-    if (ch === ',') {
-      let nextIndex = i + 1;
-      while (/\s/.test(withoutComments[nextIndex] ?? '')) nextIndex++;
-      if (withoutComments[nextIndex] === '}' || withoutComments[nextIndex] === ']') continue;
-    }
-    normalized += ch;
-  }
-  return normalized.replace(/^\uFEFF/, '');
-}
-
-function parseTsConfigText(raw) {
-  const normalized = normalizeJsonc(raw);
-  let parsed;
-  try {
-    parsed = JSON.parse(normalized);
-  } catch {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
+function parseTsConfigText(raw, filename) {
+  const parsed = parseJsoncObject(raw, filename);
   const compilerOptions = parsed?.compilerOptions ?? {};
   const baseUrl = compilerOptions.baseUrl ?? '.';
   const paths = new Map();
@@ -312,15 +235,8 @@ function parseTsConfigText(raw) {
  * redefine them. Per-importer walk-up is the only correct behavior.
  *
  * Returns an empty map if no tsconfigs are found — many JS-only projects
- * have none, and relative imports still resolve without one. On parse
- * failure for a specific tsconfig, emits a Warning: pointing at the bad
- * file and skips it (the rest of the project keeps working).
- *
- * Parse strategy (per-file, in parseTsConfigText):
- *   1. Try the comment-stripped text (handles JSONC-style tsconfigs).
- *   2. If that fails, retry the ORIGINAL raw text — recovers the case
- *      where the stripper damaged a string literal containing `//`.
- *   3. If both fail, warn and skip — that tsconfig contributes no aliases.
+ * have none, and relative imports still resolve without one. Malformed
+ * tsconfigs stop extraction before an incomplete import map is written.
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
@@ -349,20 +265,7 @@ async function loadTsConfigs(projectRoot, files) {
       );
       continue;
     }
-    const parsed = parseTsConfigText(raw);
-    if (!parsed) {
-      failures.push({
-        path: p,
-        stage: 'resolver-config-parse',
-        message: 'invalid tsconfig.json',
-      });
-      warnings.push(
-        `Warning: extract-import-map: tsconfig.json at ${join(projectRoot, p)} failed ` +
-        `to parse — path aliases from this config will not be applied ` +
-        `— relative imports unaffected\n`,
-      );
-      continue;
-    }
+    const parsed = parseTsConfigText(raw, p);
     out.set(dirOf(p), parsed);
   }
   return { configs: out, warnings, failures };
@@ -1528,7 +1431,7 @@ function collectCSharpGlobalUsingNamespaces(analysesByPath, projectDirs) {
     .map(([projectKey, namespaces]) => [projectKey, [...namespaces].sort(comparePaths)]));
 }
 
-async function buildCSharpAnalysisContext(projectRoot, files, registry) {
+async function buildCSharpAnalysisContext(projectRoot, files, runtime) {
   const analysesByPath = new Map();
   const failedPaths = new Set();
   const projectDirs = buildCSharpProjectDirs(files);
@@ -1541,25 +1444,11 @@ async function buildCSharpAnalysisContext(projectRoot, files, registry) {
 
   const reads = await readFilesParallel(csharpFiles);
   for (const { key, raw, err } of reads) {
-    if (err) {
-      process.stderr.write(
-        `Warning: extract-import-map: C# prepass failed for ${key} ` +
-        `(read error: ${err.message}) — importMap[${key}]=[]\n`,
-      );
-      failedPaths.add(key);
-      continue;
-    }
-
-    try {
-      const analysis = registry.analyzeFile(key, raw);
-      analysesByPath.set(key, analysis);
-    } catch (err) {
-      process.stderr.write(
-        `Warning: extract-import-map: C# prepass failed for ${key} ` +
-        `(analyze error: ${err.message}) — importMap[${key}]=[]\n`,
-      );
-      failedPaths.add(key);
-    }
+    if (err) throw new Error(`C# prepass could not read ${key}: ${err.message}`);
+    const { analysis } = await runtime.analyze({ path: key, language: 'csharp', fileCategory: 'code' }, raw, failure => {
+      throw new Error(`C# prepass failed for ${key}: ${failure.message}`);
+    });
+    analysesByPath.set(key, analysis);
   }
 
   return {
@@ -1571,112 +1460,79 @@ async function buildCSharpAnalysisContext(projectRoot, files, registry) {
   };
 }
 
-function resolveUniqueCSharpType(typeText, namespace, usingNamespaces, ctx) {
+function resolveUniqueCSharpType(typeText, namespace, imports, ctx, arity = 0) {
   const typeName = stripCSharpTypeWrappers(typeText);
   if (!typeName || isCSharpBuiltInType(typeName)) {
     return { status: 'unresolved', declaration: null };
   }
 
-  const candidates = [];
-  if (typeName.includes('.')) {
-    candidates.push(typeName);
+  const candidateGroups = [];
+  const qualify = entry => {
+    const source = stripCSharpTypeWrappers(entry.source).replace(/^global::/, '');
+    if (entry.source.startsWith('global::')) return source;
+    let scope = entry.namespace ?? '';
+    while (scope) {
+      const candidate = `${scope}.${source}`;
+      if ([...ctx.csharp.typeIndex.fullNameIndex.keys()].some(name => name === candidate || name.startsWith(`${candidate}.`))) return candidate;
+      scope = scope.includes('.') ? scope.slice(0, scope.lastIndexOf('.')) : '';
+    }
+    return source;
+  };
+  if (typeName.startsWith('global::')) {
+    candidateGroups.push([typeName.slice('global::'.length)]);
   } else {
-    if (namespace) candidates.push(`${namespace}.${typeName}`);
-    else candidates.push(typeName);
-    for (const usingNamespace of usingNamespaces) {
-      candidates.push(`${usingNamespace}.${typeName}`);
+    let scope = namespace;
+    while (true) {
+      const scopedImports = imports.filter(entry => (entry.namespace ?? '') === scope);
+      const aliases = scopedImports.filter(entry => entry.kind === 'alias' && entry.alias
+        && (typeName === entry.alias || typeName.startsWith(`${entry.alias}.`) || typeName.startsWith(`${entry.alias}::`)));
+      const direct = scope ? `${scope}.${typeName}` : typeName;
+      if (aliases.length && ctx.csharp.typeIndex.fullNameIndex.has(direct)) return { status: 'ambiguous', declaration: null };
+      candidateGroups.push([direct]);
+      if (aliases.length) {
+        candidateGroups.push(aliases.map(entry => qualify(entry) + typeName.slice(entry.alias.length).replace(/^::/, '.')));
+        break;
+      }
+      candidateGroups.push(scopedImports.filter(entry => entry.kind !== 'alias').map(entry => `${qualify(entry)}.${typeName}`));
+      if (!scope) break;
+      scope = scope.includes('.') ? scope.slice(0, scope.lastIndexOf('.')) : '';
     }
   }
-
-  const seenDeclarations = new Set();
-  const matches = [];
-  for (const candidate of candidates) {
-    const declarations = ctx.csharp?.typeIndex.fullNameIndex.get(candidate) ?? [];
-    for (const decl of declarations) {
-      const key = `${decl.fullName}|${decl.filePath}`;
-      if (seenDeclarations.has(key)) continue;
-      seenDeclarations.add(key);
-      matches.push(decl);
-    }
-  }
-
-  if (matches.length === 1) {
-    return { status: 'resolved', declaration: matches[0] };
-  }
-  if (matches.length > 1) {
+  for (const candidates of candidateGroups) {
+    const matches = [...new Set(candidates)].flatMap(candidate => ctx.csharp?.typeIndex.fullNameIndex.get(candidate) ?? [])
+      .filter(declaration => (declaration.classInfo.typeParameters?.length ?? 0) === arity);
+    if (matches.length === 0) continue;
+    const partial = matches.every(declaration => declaration.classInfo.isPartial === true && declaration.fullName === matches[0].fullName
+      && csharpProjectKeyForPath(declaration.filePath, ctx.csharp.projectDirs) === csharpProjectKeyForPath(matches[0].filePath, ctx.csharp.projectDirs));
+    if (matches.length === 1 || partial) return { status: 'resolved', declaration: matches[0], declarations: matches };
     return { status: 'ambiguous', declaration: null };
   }
   return { status: 'unresolved', declaration: null };
 }
 
-function findContainingCSharpClass(classes, lineNumber) {
-  const matches = (classes ?? []).filter(cls =>
-    Array.isArray(cls.lineRange) &&
-    cls.lineRange[0] <= lineNumber &&
-    lineNumber <= cls.lineRange[1]);
-  return matches.length === 1 ? matches[0] : null;
-}
-
-function csharpUsingAppliesToNamespace(usingEntry, namespace) {
-  const usingNamespace = typeof usingEntry.namespace === 'string'
-    ? usingEntry.namespace
-    : '';
-  if (!usingNamespace) return true;
-  return namespace === usingNamespace || namespace.startsWith(`${usingNamespace}.`);
-}
-
-function csharpUsingNamespacesFor(analysis, namespace, ctx, filePath) {
-  const projectKey = csharpProjectKeyForPath(filePath, ctx.csharp?.projectDirs ?? []);
-  const globalNamespaces = projectKey === null
-    ? []
-    : ctx.csharp?.globalUsingNamespacesByProject.get(projectKey) ?? [];
-  const namespaces = new Set(globalNamespaces);
-  for (const source of (analysis?.imports ?? [])
-    .filter(imp => {
-      const kind = imp?.kind ?? 'namespace';
-      return (
-        imp?.isGlobal !== true &&
-        kind === 'namespace' &&
-        typeof imp.source === 'string' &&
-        imp.source.length > 0 &&
-        csharpUsingAppliesToNamespace(imp, namespace)
-      );
-    })
-    .map(imp => imp.source)) {
-    namespaces.add(source);
-  }
-  return [...namespaces].sort(comparePaths);
-}
-
 function resolveCSharpFileDependencies(file, analysis, ctx) {
   const resolvedSet = new Set();
   const sourcePath = toPosix(file.path);
+  const project = csharpProjectKeyForPath(sourcePath, ctx.csharp.projectDirs);
+  const imports = [...analysis.imports];
+  for (const [path, other] of ctx.csharp.analysesByPath) {
+    if (path !== sourcePath && project !== null && csharpProjectKeyForPath(path, ctx.csharp.projectDirs) === project) {
+      imports.push(...other.imports.filter(entry => entry.isGlobal));
+    }
+  }
 
-  const resolveReference = (typeText, namespace) => {
-    const usingNamespaces = csharpUsingNamespacesFor(analysis, namespace, ctx, sourcePath);
-    const result = resolveUniqueCSharpType(typeText, namespace, usingNamespaces, ctx);
-    if (
-      result.status === 'resolved' &&
-      result.declaration.filePath !== sourcePath
-    ) {
-      resolvedSet.add(result.declaration.filePath);
+  const resolveReference = (reference) => {
+    const { name: typeText, scope, isAttribute } = reference;
+    const visibleImports = imports.filter(entry => !entry.scopeRange || (entry.scopeRange[0] <= reference.lineNumber && reference.lineNumber <= entry.scopeRange[1]));
+    const names = isAttribute ? [typeText, `${typeText}Attribute`] : [typeText];
+    const resolutions = names.map(name => resolveUniqueCSharpType(name, scope, visibleImports, ctx, reference.arity));
+    const resolved = resolutions.filter(result => result.status === 'resolved');
+    if (resolved.length !== 1 || resolutions.some(result => result.status === 'ambiguous')) return;
+    for (const declaration of resolved[0].declarations) {
+      if (declaration.filePath !== sourcePath) resolvedSet.add(declaration.filePath);
     }
   };
-
-  for (const cls of analysis?.classes ?? []) {
-    const namespace = typeof cls.namespace === 'string' ? cls.namespace : '';
-    for (const baseType of cls.baseTypes ?? []) resolveReference(baseType, namespace);
-    for (const param of cls.primaryConstructorParams ?? []) resolveReference(param.type, namespace);
-    for (const field of cls.fields ?? []) resolveReference(field.type, namespace);
-  }
-
-  for (const fn of analysis?.functions ?? []) {
-    const containingClass = findContainingCSharpClass(analysis.classes, fn.lineRange?.[0] ?? 0);
-    const namespace = typeof containingClass?.namespace === 'string'
-      ? containingClass.namespace
-      : '';
-    for (const param of fn.typedParams ?? []) resolveReference(param.type, namespace);
-  }
+  for (const reference of analysis.typeReferences ?? []) resolveReference(reference);
 
   return [...resolvedSet].sort(comparePaths);
 }
@@ -2249,33 +2105,19 @@ async function main() {
     return;
   }
 
-  // Create tree-sitter plugin with all configs that have WASM grammars.
-  //
-  // WHY graceful init: the most likely real-world failure mode is the WASM
-  // loader failing to locate or fetch the grammar binaries (cache eviction,
-  // restricted sandboxes, transient FS issues). When that happens, we still
-  // want the script to complete — producing an empty importMap for every
-  // code file — rather than crashing the whole project-scanner pipeline.
-  // The structural graph will lose import edges, but all OTHER analysis
-  // (file inventory, exports inferred from filenames, etc.) keeps working.
-  let registry = null;
-  let treeSitterReady = false;
+  const runtime = new AnalysisRuntime(projectRoot);
+  const resolverVersion = createHash('sha256')
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update(readFileSync(new URL('../../scripts/lib/resolution-cache.mjs', import.meta.url))).digest('hex');
+  const resolutionCache = new ResolutionCache(projectRoot, resolverVersion);
   const failures = [];
+  let treeSitterReady = true;
   try {
-    const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
-    const tsPlugin = new TreeSitterPlugin(tsConfigs);
-    await tsPlugin.init();
-    registry = new PluginRegistry();
-    registry.register(tsPlugin);
-    registerAllParsers(registry);
-    treeSitterReady = true;
+    await runtime.prepare(analysisFiles.filter((file) => file.fileCategory === 'code'));
   } catch (err) {
+    treeSitterReady = false;
     failures.push({ path: null, stage: 'tree-sitter-init', message: err.message });
-    process.stderr.write(
-      `Warning: extract-import-map: tree-sitter init failed ` +
-      `(${err.message}) — all importMap entries will be empty — ` +
-      `structural graph will have no import edges\n`,
-    );
+    process.stderr.write(`Warning: extract-import-map: tree-sitter init failed (${err.message}) — structural graph will have no import edges\n`);
   }
 
   // Build resolution context (cached configs). The loader pass for the
@@ -2284,7 +2126,7 @@ async function main() {
   const ctx = await buildResolutionContext(projectRoot, files);
   failures.push(...ctx.failures);
   if (treeSitterReady) {
-    ctx.csharp = await buildCSharpAnalysisContext(projectRoot, files, registry);
+    ctx.csharp = await buildCSharpAnalysisContext(projectRoot, files, runtime);
   } else {
     ctx.csharp = {
       analysesByPath: new Map(),
@@ -2307,9 +2149,6 @@ async function main() {
       continue;
     }
 
-    // Tree-sitter init failed earlier — produce empty importMap entries for
-    // every code file and skip the analysis path. The one-time warning was
-    // already emitted at startup.
     if (!treeSitterReady) {
       importMap[path] = [];
       continue;
@@ -2353,45 +2192,49 @@ async function main() {
     // Analyze + resolve
     let resolved;
     try {
-      const resolvedSet = new Set();
+      resolved = await resolutionCache.resolve(file, content, ctx, runtime.revision(file), async (ctx) => {
+        const resolvedSet = new Set();
 
-      // Ruby is the only language whose tree-sitter import field doesn't
-      // preserve the require vs require_relative discriminator, so the
-      // resolver needs the regex-parsed shape directly. All other tree-sitter
-      // languages get analyzed once and dispatched normally.
-      if (file.language === 'ruby') {
-        for (const imp of parseRubyImports(content)) {
-          for (const out of resolveRubyImport(imp, file, ctx)) {
-            if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+        // Ruby is the only language whose tree-sitter import field doesn't
+        // preserve the require vs require_relative discriminator, so the
+        // resolver needs the regex-parsed shape directly. All other tree-sitter
+        // languages get analyzed once and dispatched normally.
+        if (file.language === 'ruby') {
+          for (const imp of parseRubyImports(content)) {
+            for (const out of resolveRubyImport(imp, file, ctx)) {
+              if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+            }
           }
-        }
-      } else {
-        const analysis = registry.analyzeFile(file.path, content);
-        const imports = analysis?.imports ?? [];
-        for (const imp of imports) {
-          const outs = resolveImport(imp, file, ctx);
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
+        } else {
+          const { analysis } = await runtime.analyze(file, content, (failure) => {
+            throw new Error(failure.message);
+          });
+          const imports = analysis?.imports ?? [];
+          for (const imp of imports) {
+            const outs = resolveImport(imp, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
+            }
+          }
+          // Supplemental pass for sources tree-sitter doesn't capture (e.g.
+          // CJS require() calls, Kotlin imports). Dedup via the same set.
+          for (const extra of extractExtraImportSources(file, content)) {
+            const outs = resolveImport({ source: extra, specifiers: [] }, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
             }
           }
         }
-        // Supplemental pass for sources tree-sitter doesn't capture (e.g.
-        // CJS require() calls, Kotlin imports). Dedup via the same set.
-        for (const extra of extractExtraImportSources(file, content)) {
-          const outs = resolveImport({ source: extra, specifiers: [] }, file, ctx);
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
-            }
-          }
-        }
-      }
-      resolved = [...resolvedSet].sort((a, b) =>
-        file.language === 'scala'
-          ? compareScalaPackageMembers(a, b)
-          : comparePaths(a, b),
-      );
+        return [...resolvedSet].sort((a, b) =>
+          file.language === 'scala'
+            ? compareScalaPackageMembers(a, b)
+            : comparePaths(a, b),
+        );
+      });
     } catch (err) {
       failures.push({ path, stage: 'file-analyze', message: err.message });
       process.stderr.write(
@@ -2431,6 +2274,7 @@ async function main() {
     `extract-import-map: filesScanned=${analysisFiles.length} ` +
     `filesWithImports=${filesWithImports} totalEdges=${totalEdges}\n`,
   );
+  process.stderr.write(`analysis-cache: ${JSON.stringify(runtime.stats)} resolution-cache: ${JSON.stringify(resolutionCache.stats)}\n`);
 }
 
 // ---------------------------------------------------------------------------

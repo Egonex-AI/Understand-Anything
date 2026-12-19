@@ -65,7 +65,7 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
     }
   });
 
-  it('reports a file that cannot be read separately from a file with no parser', () => {
+  it('fails before publishing output when any assigned file cannot be read', () => {
     projectRoot = setupTree({
       'src/readable.ts': 'export function alpha(x) { return x + 1; }\n',
       'src/unsupported.xyz': 'no parser handles this\n',
@@ -78,20 +78,10 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
     });
     scratchDirs.push(run.scratch);
 
-    // One file read fine, so this is not the pathological case and must not fail.
-    expect(run.status).toBe(0);
-    expect(run.output.scriptCompleted).toBe(true);
-    expect(run.output.filesAnalyzed).toBe(1);
-
-    // Only the genuinely unreadable file is reported as unreadable, with its error code.
-    expect(run.output.filesUnreadable).toEqual([{ path: 'src/missing.ts', code: 'ENOENT' }]);
-
-    // filesSkipped stays the superset so "every batch file is accounted for" holds.
-    expect(run.output.filesSkipped.sort()).toEqual(['src/missing.ts', 'src/unsupported.xyz']);
-
-    // The unreadable file is surfaced on stderr rather than reading as routine.
-    expect(run.stderr).toContain('src/missing.ts');
-    expect(run.stderr).toContain('projectRoot');
+    expect(run.status).not.toBe(0);
+    expect(run.output).toBeNull();
+    expect(run.stderr).toContain('missing.ts');
+    expect(run.stderr).toContain('ENOENT');
   });
 
   it('fails loudly when no file in the batch could be read', () => {
@@ -111,16 +101,28 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
 
     // Non-zero so the caller aborts instead of accepting stub nodes.
     expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain('projectRoot');
+    expect(run.stderr).toContain('wrong-root');
+    expect(run.output).toBeNull();
+  });
 
-    // The output is still written so the caller can inspect what failed.
-    expect(run.output.scriptCompleted).toBe(true);
-    expect(run.output.filesAnalyzed).toBe(0);
-    expect(run.output.filesUnreadable).toEqual([
-      { path: 'src/alpha.ts', code: 'ENOENT' },
-      { path: 'src/beta.ts', code: 'ENOENT' },
-    ]);
-    expect(run.output.filesSkipped.sort()).toEqual(['src/alpha.ts', 'src/beta.ts']);
+  it('reports the parser error and preserves successful file results', () => {
+    projectRoot = setupTree({ 'config.json': '{ "broken": }', 'valid.json': '{ "name": "test" }' });
+    const run = runScript({ projectRoot, batchFiles: ['config.json', 'valid.json'].map(path => ({ path, language: 'json', fileCategory: 'config' })), batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.output.analysisStatus).toBe('partial');
+    expect(run.output.failures).toEqual([{ stage: 'structure', filePath: 'config.json', message: 'config.json: ValueExpected at offset 12' }]);
+    expect(run.output.results.map(result => result.path)).toEqual(['valid.json']);
+    expect(run.output.filesSkipped).toEqual([]);
+  });
+
+  it('records a readable file with no registered parser as unsupported', () => {
+    projectRoot = setupTree({ 'source.xyz': 'unsupported format\n' });
+    const run = runScript({ projectRoot, batchFiles: [batchFile('source.xyz', 'unknown')], batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status).toBe(0);
+    expect(run.output.filesSkipped).toEqual(['source.xyz']);
+    expect(run.output.filesUnreadable).toEqual([]);
   });
 
   it('does not fail a batch that contains no files', () => {
@@ -133,6 +135,43 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
     expect(run.output.filesAnalyzed).toBe(0);
     expect(run.output.filesUnreadable).toEqual([]);
     expect(run.output.filesSkipped).toEqual([]);
+  });
+
+  it('links real C# extraction artifacts without binding shadowed receivers to fields', () => {
+    const sources = {
+      'Consumer.cs': 'using Alias = Models.Service;\nnamespace App;\npublic class Consumer(Alias service) {\n public void Run() { service.Save(); }\n public void Shadow() { var service = new Other(); service.Save(); }\n}\npublic class Other { public void Save() {} }',
+      'Service.cs': 'namespace Models;\npublic class Service {\n public void Save() {}\n}',
+    };
+    projectRoot = setupTree(sources);
+    const run = runScript({ projectRoot, batchFiles: Object.keys(sources).map(path => batchFile(path, 'csharp')), batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.output.analysisStatus).toBe('complete');
+    const artifacts = join(projectRoot, 'artifacts');
+    mkdirSync(artifacts);
+    writeFileSync(join(artifacts, 'ua-file-extract-results-1.json'), JSON.stringify(run.output));
+    const graph = { nodes: Object.keys(sources).map(path => ({ id: `file:${path}`, type: 'file', name: path, filePath: path })), edges: [] };
+    const graphPath = join(projectRoot, 'graph.json');
+    writeFileSync(graphPath, JSON.stringify(graph));
+    const mergeScript = resolve(dirname(SCRIPT), 'merge-batch-graphs.py');
+    const program = [
+      'import importlib.util, json, sys',
+      'from pathlib import Path',
+      'spec = importlib.util.spec_from_file_location("merge_graph", sys.argv[1])',
+      'module = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(module)',
+      'graph = json.loads(Path(sys.argv[2]).read_text())',
+      'module.link_csharp_deterministic_edges(graph, Path(sys.argv[3]), Path(sys.argv[4]))',
+      'print(json.dumps(graph))',
+    ].join('\n');
+    const result = spawnSync('python3', ['-c', program, mergeScript, graphPath, artifacts, projectRoot], { encoding: 'utf-8' });
+    expect(result.status, result.stderr).toBe(0);
+    const linked = JSON.parse(result.stdout);
+    expect(linked.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'class:Consumer.cs:Consumer', target: 'class:Service.cs:Service', type: 'depends_on' }),
+      expect.objectContaining({ source: 'function:Consumer.cs:Run', target: 'function:Service.cs:Save', type: 'calls' }),
+    ]));
+    expect(linked.edges.some(edge => edge.source === 'function:Consumer.cs:Shadow' && edge.target === 'function:Service.cs:Save')).toBe(false);
   });
 
   it('keeps both buckets empty for a fully readable batch', () => {

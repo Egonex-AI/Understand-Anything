@@ -1,14 +1,12 @@
+<p align="center">
+  <img src="../assets/logo.svg" width="88" height="88" alt="Understand Anything logo" />
+</p>
+
 <h1 align="center">Understand Anything</h1>
 <p align="center">
   <strong>將任意程式碼庫、知識庫或文件轉化為可探索、可搜尋、可對話的互動式知識圖譜</strong>
   <br />
   <em>支援 Claude Code、Codex、Cursor、Copilot、Gemini CLI 等多平台。</em>
-</p>
-
-<p align="center">
-  來自 Understand Anything 背後的團隊：<a href="https://www.egonex.ai/invite/UNDERSTAND"><strong>認識 Ego</strong></a>，一個幫你開好店、替你賣東西的個人 AI Agent。
-  <br />
-  你負責做出來，Ego 負責賣出去。免費使用。
 </p>
 
 <p align="center">
@@ -21,7 +19,7 @@
 
 <p align="center">
   <a href="#-快速開始"><img src="https://img.shields.io/badge/快速開始-blue" alt="Quick Start" /></a>
-  <a href="https://github.com/Egonex-AI/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/授權條款-MIT-yellow" alt="License: MIT" /></a>
+  <a href="https://github.com/KnowifyLab/Understand-Anything/blob/main/LICENSE"><img src="https://img.shields.io/badge/授權條款-MIT-yellow" alt="License: MIT" /></a>
   <a href="https://docs.anthropic.com/en/docs/claude-code"><img src="https://img.shields.io/badge/Claude_Code-8A2BE2" alt="Claude Code" /></a>
   <a href="#codex"><img src="https://img.shields.io/badge/Codex-000000" alt="Codex" /></a>
   <a href="#vs-code--github-copilot"><img src="https://img.shields.io/badge/Copilot-24292e" alt="Copilot" /></a>
@@ -32,12 +30,14 @@
   <a href="#trae"><img src="https://img.shields.io/badge/Trae-7e22ce" alt="Trae" /></a>
   <a href="https://understand-anything.com"><img src="https://img.shields.io/badge/專案首頁-d4a574" alt="Homepage" /></a>
   <a href="https://understand-anything.com/demo/"><img src="https://img.shields.io/badge/線上展示-00c853" alt="Live Demo" /></a>
-  <a href="https://egonex.ai"><img src="https://img.shields.io/badge/Understand_Anyone-egonex.ai-d4a574" alt="Understand Anyone" /></a>
 </p>
 
 <p align="center">
   <img src="../assets/hero.png" alt="Understand Anything — 將任何程式碼庫轉換為互動式知識圖譜" width="800" />
 </p>
+
+> [!TIP]
+> **新功能：Understand Anything Cloud。** 用 `/understand-publish` 把知識圖譜發布成一個連結分享出去，或給整個團隊一張共享的私有圖譜。公開圖譜免費。[查看方案 →](https://understand-anything.com/pricing)
 
 ---
 
@@ -73,8 +73,8 @@ Understand Anything 是一個 [Claude Code Plugin](https://code.claude.com/docs/
       <p>自動產生架構學習路徑，按相依順序學習。</p>
     </td>
     <td width="50%" valign="top">
-      <h3>🔍 語意搜尋</h3>
-      <p>支援模糊搜尋 + 語意搜尋，例如搜尋「哪些部分處理身分驗證？」即可在整個圖中獲取相關結果。</p>
+      <h3>🔍 模糊搜尋</h3>
+      <p>透過名稱、描述和標籤查找圖譜節點，例如搜尋「auth」來定位相關檔案和函式。</p>
     </td>
   </tr>
   <tr>
@@ -106,9 +106,11 @@ Understand Anything 是一個 [Claude Code Plugin](https://code.claude.com/docs/
 ### 1. 安裝外掛程式
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
+
+> **更新外掛程式：** 執行 `/plugin`，選擇 **Installed → understand-anything → Update now**。想自動收到新版本，開啟 **Marketplaces → understand-anything** 並啟用自動更新。Understand Anything 每天最多到 GitHub 檢查一次是否有新版本，有就提示你；不會傳送任何專案資料，設定 `UA_NO_UPDATE_CHECK=1` 即可關閉。
 
 > **使用本地模型？** 基於隱私或企業需求，可以將你的平台指向本地模型提供方，例如 [Ollama](https://docs.ollama.com/integrations) —— 依照其整合指南變更模型提供方。
 
@@ -173,6 +175,9 @@ Understand Anything 是一個 [Claude Code Plugin](https://code.claude.com/docs/
 
 # 大型 monorepo？把分析範圍限定到某個子目錄
 /understand src/frontend
+
+# 把知識圖譜發布成連結，或分享給團隊（Understand Anything Cloud）
+/understand-publish
 ```
 
 ---
@@ -184,7 +189,7 @@ Understand-Anything 可在多個 AI 編碼平台上執行。
 ### Claude Code（原生）
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything
 ```
 
@@ -192,14 +197,14 @@ Understand-Anything 可在多個 AI 編碼平台上執行。
 
 **macOS / Linux：**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash
 # 也可以直接傳入平台名稱跳過互動提示：
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s codex
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s codex
 ```
 
 **Windows（PowerShell）：**
 ```powershell
-iwr -useb https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.ps1 | iex
+iwr -useb https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.ps1 | iex
 ```
 
 安裝指令稿會將儲存庫複製到 `~/.understand-anything/repo`，並為所選平台建立相應的符號連結。安裝完成後請重新啟動 CLI 或 IDE。
@@ -214,12 +219,12 @@ iwr -useb https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/i
 
 複製此儲存庫後，Cursor 會自動透過 `.cursor-plugin/plugin.json` 檔案發現外掛程式。無需手動安裝 — 只需複製並在 Cursor 中開啟即可。
 
-若自動發現未生效，可手動安裝：開啟 **Cursor Settings → Plugins**，在搜尋框中貼上 `https://github.com/Egonex-AI/Understand-Anything` 並新增。
+若自動發現未生效，可手動安裝：開啟 **Cursor Settings → Plugins**，在搜尋框中貼上 `https://github.com/KnowifyLab/Understand-Anything` 並新增。
 
 ### VS Code + GitHub Copilot
 
 ```bash
-/plugin marketplace add Egonex-AI/Understand-Anything
+/plugin marketplace add KnowifyLab/Understand-Anything
 /plugin install understand-anything@understand-anything
 ```
 
@@ -230,13 +235,13 @@ iwr -useb https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/i
 ### Copilot CLI
 
 ```bash
-copilot plugin install Egonex-AI/Understand-Anything:understand-anything-plugin
+copilot plugin install KnowifyLab/Understand-Anything:understand-anything-plugin
 ```
 
 ### Kiro CLI / IDE
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s kiro
+curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s kiro
 ```
 
 安裝完成後：
@@ -292,12 +297,16 @@ git lfs track ".ua/*.json"
 git add .gitattributes .ua/
 ```
 
+### 發布到 Understand Anything Cloud
+
+`/understand-publish` 會把知識圖譜上傳到 [understand-anything.com](https://understand-anything.com)，並產生一個可開啟完整互動式資料看板的連結——不必提交檔案，隊友也不用安裝任何東西。公開圖譜免費。Pro 與 Team 方案可將圖譜設為私有，提供共享的團隊空間與多儲存庫合併檢視，並透過 MCP 將圖譜提供給你的 AI 助理。詳見 [docs/cloud.md](../docs/cloud.md)，方案請見 [understand-anything.com/pricing](https://understand-anything.com/pricing)。
+
 ### 無需 Claude Code 也能檢視儀表盤
 
 圖譜產生並提交後，團隊中的任何人只需一條命令即可開啟它 —— 無需 Claude Code，無需 LLM，無需 API 金鑰，只需要 Node.js（>= 18）：
 
 ```bash
-npx https://github.com/Egonex-AI/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
+npx https://github.com/KnowifyLab/Understand-Anything/releases/latest/download/understand-anything-viewer.tgz /path/to/analyzed/project
 ```
 
 終端會印出一個帶權杖的 URL（`http://127.0.0.1:5173/?token=…`），並在瀏覽器中開啟完整的互動式儀表盤。專案目錄（預設：目前目錄）必須包含已提交的資料目錄（`.ua/`，或舊版 `.understand-anything/`）。所有內容都從本機磁碟以唯讀方式提供 —— 沒有 LLM 呼叫，也不會有任何資料離開你的機器。
@@ -368,11 +377,11 @@ npx https://github.com/Egonex-AI/Understand-Anything/releases/latest/download/un
 
 ## Star 歷史記錄
 
-<a href="https://www.star-history.com/?repos=Egonex-AI%2FUnderstand-Anything&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=KnowifyLab%2FUnderstand-Anything&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=Egonex-AI/Understand-Anything&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/image?repos=KnowifyLab/Understand-Anything&type=date&legend=top-left" />
  </picture>
 </a>
 

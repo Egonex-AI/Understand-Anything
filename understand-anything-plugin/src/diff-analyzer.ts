@@ -1,3 +1,4 @@
+import { GraphIndex } from "@understand-anything/core/graph-index";
 import type {
   KnowledgeGraph,
   GraphNode,
@@ -22,19 +23,18 @@ export interface DiffContext {
 export function buildDiffContext(
   graph: KnowledgeGraph,
   changedFiles: string[],
+  index = new GraphIndex(graph),
 ): DiffContext {
-  const { nodes, edges, layers } = graph;
+  index.assertGraph(graph);
 
   const changedNodeIds = new Set<string>();
   const unmappedFiles: string[] = [];
 
   for (const file of changedFiles) {
     let mapped = false;
-    for (const node of nodes) {
-      if (node.filePath === file) {
-        changedNodeIds.add(node.id);
-        mapped = true;
-      }
+    for (const node of index.files.get(file) ?? []) {
+      changedNodeIds.add(node.id);
+      mapped = true;
     }
     if (!mapped) {
       unmappedFiles.push(file);
@@ -42,19 +42,24 @@ export function buildDiffContext(
   }
 
   // Also include "contains" children of changed file nodes
-  for (const edge of edges) {
-    if (edge.type === "contains" && changedNodeIds.has(edge.source)) {
-      changedNodeIds.add(edge.target);
+  const pending = [...changedNodeIds];
+  for (let position = 0; position < pending.length; position++) {
+    const parent = pending[position];
+    for (const edge of index.incidentEdges([parent])) {
+      if (edge.type === "contains" && edge.source === parent && !changedNodeIds.has(edge.target)) {
+        changedNodeIds.add(edge.target);
+        pending.push(edge.target);
+      }
     }
   }
 
-  const changedNodes = nodes.filter((n) => changedNodeIds.has(n.id));
+  const changedNodes = index.selectNodes(changedNodeIds);
 
   // Find affected nodes: 1-hop neighbors of changed nodes (excluding already changed)
   const affectedNodeIds = new Set<string>();
   const impactedEdges: GraphEdge[] = [];
 
-  for (const edge of edges) {
+  for (const edge of index.incidentEdges(changedNodeIds)) {
     const sourceChanged = changedNodeIds.has(edge.source);
     const targetChanged = changedNodeIds.has(edge.target);
 
@@ -69,12 +74,10 @@ export function buildDiffContext(
     }
   }
 
-  const affectedNodes = nodes.filter((n) => affectedNodeIds.has(n.id));
+  const affectedNodes = index.selectNodes(affectedNodeIds);
 
   const allImpactedIds = new Set([...changedNodeIds, ...affectedNodeIds]);
-  const affectedLayers = layers.filter((layer) =>
-    layer.nodeIds.some((id) => allImpactedIds.has(id)),
-  );
+  const affectedLayers = index.layersFor(allImpactedIds);
 
   return {
     projectName: graph.project.name,

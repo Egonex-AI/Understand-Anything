@@ -143,7 +143,7 @@ const MALFORMED_STRUCTURE_ENTRIES = [
   }],
   ['a class with an unsupported C# kind', 'classes', {
     ...VALID_STRUCTURE_ENTRIES.classes,
-    kind: 'enum',
+    kind: 'namespace',
   }],
   ['a class with malformed primary constructor params', 'classes', {
     ...VALID_STRUCTURE_ENTRIES.classes,
@@ -260,6 +260,10 @@ const MALFORMED_STRUCTURE_ENTRIES = [
 ];
 
 const VALID_BOUNDARY_ANALYSES = [
+  ...['enum', 'delegate'].map(kind => [`C# ${kind} declaration`, {
+    functions: [], imports: [], exports: [],
+    classes: [{ name: 'Declared', lineRange: [1, 1], methods: [], properties: [], kind }],
+  }]),
   ['required collections with optional fields and arrays absent', {
     functions: [{
       name: 'run',

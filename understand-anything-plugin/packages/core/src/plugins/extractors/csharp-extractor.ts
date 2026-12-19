@@ -6,6 +6,7 @@ import type {
 } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
 import { findChild, findChildren } from "./base-extractor.js";
+import { collectCSharpLocalNames, collectCSharpTypeReferences } from "./csharp-type-references.js";
 
 /**
  * Extract parameter names from a C# `parameter_list` node.
@@ -78,14 +79,14 @@ function extractUsingInfo(node: TreeSitterNode): CSharpUsingInfo | null {
   const isStatic = findChild(node, "static") !== null;
   const hasEquals = findChild(node, "=") !== null;
   if (hasEquals) {
-    const qualifiedName = findChild(node, "qualified_name");
     const alias = node.childForFieldName("name")?.text;
-    return qualifiedName
-      ? { source: qualifiedName.text, kind: "alias", alias, isGlobal }
+    const target = [...node.namedChildren].reverse().find(child => child.text !== alias && child.type !== "comment");
+    return target
+      ? { source: target.text, kind: "alias", alias, isGlobal }
       : null;
   }
 
-  const qualifiedName = findChild(node, "qualified_name");
+  const qualifiedName = findChild(node, "qualified_name") ?? findChild(node, "alias_qualified_name");
   if (qualifiedName) {
     return {
       source: qualifiedName.text,
@@ -110,7 +111,7 @@ function joinNamespace(parentNamespace: string | null, childNamespace: string | 
   return parentNamespace ?? childNamespace ?? undefined;
 }
 
-function declarationKind(node: TreeSitterNode): "class" | "interface" | "struct" | "record" {
+function declarationKind(node: TreeSitterNode): NonNullable<StructuralAnalysis["classes"][number]["kind"]> {
   switch (node.type) {
     case "interface_declaration":
       return "interface";
@@ -118,6 +119,10 @@ function declarationKind(node: TreeSitterNode): "class" | "interface" | "struct"
       return "struct";
     case "record_declaration":
       return "record";
+    case "enum_declaration":
+      return "enum";
+    case "delegate_declaration":
+      return "delegate";
     default:
       return "class";
   }
@@ -197,7 +202,7 @@ export class CSharpExtractor implements LanguageExtractor {
 
     this.walkTopLevel(rootNode, functions, classes, imports, exports, null);
 
-    return { functions, classes, imports, exports };
+    return { functions, classes, imports, exports, typeReferences: collectCSharpTypeReferences(rootNode) };
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
@@ -266,8 +271,9 @@ export class CSharpExtractor implements LanguageExtractor {
   // ---- Private helpers ----
 
   /**
-   * Walk the top-level nodes of a compilation_unit, recursing into
-   * namespace bodies to find declarations.
+   * Discover declarations through namespace and preprocessor wrappers.
+   * This is a syntactic walk of all branches, not evaluation of #if symbols.
+   * Stop at type declarations: their members are visited by their extractor.
    */
   private walkTopLevel(
     node: TreeSitterNode,
@@ -288,8 +294,8 @@ export class CSharpExtractor implements LanguageExtractor {
           break;
 
         case "namespace_declaration":
-          // Recurse into namespace body (declaration_list)
-          this.walkNamespaceBody(child, functions, classes, imports, exports, currentNamespace);
+          this.walkTopLevel(child.childForFieldName("body") ?? child, functions, classes, imports, exports,
+            joinNamespace(currentNamespace, extractNamespaceName(child)) ?? null);
           break;
 
         case "file_scoped_namespace_declaration":
@@ -300,44 +306,8 @@ export class CSharpExtractor implements LanguageExtractor {
         case "class_declaration":
         case "record_declaration":
         case "struct_declaration":
-          this.extractClass(child, functions, classes, exports, currentNamespace);
-          break;
-
-        case "interface_declaration":
-          this.extractInterface(child, functions, classes, exports, currentNamespace);
-          break;
-      }
-    }
-  }
-
-  /**
-   * Walk into a namespace_declaration's body (declaration_list) to find
-   * classes, interfaces, and nested namespaces.
-   */
-  private walkNamespaceBody(
-    nsNode: TreeSitterNode,
-    functions: StructuralAnalysis["functions"],
-    classes: StructuralAnalysis["classes"],
-    imports: StructuralAnalysis["imports"],
-    exports: StructuralAnalysis["exports"],
-    namespaceContext: string | null,
-  ): void {
-    const currentNamespace = joinNamespace(namespaceContext, extractNamespaceName(nsNode)) ?? null;
-    const body = nsNode.childForFieldName("body");
-    if (!body) return;
-
-    for (let i = 0; i < body.childCount; i++) {
-      const child = body.child(i);
-      if (!child) continue;
-
-      switch (child.type) {
-        case "using_directive":
-          this.extractUsing(child, imports, currentNamespace);
-          break;
-
-        case "class_declaration":
-        case "record_declaration":
-        case "struct_declaration":
+        case "enum_declaration":
+        case "delegate_declaration":
           this.extractClass(child, functions, classes, exports, currentNamespace);
           break;
 
@@ -345,9 +315,8 @@ export class CSharpExtractor implements LanguageExtractor {
           this.extractInterface(child, functions, classes, exports, currentNamespace);
           break;
 
-        case "namespace_declaration":
-          // Nested namespaces
-          this.walkNamespaceBody(child, functions, classes, imports, exports, currentNamespace);
+        default:
+          this.walkTopLevel(child, functions, classes, imports, exports, currentNamespace);
           break;
       }
     }
@@ -360,6 +329,8 @@ export class CSharpExtractor implements LanguageExtractor {
   ): void {
     const info = extractUsingInfo(node);
     if (!info) return;
+    let container = node.parent;
+    while (container && container.type !== "namespace_declaration") container = container.parent;
 
     imports.push({
       source: info.source,
@@ -369,6 +340,7 @@ export class CSharpExtractor implements LanguageExtractor {
       ...(info.alias ? { alias: info.alias } : {}),
       ...(info.isGlobal ? { isGlobal: true } : {}),
       ...(namespaceContext ? { namespace: namespaceContext } : {}),
+      ...(container ? { scopeRange: [container.startPosition.row + 1, container.endPosition.row + 1] as [number, number] } : {}),
     });
   }
 
@@ -378,6 +350,7 @@ export class CSharpExtractor implements LanguageExtractor {
     classes: StructuralAnalysis["classes"],
     exports: StructuralAnalysis["exports"],
     namespaceContext: string | null,
+    containingType?: string,
   ): void {
     const nameNode = node.childForFieldName("name");
     if (!nameNode) return;
@@ -389,7 +362,7 @@ export class CSharpExtractor implements LanguageExtractor {
 
     const body = node.childForFieldName("body");
     if (body) {
-      this.extractClassBodyMembers(body, methods, properties, fields, functions, exports);
+      this.extractClassBodyMembers(body, methods, properties, fields, functions, classes, exports, namespaceContext, [containingType ?? namespaceContext, nameNode.text].filter(Boolean).join("."));
     }
 
     const namespace = namespaceContext ?? undefined;
@@ -403,7 +376,9 @@ export class CSharpExtractor implements LanguageExtractor {
       properties,
       kind: declarationKind(node),
       namespace,
-      fullName: namespace ? `${namespace}.${nameNode.text}` : nameNode.text,
+      fullName: [containingType ?? namespace, nameNode.text].filter(Boolean).join("."),
+      isPartial: hasModifier(node, "partial"),
+      typeParameters: (findChild(node, "type_parameter_list")?.namedChildren ?? []).map(parameter => parameter.childForFieldName("name")?.text ?? parameter.text),
       baseTypes: extractBaseTypes(node),
       primaryConstructorParams,
       fields,
@@ -423,6 +398,7 @@ export class CSharpExtractor implements LanguageExtractor {
     classes: StructuralAnalysis["classes"],
     exports: StructuralAnalysis["exports"],
     namespaceContext: string | null,
+    containingType?: string,
   ): void {
     const nameNode = node.childForFieldName("name");
     if (!nameNode) return;
@@ -432,36 +408,7 @@ export class CSharpExtractor implements LanguageExtractor {
 
     const body = node.childForFieldName("body");
     if (body) {
-      // Interface body contains method_declaration nodes (signatures without bodies)
-      const methodNodes = findChildren(body, "method_declaration");
-      for (const methodNode of methodNodes) {
-        const methNameNode = methodNode.childForFieldName("name");
-        if (methNameNode) {
-          methods.push(methNameNode.text);
-          const paramsNode = methodNode.childForFieldName("parameters");
-          const typedParams = extractTypedParams(paramsNode ?? null);
-          functions.push({
-            name: methNameNode.text,
-            lineRange: [
-              methodNode.startPosition.row + 1,
-              methodNode.endPosition.row + 1,
-            ],
-            params: typedParams.map(param => param.name),
-            returnType: extractReturnType(methodNode),
-            typedParams,
-            kind: "method",
-          });
-        }
-      }
-
-      // Interface can contain property_declaration nodes
-      const propNodes = findChildren(body, "property_declaration");
-      for (const propNode of propNodes) {
-        const propNameNode = propNode.childForFieldName("name");
-        if (propNameNode) {
-          properties.push(propNameNode.text);
-        }
-      }
+      this.extractClassBodyMembers(body, methods, properties, [], functions, classes, exports, namespaceContext, [containingType ?? namespaceContext, nameNode.text].filter(Boolean).join("."));
     }
 
     const namespace = namespaceContext ?? undefined;
@@ -475,7 +422,9 @@ export class CSharpExtractor implements LanguageExtractor {
       properties,
       kind: "interface",
       namespace,
-      fullName: namespace ? `${namespace}.${nameNode.text}` : nameNode.text,
+      fullName: [containingType ?? namespace, nameNode.text].filter(Boolean).join("."),
+      isPartial: hasModifier(node, "partial"),
+      typeParameters: (findChild(node, "type_parameter_list")?.namedChildren ?? []).map(parameter => parameter.childForFieldName("name")?.text ?? parameter.text),
       baseTypes: extractBaseTypes(node),
     });
 
@@ -497,7 +446,10 @@ export class CSharpExtractor implements LanguageExtractor {
     properties: string[],
     fields: TypedField[],
     functions: StructuralAnalysis["functions"],
+    classes: StructuralAnalysis["classes"],
     exports: StructuralAnalysis["exports"],
+    namespaceContext: string | null,
+    containingType: string,
   ): void {
     for (let i = 0; i < body.childCount; i++) {
       const child = body.child(i);
@@ -518,6 +470,25 @@ export class CSharpExtractor implements LanguageExtractor {
 
         case "field_declaration":
           this.extractField(child, properties, fields, exports);
+          break;
+
+        case "class_declaration":
+        case "record_declaration":
+        case "struct_declaration":
+        case "enum_declaration":
+        case "delegate_declaration":
+          this.extractClass(child, functions, classes, exports, namespaceContext, containingType);
+          break;
+
+        case "interface_declaration":
+          this.extractInterface(child, functions, classes, exports, namespaceContext, containingType);
+          break;
+
+        case "preproc_if":
+        case "preproc_elif":
+        case "preproc_else":
+        case "preproc_region":
+          this.extractClassBodyMembers(child, methods, properties, fields, functions, classes, exports, namespaceContext, containingType);
           break;
       }
     }
@@ -549,6 +520,7 @@ export class CSharpExtractor implements LanguageExtractor {
       returnType,
       typedParams,
       kind: "method",
+      localNames: collectCSharpLocalNames(node.childForFieldName("body")),
     });
 
     if (hasModifier(node, "public")) {
@@ -583,6 +555,7 @@ export class CSharpExtractor implements LanguageExtractor {
       params,
       typedParams,
       kind: "constructor",
+      localNames: collectCSharpLocalNames(node.childForFieldName("body")),
       // Constructors have no return type
     });
 
