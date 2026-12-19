@@ -78,8 +78,39 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
       expect.objectContaining({ caller: '<file>', callerId: `file:${path}`, callee: 'bootstrap' }),
       expect.objectContaining({ caller: 'handler', callee: 'service' }),
     ]));
-    expect(result.callGraph).toContainEqual(expect.objectContaining({ caller: '<file>', callerId: `file:${path}`, callee: 'deferred' }));
+    const deferred = result.callGraph.find(call => call.callee === 'deferred');
+    expect(deferred).toBeDefined();
+    expect(deferred.caller).not.toBe('<file>');
+    expect(deferred.callerId).not.toBe(`file:${path}`);
     expect(result.functions.some(fn => fn.name === '<file>')).toBe(false);
+  });
+
+  it('separates instance initialization from static and computed class expressions', () => {
+    const path = 'main.ts';
+    projectRoot = setupTree({ [path]: 'class Widget {\n value = delayed();\n static ready = initialize();\n [computed()] = later();\n}\nregister(() => callback());\n' });
+    const run = runScript({ projectRoot, batchFiles: [batchFile(path, 'typescript')], batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    const calls = run.output.results[0].callGraph;
+    for (const callee of ['delayed', 'later']) {
+      expect(calls).toContainEqual(expect.objectContaining({ caller: 'Widget.<instance_initializer>', callee }));
+    }
+    for (const callee of ['initialize', 'computed', 'register']) {
+      expect(calls).toContainEqual(expect.objectContaining({ caller: '<file>', callerId: 'file:main.ts', callee }));
+    }
+    expect(calls.find(call => call.callee === 'callback').caller).not.toBe('<file>');
+  });
+
+  it('attributes Python defaults to definition scope and lambda bodies to the lambda', () => {
+    const path = 'main.py';
+    projectRoot = setupTree({ [path]: 'handler = lambda value=initial(): delayed()\ndef initialized(value=default_value()):\n    body()\ndef outer():\n    def inner(value=nested_default()):\n        nested_body()\n' });
+    const run = runScript({ projectRoot, batchFiles: [batchFile(path, 'python')], batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    const calls = run.output.results[0].callGraph;
+    for (const [caller, callee] of [['<file>', 'initial'], ['<file>', 'default_value'], ['handler', 'delayed'], ['initialized', 'body'], ['outer', 'nested_default'], ['inner', 'nested_body']]) {
+      expect(calls).toContainEqual(expect.objectContaining({ caller, callee }));
+    }
   });
 
   it('fails before publishing output when any assigned file cannot be read', () => {

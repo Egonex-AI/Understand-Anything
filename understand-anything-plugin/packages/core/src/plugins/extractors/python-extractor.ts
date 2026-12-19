@@ -147,15 +147,17 @@ export class PythonExtractor implements LanguageExtractor {
     const functionStack: string[] = [];
 
     const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
-      // Track entering function/method definitions
-      if (node.type === "function_definition") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      if (node.type === "function_definition" || node.type === "lambda") {
+        const name = node.childForFieldName("name")?.text
+          ?? (node.parent?.type === "assignment" ? node.parent.childForFieldName("left")?.text : undefined)
+          ?? `<lambda@${node.startPosition.row + 1}:${node.startPosition.column + 1}>`;
+        const body = node.childForFieldName("body");
+        for (const child of node.namedChildren) {
+          if (child.id === body?.id) functionStack.push(name);
+          walkForCalls(child);
+          if (child.id === body?.id) functionStack.pop();
         }
+        return;
       }
 
       // Extract call expressions
@@ -180,9 +182,6 @@ export class PythonExtractor implements LanguageExtractor {
         if (child) walkForCalls(child);
       }
 
-      if (pushedName) {
-        functionStack.pop();
-      }
     };
 
     walkForCalls(rootNode);

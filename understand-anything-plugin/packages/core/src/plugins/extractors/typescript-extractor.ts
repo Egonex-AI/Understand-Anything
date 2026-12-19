@@ -138,6 +138,19 @@ export class TypeScriptExtractor implements LanguageExtractor {
     const values = collectValueFunctions(rootNode);
 
     const walkForCalls = (node: TreeSitterNode) => {
+      if (["public_field_definition", "field_definition", "property_definition"].includes(node.type)
+        && !node.children.some(child => child.type === "static")) {
+        const value = node.childForFieldName("value");
+        let declaration = node.parent;
+        while (declaration && !["class_declaration", "class"].includes(declaration.type)) declaration = declaration.parent;
+        const className = declaration?.childForFieldName("name")?.text ?? `<class@${node.startPosition.row + 1}>`;
+        for (const child of node.namedChildren) {
+          if (child.id === value?.id) functionStack.push(`${className}.<instance_initializer>`);
+          walkForCalls(child);
+          if (child.id === value?.id) functionStack.pop();
+        }
+        return;
+      }
       const isFunctionLike =
         node.type === "function_declaration" ||
         node.type === "generator_function_declaration" ||
@@ -173,10 +186,8 @@ export class TypeScriptExtractor implements LanguageExtractor {
             name = "default";
           }
         }
-        if (name) {
-          functionStack.push(name);
-          pushedName = true;
-        }
+        functionStack.push(name ?? `<anonymous@${node.startPosition.row + 1}:${node.startPosition.column + 1}>`);
+        pushedName = true;
       }
 
       if (node.type === "call_expression") {
