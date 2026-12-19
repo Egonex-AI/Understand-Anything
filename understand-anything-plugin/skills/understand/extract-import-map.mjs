@@ -225,6 +225,8 @@ function parseTsConfigText(raw, filename, cache) {
     pathsBase: options.baseUrl ?? options.pathsBasePath ?? dirname(filename),
     baseUrl: options.baseUrl,
     moduleKind: typescript.ModuleKind[options.module]?.toLowerCase() ?? null,
+    moduleResolution: typescript.getEmitModuleResolutionKind(options),
+    customConditions: options.customConditions ?? [],
   };
 }
 
@@ -1096,10 +1098,7 @@ function workspaceRootExportTargets(exports, conditions) {
  * CommonJS condition family inside `exports` and the CommonJS metadata entry
  * in the legacy fallback: `module` is the ESM entry, `main` the CommonJS one.
  */
-function resolveWorkspaceEntry(pkg, ctx, isRequire) {
-  const conditions = isRequire
-    ? WORKSPACE_REQUIRE_CONDITIONS
-    : WORKSPACE_IMPORT_CONDITIONS;
+function resolveWorkspaceEntry(pkg, ctx, isRequire, conditions) {
   const rootTargets = workspaceRootExportTargets(pkg.exports, conditions);
   if (pkg.exports != null && rootTargets.length === 0) return null;
   for (const target of rootTargets) {
@@ -1174,7 +1173,16 @@ function matchWorkspaceSubpathExport(exports, key) {
  * then fall back to `dir/<subpath>` and `dir/src/<subpath>` probes.
  * `isRequire` selects the CommonJS condition family for require() sources.
  */
-function resolveWorkspaceImport(specifier, ctx, isRequire = false) {
+function resolveWorkspaceImport(specifier, ctx, isRequire = false, config) {
+  const baseConditions = isRequire ? WORKSPACE_REQUIRE_CONDITIONS : WORKSPACE_IMPORT_CONDITIONS;
+  const conditions = {
+    runtime: new Set([
+      ...(config?.moduleResolution === typescript.ModuleResolutionKind.Bundler
+        ? [isRequire ? 'require' : 'import', 'default'] : baseConditions.runtime),
+      ...(config?.customConditions ?? []),
+    ]),
+    fallback: baseConditions.fallback,
+  };
   if (!ctx.workspacePackages || ctx.workspacePackages.size === 0) return null;
   // Builtins are external even when a workspace package has the same name.
   if (isNodeBuiltinSpecifier(specifier)) return null;
@@ -1184,16 +1192,13 @@ function resolveWorkspaceImport(specifier, ctx, isRequire = false) {
   if (!split) return null;
   const pkg = ctx.workspacePackages.get(split.name);
   if (!pkg || (directoryOnly && pkg.exports != null)) return null;
-  if (split.subpath === '') return resolveWorkspaceEntry(pkg, ctx, isRequire);
+  if (split.subpath === '') return resolveWorkspaceEntry(pkg, ctx, isRequire, conditions);
 
   if (pkg.exports && typeof pkg.exports === 'object' && !Array.isArray(pkg.exports)) {
     const key = './' + split.subpath;
     const match = matchWorkspaceSubpathExport(pkg.exports, key);
     if (!match || match.value === null) return null;
     if (match) {
-      const conditions = isRequire
-        ? WORKSPACE_REQUIRE_CONDITIONS
-        : WORKSPACE_IMPORT_CONDITIONS;
       const targets = workspaceExportTargets(match.value, conditions);
       if (targets.length === 0) return null;
       for (const target of targets) {
@@ -1286,7 +1291,7 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDyn
   const commonJsTs = (!isDynamic && /[.]cts$/i.test(file.path))
     || (/[.][cm]?tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs')
     || (!isDynamic && ctx.typeScriptModuleFormats.get(file.path) === typescript.ModuleKind.CommonJS);
-  const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire || commonJsTs);
+  const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire || commonJsTs, tsConfig);
   if (workspaceResolved) return workspaceResolved;
 
   // Bare specifier with no leading `./`, no alias match -> external package.

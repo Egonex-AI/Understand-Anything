@@ -63,6 +63,18 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each(['export { value } from', 'export * from', 'export * as api from', 'import { value } from'])('decodes escaped module paths in %s', statement => {
+    const source = {
+      'client.ts': `${statement} './\\u0068\\u{0065}lper.js';`,
+      'helper.js': 'export const value = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.ts']).toEqual(['helper.js']);
+  });
+
   it.each([false, true])('selects tsconfig before parsing a superseded jsconfig (reverse=%s)', (reverse) => {
     const source = {
       'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
@@ -1065,6 +1077,39 @@ import('./' + name);`,
 });
 
 describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () => {
+  it.each(['import helper', 'export import helper'])('uses require conditions for %s = require()', declaration => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'client.ts': `${declaration} = require('dual');`,
+      'packages/dual/package.json': JSON.stringify({ name: 'dual', exports: { import: './import.js', require: './require.cjs' } }),
+      'packages/dual/import.js': 'export const value = 1;',
+      'packages/dual/require.cjs': 'module.exports = 2;',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['client.ts']).toEqual(['packages/dual/require.cjs']);
+  });
+
+  it.each([
+    ['bundler', 'preserve', [], 'browser.js'],
+    ['bundler', 'preserve', ['node'], 'node.js'],
+    ['bundler', 'preserve', ['development'], 'development.js'],
+    ['nodenext', 'nodenext', [], 'node.js'],
+  ])('uses %s resolution with custom conditions %j', (moduleResolution, module, customConditions, expected) => {
+    const conditions = { development: './development.js', node: './node.js', import: './browser.js', require: './common.cjs' };
+    const result = runFixture({
+      'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+      'tsconfig.json': JSON.stringify({ compilerOptions: { moduleResolution, module, customConditions } }),
+      'packages/dual/package.json': JSON.stringify({ name: 'dual', type: 'module', exports: { '.': conditions, './sub': conditions } }),
+      'client.mts': "import 'dual'; import 'dual/sub';",
+      'packages/dual/node.js': 'export const value = 1;',
+      'packages/dual/browser.js': 'export const value = 2;',
+      'packages/dual/development.js': 'export const value = 3;',
+      'packages/dual/common.cjs': 'module.exports = 4;',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['client.mts']).toEqual([`packages/dual/${expected}`]);
+  });
+
   let projectRoot;
 
   afterEach(() => {

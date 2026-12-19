@@ -100,7 +100,7 @@ function isGeneratedArtifact(path) {
 
 function isImportResolverConfig(path) {
   const name = path.split('/').at(-1);
-  return name.endsWith('.json')
+  return /\.jsonc?$/.test(name)
     || name === 'go.mod'
     || name === 'Package.swift'
     || name === 'pnpm-workspace.yaml'
