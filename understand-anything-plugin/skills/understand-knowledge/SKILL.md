@@ -131,6 +131,15 @@ Dispatch `article-analyzer` subagents to extract implicit knowledge:
 
 ## Notes
 
+- For questions about published articles, entities, topics, or claims, resolve
+  `PLUGIN_ROOT` by entering the real `<SKILL_DIR>` with `cd -P` and moving to
+  `../..`, then read `$PLUGIN_ROOT/skills/graph-retrieval.md`. Run
+  `node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "<TARGET_DIR>" -- "<question>"`.
+  Wiki content, categories, wikilinks, and backlinks participate in BM25+
+  retrieval. Use `--mode explain -- "<node-id>"` for an article's relationships
+  or `--mode onboard` for the complete topic/layer tour. Keep the full manifest
+  and batch evidence for generation and validation.
+
 - The parse script handles ALL deterministic extraction (wikilinks, headings, frontmatter, categories from index.md). The LLM agents only add implicit knowledge that requires inference.
 - Categories and taxonomy come from index.md section headings, NOT from filename prefixes. The Karpathy spec is intentionally abstract about naming conventions.
 - The graph uses `kind: "knowledge"` to signal the dashboard to use force-directed layout instead of hierarchical dagre.
