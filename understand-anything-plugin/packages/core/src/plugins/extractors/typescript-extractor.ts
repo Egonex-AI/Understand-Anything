@@ -1,8 +1,15 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { getStringValue, traverse } from "./base-extractor.js";
-import JSON5 from "json5";
+import { traverse } from "./base-extractor.js";
+import ts from "typescript";
 import { collectValueFunctions, extractValueFunctions } from "./typescript-values.js";
+
+function getStringValue(node: TreeSitterNode): string {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, node.text,
+    message => { throw new SyntaxError(message.message); });
+  if (scanner.scan() !== ts.SyntaxKind.StringLiteral) throw new Error("Expected a module string literal");
+  return scanner.getTokenValue();
+}
 
 /**
  * Extract parameter names from a formal_parameters node.
@@ -129,7 +136,11 @@ export class TypeScriptExtractor implements LanguageExtractor {
       );
     }
 
+    let hasImportEquals = false;
+    let hasJsx = false;
     traverse(rootNode, (node) => {
+      hasImportEquals ||= node.type === "import_require_clause" || node.type === "import_alias";
+      hasJsx ||= node.type.startsWith("jsx_");
       if (node.type !== "call_expression") return;
       const callee = node.childForFieldName("function");
       const isRequire = callee?.type === "identifier" && callee.text === "require";
@@ -138,13 +149,31 @@ export class TypeScriptExtractor implements LanguageExtractor {
       const argument = node.childForFieldName("arguments")?.namedChildren.find(child => child.type !== "comment");
       if (argument?.type !== "string") return;
       imports.push({
-        source: JSON5.parse(argument.text),
+        source: getStringValue(argument),
         specifiers: [],
         lineNumber: node.startPosition.row + 1,
         ...(isRequire ? { isRequire: true } : { isDynamic: true }),
       });
     });
 
+    if (hasImportEquals) {
+      const sourceFile = ts.createSourceFile(hasJsx ? "module.tsx" : "module.ts", rootNode.text, ts.ScriptTarget.Latest);
+      const collectImportEquals = (node: ts.Node): void => {
+        if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+          const source = node.moduleReference.expression;
+          if (source && ts.isStringLiteral(source)) {
+            imports.push({
+              source: source.text,
+              specifiers: [node.name.text],
+              lineNumber: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + rootNode.startPosition.row + 1,
+              isRequire: true,
+            });
+          }
+        }
+        ts.forEachChild(node, collectImportEquals);
+      };
+      collectImportEquals(sourceFile);
+    }
     return { functions, classes, imports, exports };
   }
 

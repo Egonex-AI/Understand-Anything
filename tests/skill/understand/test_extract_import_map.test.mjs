@@ -62,6 +62,30 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each(['import', 'require'])('decodes Unicode code point escapes in literal %s calls', callee => {
+    const source = {
+      'client.ts': `${callee}('./\\u{0068}elper.cjs');`,
+      'helper.cjs': 'module.exports = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.ts']).toEqual(['helper.cjs']);
+  });
+
+  it.each(['import helper', 'export import helper'])('resolves %s = require()', declaration => {
+    const source = {
+      'client.cts': `${declaration} = require('./\\u0068elper.cjs');`,
+      'helper.cjs': 'module.exports = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.cts']).toEqual(['helper.cjs']);
+  });
+
   let projectRoot;
 
   afterEach(() => {
