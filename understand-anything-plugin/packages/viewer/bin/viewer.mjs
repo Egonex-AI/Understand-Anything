@@ -335,6 +335,11 @@ const server = createServer((req, res) => {
     return;
   }
 
+  if (fs.existsSync(path.join(graphDir, "publication.json"))) {
+    sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
+    return;
+  }
+
   if (pathname === "/file-content.json") {
     const result = readSourceFile(url);
     sendJson(res, result.statusCode, result.payload);
@@ -406,7 +411,9 @@ function listen(attemptPort, attemptsLeft) {
     console.log(`  🔑  Dashboard URL: ${dashboardUrl}\n`);
     if (openBrowser) {
       const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-      spawn(opener, [dashboardUrl], { shell: process.platform === "win32", stdio: "ignore", detached: true }).unref();
+      spawn(opener, [dashboardUrl], { shell: process.platform === "win32", stdio: "ignore", detached: true })
+        .on("error", () => {})
+        .unref();
     }
   });
 }
