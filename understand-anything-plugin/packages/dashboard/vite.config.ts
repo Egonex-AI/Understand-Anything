@@ -92,6 +92,7 @@ function detectLanguage(filePath: string): string {
     css: "css",
     go: "go",
     h: "c",
+    hh: "cpp",
     hpp: "cpp",
     html: "markup",
     java: "java",

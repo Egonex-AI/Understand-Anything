@@ -156,4 +156,20 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
     expect(run.output.filesSkipped).toEqual([]);
     expect(run.stderr).toBe('');
   });
+
+  it('parses .hh headers with the C++ parser', () => {
+    projectRoot = setupTree({
+      'include/widget.hh': '#ifndef WIDGET_HH\n#define WIDGET_HH\nclass Widget {\n public:\n  int size() const { return 1; }\n};\ninline int make_widget() { return 0; }\n#endif\n',
+    });
+
+    const run = runScript({ projectRoot, batchFiles: [batchFile('include/widget.hh', 'cpp')], batchImportData: {} });
+    scratchDirs.push(run.scratch);
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.output.filesSkipped).toEqual([]);
+    const [result] = run.output.results;
+    expect(result.path).toBe('include/widget.hh');
+    expect(result.metrics.classCount).toBe(1);
+    expect(result.functions.map(f => f.name)).toContain('make_widget');
+  });
 });

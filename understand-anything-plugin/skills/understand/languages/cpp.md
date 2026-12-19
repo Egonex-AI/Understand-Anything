@@ -23,7 +23,7 @@
 
 ## File Patterns
 
-- `.h` / `.hpp` — header files containing declarations, templates, and inline definitions
+- `.h` / `.hpp` / `.hh` — header files containing declarations, templates, and inline definitions
 - `.cpp` / `.cc` — implementation files with function definitions and static data
 - `CMakeLists.txt` — CMake build system configuration
 - `Makefile` — Make-based build rules and targets
