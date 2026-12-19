@@ -1322,16 +1322,33 @@ def _load_csharp_extract_results(
     project_root: Path | None = None,
     allowed_files: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    if not tmp_dir.is_dir():
-        return [], []
-
     results: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
-    for path in sorted(tmp_dir.glob("ua-file-extract-results-*.json")):
+    paths = sorted(tmp_dir.glob("ua-file-extract-results-*.json"))
+    run = None
+    if project_root is not None:
+        intermediate = resolve_ua_dir(project_root) / "intermediate"
+        schedule_path = intermediate / "analysis-schedule.json"
+        if schedule_path.is_file():
+            run = json.loads((intermediate / "analysis-run.json").read_text(encoding="utf-8"))
+            schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
+            manifest_path = intermediate / run.get("manifestFile", "batches.json")
+            manifest_digest = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+            if schedule.get("runId") != run.get("runId") or schedule.get("manifestDigest") != manifest_digest or run.get("manifestDigest") != manifest_digest:
+                raise ValueError("C# prepared extraction schedule does not match the current analysis run")
+            paths = []
+            for batch in schedule["batches"]:
+                path = (intermediate / batch["structurePath"]).resolve()
+                if not path.is_relative_to(intermediate.resolve()):
+                    raise ValueError("C# prepared extraction path escapes the intermediate directory")
+                paths.append(path)
+    for path in paths:
         data = json.loads(path.read_text(encoding="utf-8"))
+        if run is not None and (data.get("runId") != run.get("runId") or data.get("manifestDigest") != run.get("manifestDigest")):
+            raise ValueError(f"C# prepared extraction belongs to a different analysis run: {path.name}")
         entries = data.get("results")
         if not isinstance(entries, list):
-            continue
+            raise ValueError(f"C# extraction has no results array: {path.name}")
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("language") != "csharp":
                 continue
@@ -1741,8 +1758,9 @@ def link_csharp_deterministic_edges(
     project_root: Path | None = None,
 ) -> tuple[dict[str, int], list[str]]:
     """Add C# edges and synthesize uniquely proven endpoints from extraction output."""
-    allowed_files = {node.get("filePath") for node in assembled.get("nodes", [])}
-    results, warnings = _load_csharp_extract_results(tmp_dir, project_root, allowed_files)
+    allowed_files = {node["filePath"] for node in assembled.get("nodes", [])
+                     if isinstance(node.get("filePath"), str) and node["filePath"].lower().endswith(".cs")}
+    results, warnings = _load_csharp_extract_results(tmp_dir, project_root, allowed_files) if allowed_files else ([], [])
     stats = {
         "filesScanned": len(results),
         "classNodesSynthesized": 0,
