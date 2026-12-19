@@ -510,6 +510,7 @@ function findNearestConfigDir(startDir, configMap) {
  * Build once; pass everywhere.
  */
 async function buildResolutionContext(projectRoot, files) {
+  projectRoot = realpathSync(projectRoot);
   const fileSet = new Set(files.map(f => toPosix(f.path)));
 
   // These config-loader passes are independent and each does its own

@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -691,6 +691,25 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     const inherited = runScript(projectRoot, input);
     expect(inherited.status, inherited.stderr).toBe(0);
     expect(inherited.output.importMap['src/main.ts']).toEqual(['shared/value.ts']);
+  });
+
+  it('resolves package-inherited aliases through a filesystem alias for the project root', () => {
+    projectRoot = setupTree({
+      'project/node_modules/@shared/config/package.json': JSON.stringify({ name: '@shared/config', tsconfig: 'base.json' }),
+      'project/node_modules/@shared/config/base.json': JSON.stringify({ compilerOptions: { paths: { '@pkg/*': ['../../../shared/*'] } } }),
+      'project/tsconfig.json': JSON.stringify({ extends: '@shared/config' }),
+      'project/src/main.ts': "import '@pkg/value';",
+      'project/shared/value.ts': 'export {};',
+    });
+    const alias = join(projectRoot, 'alias');
+    symlinkSync(join(projectRoot, 'project'), alias, 'junction');
+    const result = runScript(alias, { projectRoot: alias, files: [
+      { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'src/main.ts', language: 'typescript', fileCategory: 'code' },
+      { path: 'shared/value.ts', language: 'typescript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual(['shared/value.ts']);
   });
 
   it('rejects malformed inherited configuration', () => {
