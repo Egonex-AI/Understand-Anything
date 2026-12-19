@@ -275,6 +275,8 @@ Using the script's structural data and file categories, create edges:
 
 **Note on `tested_by`:** It's fine to emit even if you're unsure of the direction (you typically see the relationship while analyzing the *test* file, where the import points back at production). The merge script (`merge-batch-graphs.py`) canonicalizes direction to `production → test` and drops semantically broken edges (test↔test, prod↔prod, orphan endpoint). Path-convention pairing supplements anything you miss.
 
+For PHP, a `callGraph` entry with `caller: "<file>"` uses its canonical `callerId` as the edge source. Do not create a function named `<file>`. Anonymous functions and arrow functions retain their assigned variable or a location-qualified caller name; do not attribute their bodies to file execution. Resolve these identities against source before creating endpoints.
+
 #### Edges for non-code files:
 
 | Edge Type | When to Create | Weight | Direction |

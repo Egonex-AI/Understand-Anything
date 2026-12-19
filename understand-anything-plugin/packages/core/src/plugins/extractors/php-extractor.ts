@@ -293,6 +293,13 @@ export class PhpExtractor implements LanguageExtractor {
     const walkForCalls = (node: TreeSitterNode) => {
       let pushedName = false;
 
+      if (node.type === "anonymous_function" || node.type === "arrow_function") {
+        const assignedName = node.parent?.type === "assignment_expression"
+          ? node.parent.childForFieldName("left")?.text : undefined;
+        functionStack.push(assignedName ?? `<anonymous@${node.startPosition.row + 1}:${node.startPosition.column + 1}>`);
+        pushedName = true;
+      }
+
       // Track entering function/method definitions
       if (node.type === "function_definition" || node.type === "method_declaration") {
         const nameNode = findChild(node, "name");

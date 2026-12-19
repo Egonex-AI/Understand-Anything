@@ -76,6 +76,21 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
     ]));
   });
 
+  it('keeps PHP closures and arrows outside the file caller', () => {
+    const path = 'index.php';
+    projectRoot = setupTree({ [path]: '<?php\nbootstrap();\n$handler = function () { delayed(); };\n$arrow = fn() => deferred();\nregister(function () { callback(); });\n' });
+    const run = runScript({ projectRoot, batchFiles: [batchFile(path, 'php')], batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    const calls = run.output.results[0].callGraph;
+    for (const callee of ['bootstrap', 'register']) {
+      expect(calls).toContainEqual(expect.objectContaining({ caller: '<file>', callerId: 'file:index.php', callee }));
+    }
+    expect(calls).toContainEqual(expect.objectContaining({ caller: '$handler', callee: 'delayed' }));
+    expect(calls).toContainEqual(expect.objectContaining({ caller: '$arrow', callee: 'deferred' }));
+    expect(calls.find(call => call.callee === 'callback').caller).not.toBe('<file>');
+  });
+
   it('fails before publishing output when any assigned file cannot be read', () => {
     projectRoot = setupTree({
       'src/readable.ts': 'export function alpha(x) { return x + 1; }\n',
