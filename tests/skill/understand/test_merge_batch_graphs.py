@@ -93,8 +93,8 @@ def _file_node(path: str, **extra: Any) -> dict[str, Any]:
     return node
 
 
-def _whole_file_node(node_type: str, path: str) -> dict[str, Any]:
-    return _file_node(path, id=f"{node_type}:{path}", type=node_type)
+def _whole_file_node(node_type: str, path: str, **extra: Any) -> dict[str, Any]:
+    return _file_node(path, id=f"{node_type}:{path}", type=node_type, **extra)
 
 
 class WholeFileImportIndexTests(unittest.TestCase):
@@ -123,7 +123,32 @@ class WholeFileImportIndexTests(unittest.TestCase):
         self.assertEqual(index, {path: f"file:{path}"})
         self.assertEqual(len(warnings), 1)
         self.assertIn(f"selected file:{path}", warnings[0])
+def _class_node(path: str, name: str, **extra: Any) -> dict[str, Any]:
+    node: dict[str, Any] = {
+        "id": f"class:{path}:{name}",
+        "type": "class",
+        "name": name,
+        "filePath": path,
+        "summary": "",
+        "tags": [],
+        "complexity": "simple",
+    }
+    node.update(extra)
+    return node
 
+
+def _function_node(path: str, name: str, **extra: Any) -> dict[str, Any]:
+    node: dict[str, Any] = {
+        "id": f"function:{path}:{name}",
+        "type": "function",
+        "name": name,
+        "filePath": path,
+        "summary": "",
+        "tags": [],
+        "complexity": "simple",
+    }
+    node.update(extra)
+    return node
 
 # ── is_test_path ──────────────────────────────────────────────────────────
 
@@ -143,6 +168,10 @@ class IsTestPathTests(unittest.TestCase):
             "src/foo.spec.tsx",
             "src/foo.spec.js",
             "src/Component.spec.vue",
+            "src/foo.test-d.ts",
+            "src/foo.test-d.tsx",
+            "src/foo.spec-d.ts",
+            "src/foo.spec-d.tsx",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(mbg.is_test_path(path), f"{path} should be a test")
@@ -150,6 +179,17 @@ class IsTestPathTests(unittest.TestCase):
     def test_underscore_test_dir_with_test_extension(self) -> None:
         self.assertTrue(mbg.is_test_path("src/__tests__/foo.test.js"))
         self.assertTrue(mbg.is_test_path("src/__tests__/foo.test.ts"))
+
+    def test_module_test_extensions(self) -> None:
+        for extension in ("mts", "cts", "mjs", "cjs"):
+            for marker in ("test", "spec", "test-d", "spec-d"):
+                path = f"tests/widget.{marker}.{extension}"
+                with self.subTest(path=path):
+                    self.assertTrue(mbg.is_test_path(path))
+            for stem in ("widget", "widget.d", "widget.test-helper", "test_widget"):
+                path = f"tests/{stem}.{extension}"
+                with self.subTest(path=path):
+                    self.assertFalse(mbg.is_test_path(path))
 
     def test_tests_directory_with_test_extension(self) -> None:
         self.assertTrue(mbg.is_test_path("tests/foo/X.test.ts"))
@@ -164,6 +204,32 @@ class IsTestPathTests(unittest.TestCase):
         self.assertTrue(mbg.is_test_path("tests/test_bar.py"))
         self.assertTrue(mbg.is_test_path("bar_test.py"))
         self.assertTrue(mbg.is_test_path("test_bar.py"))
+        self.assertTrue(mbg.is_test_path("conftest.py"))
+        self.assertTrue(mbg.is_test_path("backend/tests/integration/conftest.py"))
+        self.assertFalse(mbg.is_test_path("backend/src/conftest_helper.py"))
+
+    def test_python_tests_directory(self) -> None:
+        # Files under `tests/` count as tests even without a `test_` prefix or
+        # `_test` suffix — e.g. `tests/run_tests.py`, `tests/stage4_e2e.py`.
+        for path in [
+            "tests/run_tests.py",
+            "tests/stage3_tests.py",
+            "tests/stage4_e2e.py",
+            "tests/gen_data.py",
+            "tests/helpers.py",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(mbg.is_test_path(path), f"{path} should be a test")
+
+    def test_python_non_test_paths(self) -> None:
+        # A `tests` substring elsewhere in the path must not trigger a match.
+        for path in [
+            "data_agent/core/sqlite_utils.py",
+            "mypkg/testing/helpers.py",
+            "src/latest.py",
+        ]:
+            with self.subTest(path=path):
+                self.assertFalse(mbg.is_test_path(path), f"{path} should NOT be a test")
 
     def test_java_test_files(self) -> None:
         self.assertTrue(mbg.is_test_path("src/test/java/com/foo/BarTest.java"))
@@ -280,10 +346,34 @@ class ProductionCandidatesTests(unittest.TestCase):
         self.assertIn("src/foo/X.tsx", cands)
         self.assertIn("src/foo/X.ts", cands)
 
+    def test_js_ts_type_test_sibling(self) -> None:
+        cands = mbg.production_candidates("src/foo/X.test-d.ts")
+        self.assertIn("src/foo/X.ts", cands)
+        self.assertIn("src/foo/X.tsx", cands)
+
+    def test_js_ts_spec_d_sibling(self) -> None:
+        cands = mbg.production_candidates("src/foo/X.spec-d.tsx")
+        self.assertIn("src/foo/X.tsx", cands)
+        self.assertIn("src/foo/X.ts", cands)
+
     def test_underscore_tests_dir(self) -> None:
         cands = mbg.production_candidates("src/foo/__tests__/X.test.ts")
         # Walking out of __tests__/ should produce src/foo/X.ts
         self.assertIn("src/foo/X.ts", cands)
+
+    def test_module_candidates_preserve_extension_priority(self) -> None:
+        for extension in ("mts", "cts"):
+            for directory in ("src", "src/__tests__", "tests"):
+                path = f"{directory}/widget.test-d.{extension}"
+                with self.subTest(path=path):
+                    candidates = mbg.production_candidates(path)
+                    self.assertEqual(candidates[0], f"{directory}/widget.{extension}")
+                    self.assertIn(f"src/widget.{extension}", candidates)
+                    self.assertIn("src/widget.ts", candidates)
+        for extension in ("ts", "js", "mjs", "cjs"):
+            candidates = mbg.production_candidates(f"tests/widget.test.{extension}")
+            self.assertIn("src/widget.mts", candidates)
+            self.assertIn("src/widget.cts", candidates)
 
     def test_mirrored_tests_tree(self) -> None:
         cands = mbg.production_candidates("tests/foo/X.test.ts")
@@ -426,6 +516,46 @@ class RustProductionCandidatesTests(unittest.TestCase):
 
 class LinkTestsTests(unittest.TestCase):
     """End-to-end behaviour of the linker against a node/edge set."""
+
+    def test_module_test_edges_are_preserved_and_normalized(self) -> None:
+        for extension in ("mts", "cts"):
+            for marker in ("test", "spec", "test-d", "spec-d"):
+                for inverted in (False, True):
+                    with self.subTest(extension=extension, marker=marker, inverted=inverted):
+                        production = _file_node(f"src/widget.{extension}")
+                        test = _file_node(f"tests/widget.{marker}.{extension}")
+                        nodes = {production["id"]: production, test["id"]: test}
+                        edge = {
+                            "source": test["id"] if inverted else production["id"],
+                            "target": production["id"] if inverted else test["id"],
+                            "type": "tested_by", "direction": "forward", "weight": 0.8,
+                            "description": "explicit module coverage",
+                        }
+                        edges = [edge]
+                        self.assertEqual(mbg.link_tests(nodes, edges), (0, 0, 1, int(inverted)))
+                        self.assertEqual(edges, [{
+                            "source": production["id"], "target": test["id"],
+                            "type": "tested_by", "direction": "forward", "weight": 0.8,
+                            "description": "explicit module coverage" + (" [direction corrected]" if inverted else ""),
+                        }])
+                        self.assertIn("tested", production["tags"])
+                        self.assertNotIn("tested", test["tags"])
+                        self.assertEqual(mbg.link_tests(nodes, edges), (0, 0, 0, 0))
+                        self.assertEqual(edges[0]["description"].count("[direction corrected]"), int(inverted))
+
+    def test_module_test_pairing_uses_the_source_inventory(self) -> None:
+        for production_extension in ("mts", "cts"):
+            for test_extension in ("mts", "cts", "ts", "js"):
+                for directory in ("src", "src/__tests__", "tests"):
+                    with self.subTest(production=production_extension, test=test_extension, directory=directory):
+                        production = _file_node(f"src/widget.{production_extension}")
+                        test = _file_node(f"{directory}/widget.test-d.{test_extension}")
+                        nodes = {production["id"]: production, test["id"]: test}
+                        edges = []
+                        self.assertEqual(mbg.link_tests(nodes, edges), (1, 0, 1, 0))
+                        self.assertEqual(len(edges), 1)
+                        self.assertEqual(edges[0]["source"], production["id"])
+                        self.assertEqual(edges[0]["target"], test["id"])
 
     def test_basic_pairing_emits_forward_edge(self) -> None:
         nodes_by_id = {
@@ -655,6 +785,66 @@ class LinkTestsTests(unittest.TestCase):
         tested_by_edges = [e for e in edges if e["type"] == "tested_by"]
         self.assertEqual(len(tested_by_edges), 1)
         self.assertEqual(tested_by_edges[0]["description"], "original")
+
+    def test_type_test_canonical_llm_edges_preserved(self) -> None:
+        # Pre-existing tested_by edges pointing to Vitest type-test files
+        # (*.test-d.ts, *.spec-d.ts) must be classified as production -> test
+        # and kept unchanged, not dropped as prod <-> prod pairs.
+        nodes_by_id = {
+            "file:src/schema.ts": _file_node("src/schema.ts"),
+            "file:src/schema.test-d.ts": _file_node("src/schema.test-d.ts"),
+            "file:src/schema.spec-d.ts": _file_node("src/schema.spec-d.ts"),
+        }
+        edges: list[dict[str, Any]] = [
+            {
+                "source": "file:src/schema.ts",
+                "target": "file:src/schema.test-d.ts",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+                "description": "type-test",
+            },
+            {
+                "source": "file:src/schema.ts",
+                "target": "file:src/schema.spec-d.ts",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+                "description": "spec-d-test",
+            },
+        ]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, swapped), (0, 0, 0))
+        self.assertEqual(tagged, 1)
+        tested_by_edges = [e for e in edges if e["type"] == "tested_by"]
+        self.assertEqual(len(tested_by_edges), 2)
+        self.assertIn("tested", nodes_by_id["file:src/schema.ts"]["tags"])
+        self.assertNotIn("tested", nodes_by_id["file:src/schema.test-d.ts"]["tags"])
+        self.assertNotIn("tested", nodes_by_id["file:src/schema.spec-d.ts"]["tags"])
+
+    def test_type_test_inverted_llm_edge_is_swapped_and_tagged(self) -> None:
+        nodes_by_id = {
+            "file:src/schema.ts": _file_node("src/schema.ts"),
+            "file:src/schema.test-d.ts": _file_node("src/schema.test-d.ts"),
+        }
+        edges: list[dict[str, Any]] = [
+            {
+                "source": "file:src/schema.test-d.ts",
+                "target": "file:src/schema.ts",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+            },
+        ]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, swapped), (0, 0, 1))
+        self.assertEqual(tagged, 1)
+        self.assertEqual(edges[0]["source"], "file:src/schema.ts")
+        self.assertEqual(edges[0]["target"], "file:src/schema.test-d.ts")
 
     def test_keeps_rust_edges_to_in_crate_test_modules(self) -> None:
         # #815: these edges were read as production ↔ production and dropped.
@@ -962,6 +1152,59 @@ class LinkTestsTests(unittest.TestCase):
         self.assertIn("tested", nodes_by_id["file:src/shippingservice/tracker.go"]["tags"])
         self.assertNotIn("tested", nodes_by_id["file:src/shippingservice/quote.go"]["tags"])
 
+    def test_python_conftest_tested_by_edges_preserved_and_canonicalized(self) -> None:
+        # #816: pytest conftest.py files are test infrastructure. Pass 1 must
+        # preserve prod → conftest edges (and swap inverted conftest → prod
+        # edges) while dropping test ↔ conftest pairs and avoiding bogus Pass 2
+        # filename supplements for conftest.py.
+        nodes_by_id = {
+            "file:backend/src/pkg/config.py": _file_node("backend/src/pkg/config.py"),
+            "file:backend/src/pkg/service.py": _file_node("backend/src/pkg/service.py"),
+            "file:backend/tests/integration/conftest.py": _file_node("backend/tests/integration/conftest.py"),
+            "file:backend/tests/integration/test_service.py": _file_node("backend/tests/integration/test_service.py"),
+        }
+        edges: list[dict[str, Any]] = [
+            {
+                "source": "file:backend/src/pkg/config.py",
+                "target": "file:backend/tests/integration/conftest.py",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.7,
+            },
+            {
+                "source": "file:backend/tests/integration/conftest.py",
+                "target": "file:backend/src/pkg/service.py",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.8,
+            },
+            {
+                "source": "file:backend/tests/integration/test_service.py",
+                "target": "file:backend/tests/integration/conftest.py",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+            },
+        ]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual(added, 0)
+        self.assertEqual(dropped, 1)  # test_service.py → conftest.py is test↔test
+        self.assertEqual(swapped, 1)  # conftest.py → service.py swapped to canonical
+        self.assertEqual(tagged, 2)
+        kept = sorted(
+            (e["source"], e["target"]) for e in edges if e["type"] == "tested_by"
+        )
+        self.assertEqual(
+            kept,
+            [
+                ("file:backend/src/pkg/config.py", "file:backend/tests/integration/conftest.py"),
+                ("file:backend/src/pkg/service.py", "file:backend/tests/integration/conftest.py"),
+            ],
+        )
+        self.assertEqual(mbg.production_candidates("backend/tests/integration/conftest.py"), [])
+
     def test_unrelated_edges_pass_through(self) -> None:
         nodes_by_id = {
             "file:src/foo.ts": _file_node("src/foo.ts"),
@@ -1140,6 +1383,204 @@ class LinkTestsTests(unittest.TestCase):
                 self.assertEqual(prod["tags"], ["tested"])
 
 
+# ── file-level node classification ────────────────────────────────────────
+
+class FileLevelNodeTests(unittest.TestCase):
+    """`tested_by` endpoints span every file-level node type, not just `file:`.
+
+    SKILL.md documents nine node types whose IDs carry a project-relative
+    path, and its Phase 6 validator treats all nine as file-level. The linker
+    used to classify `file:` only, so a `tested_by` edge whose production
+    endpoint was a `config:`/`schema:`/... node was discarded as an orphan.
+    """
+
+    FILE_LEVEL_TYPES = (
+        "file", "config", "document", "service",
+        "pipeline", "table", "schema", "resource", "endpoint",
+    )
+
+    def test_every_file_level_type_resolves_to_its_path(self) -> None:
+        for node_type in self.FILE_LEVEL_TYPES:
+            with self.subTest(node_type=node_type):
+                node = _whole_file_node(node_type, "docs/app.config.json")
+                self.assertEqual(
+                    mbg._file_node_path(node), "docs/app.config.json"
+                )
+
+    def test_sub_file_and_logical_types_have_no_path(self) -> None:
+        for nid in [
+            "function:src/app.py:main",
+            "class:src/app.py:App",
+            "module:billing",
+            "concept:event-sourcing",
+        ]:
+            with self.subTest(nid=nid):
+                node = {"id": nid, "type": nid.split(":", 1)[0], "filePath": ""}
+                self.assertIsNone(mbg._file_node_path(node))
+
+    def test_id_fallback_when_file_path_missing(self) -> None:
+        node = {"id": "config:docs/app.config.json", "type": "config"}
+        self.assertEqual(mbg._file_node_path(node), "docs/app.config.json")
+
+    def test_id_fallback_drops_trailing_name_for_table_and_endpoint(self) -> None:
+        # `table:`/`endpoint:` IDs are `<prefix>:<path>:<name>` (SKILL.md).
+        for nid, expected in [
+            ("table:migrations/001_init.sql:users", "migrations/001_init.sql"),
+            ("endpoint:src/api/routes.py:GET /users", "src/api/routes.py"),
+            ("endpoint:src/routes.ts:/users/:id", "src/routes.ts"),
+            ("table:src/schema.ts:namespace:users", "src/schema.ts"),
+        ]:
+            with self.subTest(nid=nid):
+                node = {"id": nid, "type": nid.split(":", 1)[0]}
+                self.assertEqual(mbg._file_node_path(node), expected)
+
+    def test_config_production_endpoint_is_kept_and_tagged(self) -> None:
+        config = _whole_file_node("config", "docs/app.config.json")
+        test = _file_node("tests/test_config.py")
+        nodes_by_id = {config["id"]: config, test["id"]: test}
+        edges: list[dict[str, Any]] = [{
+            "source": config["id"],
+            "target": test["id"],
+            "type": "tested_by",
+            "direction": "forward",
+            "weight": 0.5,
+        }]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (0, 0, 1, 0))
+        self.assertEqual(len(edges), 1)
+        self.assertEqual(edges[0]["source"], config["id"])
+        self.assertEqual(edges[0]["target"], test["id"])
+        self.assertIn("tested", config["tags"])
+
+    def test_path_convention_targets_whole_files_in_either_node_order(self) -> None:
+        for node_type in ("table", "endpoint", "service", "schema", "resource"):
+            for reverse in (False, True):
+                with self.subTest(node_type=node_type, reverse=reverse):
+                    prod = _file_node("src/routes.ts")
+                    test = _file_node("src/routes.test.ts")
+                    child = _file_node(
+                        "src/routes.ts",
+                        id=f"{node_type}:src/routes.ts:/users/:id",
+                        type=node_type,
+                    )
+                    test_child = _file_node(
+                        "src/routes.test.ts",
+                        id=f"{node_type}:src/routes.test.ts:fixture",
+                        type=node_type,
+                    )
+                    nodes = [prod, child, test, test_child]
+                    if reverse:
+                        nodes.reverse()
+                    edges: list[dict[str, Any]] = []
+
+                    result = mbg.link_tests({n["id"]: n for n in nodes}, edges)
+
+                    self.assertEqual(result, (1, 0, 1, 0))
+                    self.assertEqual(edges[0]["source"], prod["id"])
+                    self.assertEqual(edges[0]["target"], test["id"])
+                    self.assertIn("tested", prod["tags"])
+                    self.assertNotIn("tested", child["tags"])
+
+    def test_path_convention_does_not_guess_child_coverage(self) -> None:
+        child = _file_node(
+            "src/routes.ts", id="endpoint:src/routes.ts:/users/:id", type="endpoint"
+        )
+        test = _file_node("src/routes.test.ts")
+        edges: list[dict[str, Any]] = []
+
+        result = mbg.link_tests({n["id"]: n for n in (child, test)}, edges)
+
+        self.assertEqual(result, (0, 0, 0, 0))
+        self.assertEqual(edges, [])
+        self.assertNotIn("tested", child["tags"])
+
+    def test_explicit_child_coverage_survives_in_either_direction(self) -> None:
+        for node_type in ("table", "endpoint"):
+            for inverted in (False, True):
+                with self.subTest(node_type=node_type, inverted=inverted):
+                    prod = _file_node("src/routes.ts")
+                    child = _file_node(
+                        "src/routes.ts",
+                        id=f"{node_type}:src/routes.ts:/users/:id",
+                        type=node_type,
+                    )
+                    test = _file_node("src/routes.test.ts")
+                    source, target = (test, child) if inverted else (child, test)
+                    edges = [{
+                        "source": source["id"], "target": target["id"],
+                        "type": "tested_by", "weight": 0.5,
+                    }]
+
+                    result = mbg.link_tests(
+                        {n["id"]: n for n in (prod, child, test)}, edges
+                    )
+
+                    self.assertEqual(result, (0, 0, 1, int(inverted)))
+                    self.assertEqual(edges[0]["source"], child["id"])
+                    self.assertEqual(edges[0]["target"], test["id"])
+                    self.assertIn("tested", child["tags"])
+                    self.assertNotIn("tested", prod["tags"])
+
+    def test_inverted_edge_into_a_config_node_is_swapped_not_dropped(self) -> None:
+        config = _whole_file_node("config", "docs/app.config.json")
+        test = _file_node("tests/test_config.py")
+        nodes_by_id = {config["id"]: config, test["id"]: test}
+        edges: list[dict[str, Any]] = [{
+            "source": test["id"],
+            "target": config["id"],
+            "type": "tested_by",
+            "direction": "forward",
+            "weight": 0.5,
+        }]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (0, 0, 1, 1))
+        self.assertEqual(edges[0]["source"], config["id"])
+        self.assertEqual(edges[0]["target"], test["id"])
+
+    def test_path_convention_supplements_a_config_node(self) -> None:
+        config = _whole_file_node("config", "src/app.config.ts")
+        test = _file_node("src/app.config.test.ts")
+        nodes_by_id = {config["id"]: config, test["id"]: test}
+        edges: list[dict[str, Any]] = []
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (1, 0, 1, 0))
+        self.assertEqual(edges[0]["source"], config["id"])
+        self.assertEqual(edges[0]["target"], test["id"])
+        self.assertIn("tested", config["tags"])
+
+    def test_sub_file_production_endpoint_is_still_dropped(self) -> None:
+        func = {
+            "id": "function:src/app.py:main",
+            "type": "function",
+            "name": "main",
+            "filePath": "src/app.py",
+            "summary": "",
+            "tags": [],
+            "complexity": "simple",
+        }
+        test = _file_node("tests/test_app.py")
+        nodes_by_id = {func["id"]: func, test["id"]: test}
+        edges: list[dict[str, Any]] = [{
+            "source": func["id"],
+            "target": test["id"],
+            "type": "tested_by",
+            "direction": "forward",
+            "weight": 0.5,
+        }]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (0, 1, 0, 0))
+        self.assertEqual(edges, [])
+        self.assertNotIn("tested", func["tags"])
+
+
 # ── merge_and_normalize integration ───────────────────────────────────────
 
 class MergeIntegrationTests(unittest.TestCase):
@@ -1218,6 +1659,49 @@ class MergeIntegrationTests(unittest.TestCase):
         # Production node tagged
         prod_node = next(n for n in assembled["nodes"] if n["id"] == "file:src/foo.ts")
         self.assertIn("tested", prod_node["tags"])
+
+    def test_config_tested_by_survives_the_merge(self) -> None:
+        """Repro from the issue: a `config:` production endpoint is kept."""
+        batch = {
+            "nodes": [
+                _whole_file_node("config", "docs/app.config.json", tags=["config"]),
+                _file_node("src/app.py", tags=["code"]),
+                _file_node("tests/test_config.py", tags=["test"]),
+                _file_node("tests/test_app.py", tags=["test"]),
+            ],
+            "edges": [
+                {
+                    "source": "config:docs/app.config.json",
+                    "target": "file:tests/test_config.py",
+                    "type": "tested_by",
+                    "direction": "forward",
+                    "weight": 0.5,
+                },
+                {
+                    "source": "file:src/app.py",
+                    "target": "file:tests/test_app.py",
+                    "type": "tested_by",
+                    "direction": "forward",
+                    "weight": 0.5,
+                },
+            ],
+        }
+
+        assembled, _report = mbg.merge_and_normalize([batch])
+
+        pairs = sorted(
+            (e["source"], e["target"])
+            for e in assembled["edges"]
+            if e["type"] == "tested_by"
+        )
+        self.assertEqual(pairs, [
+            ("config:docs/app.config.json", "file:tests/test_config.py"),
+            ("file:src/app.py", "file:tests/test_app.py"),
+        ])
+        config_node = next(
+            n for n in assembled["nodes"] if n["id"] == "config:docs/app.config.json"
+        )
+        self.assertIn("tested", config_node["tags"])
 
 
 class NormalizeDirectionTests(unittest.TestCase):
@@ -2069,7 +2553,1269 @@ class TestIncrementalEdgeCandidates(unittest.TestCase):
         }, {
             "source": "missing", "target": "function:src/a.ts:lost", "type": "calls", "direction": "forward",
         }])
+class CSharpDeterministicLinkerTests(unittest.TestCase):
+    """Deterministic C# calls and inheritance from extraction artifacts."""
 
+    def _link_with_report(
+        self,
+        assembled: dict[str, Any],
+        results: list[dict[str, Any]],
+    ) -> tuple[dict[str, int], list[str]]:
+        with tempfile.TemporaryDirectory(prefix="ua-csharp-link-") as tmp:
+            tmp_dir = Path(tmp)
+            (tmp_dir / "ua-file-extract-results-1.json").write_text(
+                mbg.json.dumps({"scriptCompleted": True, "results": results}),
+                encoding="utf-8",
+            )
+            return mbg.link_csharp_deterministic_edges(assembled, tmp_dir)
+
+    def _link(self, assembled: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, int]:
+        stats, _report = self._link_with_report(assembled, results)
+        return stats
+
+    def test_no_csharp_results_do_not_emit_report_noise(self) -> None:
+        assembled = {"nodes": [_file_node("src/index.ts")], "edges": []}
+        with tempfile.TemporaryDirectory(prefix="ua-csharp-link-empty-") as tmp:
+            stats, report = mbg.link_csharp_deterministic_edges(
+                assembled,
+                Path(tmp) / "missing-tmp",
+            )
+
+        self.assertEqual(stats["filesScanned"], 0)
+        self.assertEqual(report, [])
+        self.assertEqual(assembled["edges"], [])
+
+    def test_extraction_requires_current_source_evidence_and_deduplicates_results(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ua-csharp-source-") as directory:
+            root = Path(directory)
+            source = root / "Consumer.cs"
+            source.write_text("class Consumer {}", encoding="utf-8")
+            entry = {"path": "Consumer.cs", "language": "csharp", "classes": [], "functions": []}
+            artifact = {"results": [entry], "sourceHashes": {"Consumer.cs": mbg.hashlib.sha256(source.read_bytes()).hexdigest()}}
+            for index in (1, 2):
+                (root / f"ua-file-extract-results-{index}.json").write_text(json.dumps(artifact), encoding="utf-8")
+            results, warnings = mbg._load_csharp_extract_results(root, root, {"Consumer.cs"})
+            self.assertEqual(results, [entry])
+            self.assertEqual(warnings, [])
+            source.write_text("class Renamed {}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stale or lacks source evidence"):
+                mbg._load_csharp_extract_results(root, root, {"Consumer.cs"})
+
+    def test_scoped_aliases_and_namespace_lookup_use_lexical_precedence(self) -> None:
+        near = {"fullName": "App.Models.Payload"}
+        far = {"fullName": "Models.Payload"}
+        indexes = {"fullNameIndex": {near["fullName"]: [near], far["fullName"]: [far]}}
+        aliases = [{"kind": "alias", "alias": "Item", "source": "Models.Payload", "namespace": "App"}]
+        self.assertEqual(mbg._cs_resolve_type("Item", "App.Consumer", aliases, indexes), ("resolved", near))
+        self.assertEqual(mbg._cs_resolve_type("global::Models.Payload", "App.Consumer", aliases, indexes), ("resolved", far))
+        file_info = {"path": "Consumer.cs", "imports": [{"source": "Models", "namespace": "App", "scopeRange": [1, 5]}]}
+        indexes["files"] = {"Consumer.cs": file_info}
+        self.assertEqual(mbg._cs_using_namespaces_for(file_info, "App", indexes, 8), [])
+
+    def test_primary_constructor_receiver_call_and_implements(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Controllers/FooController.cs"),
+                _class_node("Controllers/FooController.cs", "FooController"),
+                _function_node("Controllers/FooController.cs", "Get"),
+                _file_node("Services/IFooService.cs"),
+                _class_node("Services/IFooService.cs", "IFooService"),
+                _function_node("Services/IFooService.cs", "GetAsync"),
+                _file_node("Services/FooService.cs"),
+                _class_node("Services/FooService.cs", "FooService"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Controllers/FooController.cs",
+                "language": "csharp",
+                "imports": [{"source": "App.Services", "line": 1, "specifiers": ["Services"]}],
+                "classes": [{
+                    "name": "FooController",
+                    "startLine": 3,
+                    "endLine": 8,
+                    "kind": "class",
+                    "namespace": "App.Controllers",
+                    "fullName": "App.Controllers.FooController",
+                    "methods": ["Get"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "fooService", "type": "IFooService"}],
+                }],
+                "functions": [{
+                    "name": "Get",
+                    "startLine": 5,
+                    "endLine": 7,
+                    "params": [],
+                    "typedParams": [],
+                }],
+                "callGraph": [{"caller": "Get", "callee": "fooService.GetAsync", "lineNumber": 6}],
+            },
+            {
+                "path": "Services/IFooService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IFooService",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "interface",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.IFooService",
+                    "methods": ["GetAsync"],
+                    "properties": [],
+                }],
+                "functions": [{
+                    "name": "GetAsync",
+                    "startLine": 3,
+                    "endLine": 3,
+                    "params": [],
+                    "typedParams": [],
+                }],
+                "callGraph": [],
+            },
+            {
+                "path": "Services/FooService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "FooService",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.FooService",
+                    "methods": [],
+                    "properties": [],
+                    "baseTypes": ["IFooService"],
+                }],
+                "functions": [],
+                "callGraph": [],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 1)
+        self.assertEqual(stats["inheritanceAdded"], 1)
+        self.assertIn({
+            "source": "function:Controllers/FooController.cs:Get",
+            "target": "function:Services/IFooService.cs:GetAsync",
+            "type": "calls",
+            "direction": "forward",
+            "weight": 0.8,
+            "deterministic": True,
+        }, assembled["edges"])
+        self.assertIn({
+            "source": "class:Services/FooService.cs:FooService",
+            "target": "class:Services/IFooService.cs:IFooService",
+            "type": "implements",
+            "direction": "forward",
+            "weight": 0.8,
+            "deterministic": True,
+        }, assembled["edges"])
+
+    def test_same_file_call_and_method_parameter_receiver_call(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Services/FooService.cs"),
+                _class_node("Services/FooService.cs", "FooService"),
+                _function_node("Services/FooService.cs", "Run"),
+                _file_node("Repositories/IRepository.cs"),
+                _class_node("Repositories/IRepository.cs", "IRepository"),
+                _function_node("Repositories/IRepository.cs", "Save"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Services/FooService.cs",
+                "language": "csharp",
+                "imports": [{"source": "App.Repositories", "line": 1, "specifiers": ["Repositories"]}],
+                "classes": [{
+                    "name": "FooService",
+                    "startLine": 3,
+                    "endLine": 12,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.FooService",
+                    "methods": ["Run", "Validate"],
+                    "properties": [],
+                }],
+                "functions": [
+                    {
+                        "name": "Run",
+                        "startLine": 5,
+                        "endLine": 8,
+                        "params": ["repository"],
+                        "typedParams": [{"name": "repository", "type": "IRepository"}],
+                    },
+                    {"name": "Validate", "startLine": 10, "endLine": 10, "params": [], "typedParams": []},
+                ],
+                "callGraph": [
+                    {"caller": "Run", "callee": "Validate", "lineNumber": 6},
+                    {"caller": "Run", "callee": "repository.Save", "lineNumber": 7},
+                ],
+            },
+            {
+                "path": "Repositories/IRepository.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IRepository",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "interface",
+                    "namespace": "App.Repositories",
+                    "fullName": "App.Repositories.IRepository",
+                    "methods": ["Save"],
+                    "properties": [],
+                }],
+                "functions": [{"name": "Save", "startLine": 3, "endLine": 3, "params": [], "typedParams": []}],
+                "callGraph": [],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 2)
+        self.assertEqual(stats["functionNodesSynthesized"], 1)
+        edge_pairs = {(e["source"], e["target"], e["type"]) for e in assembled["edges"]}
+        self.assertIn((
+            "function:Services/FooService.cs:Run",
+            "function:Services/FooService.cs:Validate",
+            "calls",
+        ), edge_pairs)
+        self.assertIn((
+            "function:Services/FooService.cs:Run",
+            "function:Repositories/IRepository.cs:Save",
+            "calls",
+        ), edge_pairs)
+
+    def test_inherits_class_and_interface_base_types(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("BaseService.cs"),
+                _class_node("BaseService.cs", "BaseService"),
+                _file_node("Service.cs"),
+                _class_node("Service.cs", "Service"),
+                _file_node("IBase.cs"),
+                _class_node("IBase.cs", "IBase"),
+                _file_node("IService.cs"),
+                _class_node("IService.cs", "IService"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "BaseService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "BaseService",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "class",
+                    "namespace": "App",
+                    "fullName": "App.BaseService",
+                    "methods": [],
+                    "properties": [],
+                }],
+            },
+            {
+                "path": "Service.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "class",
+                    "namespace": "App",
+                    "fullName": "App.Service",
+                    "methods": [],
+                    "properties": [],
+                    "baseTypes": ["BaseService"],
+                }],
+            },
+            {
+                "path": "IBase.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IBase",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "interface",
+                    "namespace": "App",
+                    "fullName": "App.IBase",
+                    "methods": [],
+                    "properties": [],
+                }],
+            },
+            {
+                "path": "IService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IService",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "interface",
+                    "namespace": "App",
+                    "fullName": "App.IService",
+                    "methods": [],
+                    "properties": [],
+                    "baseTypes": ["IBase"],
+                }],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["inheritanceAdded"], 2)
+        edge_pairs = {(e["source"], e["target"], e["type"]) for e in assembled["edges"]}
+        self.assertIn(("class:Service.cs:Service", "class:BaseService.cs:BaseService", "inherits"), edge_pairs)
+        self.assertIn(("class:IService.cs:IService", "class:IBase.cs:IBase", "inherits"), edge_pairs)
+
+    def test_ambiguous_receiver_type_and_overloaded_target_are_skipped(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("App/Consumer.cs"),
+                _class_node("App/Consumer.cs", "Consumer"),
+                _function_node("App/Consumer.cs", "Run"),
+                _file_node("A/IFoo.cs"),
+                _class_node("A/IFoo.cs", "IFoo"),
+                _function_node("A/IFoo.cs", "Save"),
+                _file_node("B/IFoo.cs"),
+                _class_node("B/IFoo.cs", "IFoo"),
+                _function_node("B/IFoo.cs", "Save"),
+                _file_node("App/IBar.cs"),
+                _class_node("App/IBar.cs", "IBar"),
+                _function_node("App/IBar.cs", "Find"),
+            ],
+            "edges": [
+                {
+                    "source": "function:App/Consumer.cs:Run",
+                    "target": "function:App/IBar.cs:Find",
+                    "type": "calls",
+                    "direction": "forward",
+                    "weight": 0.5,
+                },
+            ],
+        }
+        results = [
+            {
+                "path": "App/Consumer.cs",
+                "language": "csharp",
+                "imports": [
+                    {"source": "A", "line": 1, "specifiers": ["A"]},
+                    {"source": "B", "line": 2, "specifiers": ["B"]},
+                ],
+                "classes": [{
+                    "name": "Consumer",
+                    "startLine": 4,
+                    "endLine": 9,
+                    "kind": "class",
+                    "namespace": "App",
+                    "fullName": "App.Consumer",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [
+                        {"name": "foo", "type": "IFoo"},
+                        {"name": "bar", "type": "IBar"},
+                    ],
+                }],
+                "functions": [{"name": "Run", "startLine": 6, "endLine": 8, "params": [], "typedParams": []}],
+                "callGraph": [
+                    {"caller": "Run", "callee": "foo.Save", "lineNumber": 7},
+                    {"caller": "Run", "callee": "bar.Find", "lineNumber": 8},
+                ],
+            },
+            {
+                "path": "A/IFoo.cs",
+                "language": "csharp",
+                "classes": [{"name": "IFoo", "startLine": 1, "endLine": 3, "kind": "interface", "namespace": "A", "fullName": "A.IFoo", "methods": ["Save"], "properties": []}],
+                "functions": [{"name": "Save", "startLine": 2, "endLine": 2, "params": [], "typedParams": []}],
+            },
+            {
+                "path": "B/IFoo.cs",
+                "language": "csharp",
+                "classes": [{"name": "IFoo", "startLine": 1, "endLine": 3, "kind": "interface", "namespace": "B", "fullName": "B.IFoo", "methods": ["Save"], "properties": []}],
+                "functions": [{"name": "Save", "startLine": 2, "endLine": 2, "params": [], "typedParams": []}],
+            },
+            {
+                "path": "App/IBar.cs",
+                "language": "csharp",
+                "classes": [{"name": "IBar", "startLine": 1, "endLine": 6, "kind": "interface", "namespace": "App", "fullName": "App.IBar", "methods": ["Find", "Find"], "properties": []}],
+                "functions": [
+                    {"name": "Find", "startLine": 2, "endLine": 2, "params": ["id"], "typedParams": [{"name": "id", "type": "int"}]},
+                    {"name": "Find", "startLine": 3, "endLine": 3, "params": ["name"], "typedParams": [{"name": "name", "type": "string"}]},
+                ],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 0)
+        self.assertEqual(stats["callsReceiverTypeAmbiguous"], 1)
+        self.assertEqual(stats["callsTargetMethodAmbiguous"], 1)
+        self.assertEqual(
+            len([e for e in assembled["edges"] if e["type"] == "calls"]),
+            1,
+        )
+
+    def test_alias_using_does_not_resolve_unqualified_receiver_type(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Services/Service.cs"),
+                _class_node("Services/Service.cs", "Service"),
+                _function_node("Services/Service.cs", "Run"),
+                _file_node("Repositories/IRepository.cs"),
+                _class_node("Repositories/IRepository.cs", "IRepository"),
+                _function_node("Repositories/IRepository.cs", "Save"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Services/Service.cs",
+                "language": "csharp",
+                "imports": [{"source": "App.Repositories", "kind": "alias", "alias": "Repo", "line": 1}],
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 3,
+                    "endLine": 8,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.Service",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "repository", "type": "IRepository"}],
+                }],
+                "functions": [{"name": "Run", "startLine": 5, "endLine": 7, "params": [], "typedParams": []}],
+                "callGraph": [{"caller": "Run", "callee": "repository.Save", "lineNumber": 6}],
+            },
+            {
+                "path": "Repositories/IRepository.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IRepository",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "interface",
+                    "namespace": "App.Repositories",
+                    "fullName": "App.Repositories.IRepository",
+                    "methods": ["Save"],
+                    "properties": [],
+                }],
+                "functions": [{"name": "Save", "startLine": 3, "endLine": 3, "params": [], "typedParams": []}],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 0)
+        self.assertEqual(assembled["edges"], [])
+
+    def test_global_using_resolves_receiver_type_across_files(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("GlobalUsings.cs"),
+                _file_node("Services/Service.cs"),
+                _class_node("Services/Service.cs", "Service"),
+                _function_node("Services/Service.cs", "Run"),
+                _file_node("Repositories/IRepository.cs"),
+                _class_node("Repositories/IRepository.cs", "IRepository"),
+                _function_node("Repositories/IRepository.cs", "Save"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "GlobalUsings.cs",
+                "language": "csharp",
+                "imports": [
+                    {"source": "App.Repositories", "kind": "namespace", "isGlobal": True, "line": 1},
+                    {"source": "System.Math", "kind": "static", "isGlobal": True, "line": 2},
+                ],
+                "classes": [],
+                "functions": [],
+                "callGraph": [],
+            },
+            {
+                "path": "Services/Service.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 1,
+                    "endLine": 6,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.Service",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "repository", "type": "IRepository"}],
+                }],
+                "functions": [{"name": "Run", "startLine": 3, "endLine": 5, "params": [], "typedParams": []}],
+                "callGraph": [{"caller": "Run", "callee": "repository.Save", "lineNumber": 4}],
+            },
+            {
+                "path": "Repositories/IRepository.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IRepository",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "interface",
+                    "namespace": "App.Repositories",
+                    "fullName": "App.Repositories.IRepository",
+                    "methods": ["Save"],
+                    "properties": [],
+                }],
+                "functions": [{"name": "Save", "startLine": 3, "endLine": 3, "params": [], "typedParams": []}],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 1)
+        self.assertIn((
+            "function:Services/Service.cs:Run",
+            "function:Repositories/IRepository.cs:Save",
+            "calls",
+        ), {(e["source"], e["target"], e["type"]) for e in assembled["edges"]})
+
+    def test_global_using_is_scoped_to_csproj_project(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("ProjectA/ProjectA.csproj"),
+                _file_node("ProjectA/GlobalUsings.cs"),
+                _file_node("ProjectA/Services/Service.cs"),
+                _class_node("ProjectA/Services/Service.cs", "Service"),
+                _function_node("ProjectA/Services/Service.cs", "Run"),
+                _file_node("ProjectA/Repositories/IRepository.cs"),
+                _class_node("ProjectA/Repositories/IRepository.cs", "IRepository"),
+                _function_node("ProjectA/Repositories/IRepository.cs", "Save"),
+                _file_node("ProjectB/ProjectB.csproj"),
+                _file_node("ProjectB/Services/Service.cs"),
+                _class_node("ProjectB/Services/Service.cs", "Service"),
+                _function_node("ProjectB/Services/Service.cs", "Run"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "ProjectA/GlobalUsings.cs",
+                "language": "csharp",
+                "imports": [
+                    {
+                        "source": "ProjectA.Repositories",
+                        "kind": "namespace",
+                        "isGlobal": True,
+                        "line": 1,
+                    },
+                ],
+                "classes": [],
+                "functions": [],
+                "callGraph": [],
+            },
+            {
+                "path": "ProjectA/Services/Service.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 1,
+                    "endLine": 6,
+                    "kind": "class",
+                    "namespace": "ProjectA.Services",
+                    "fullName": "ProjectA.Services.Service",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "repository", "type": "IRepository"}],
+                }],
+                "functions": [{"name": "Run", "startLine": 3, "endLine": 5, "params": [], "typedParams": []}],
+                "callGraph": [{"caller": "Run", "callee": "repository.Save", "lineNumber": 4}],
+            },
+            {
+                "path": "ProjectA/Repositories/IRepository.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IRepository",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "interface",
+                    "namespace": "ProjectA.Repositories",
+                    "fullName": "ProjectA.Repositories.IRepository",
+                    "methods": ["Save"],
+                    "properties": [],
+                }],
+                "functions": [{"name": "Save", "startLine": 3, "endLine": 3, "params": [], "typedParams": []}],
+            },
+            {
+                "path": "ProjectB/Services/Service.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 1,
+                    "endLine": 6,
+                    "kind": "class",
+                    "namespace": "ProjectB.Services",
+                    "fullName": "ProjectB.Services.Service",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "repository", "type": "IRepository"}],
+                }],
+                "functions": [{"name": "Run", "startLine": 3, "endLine": 5, "params": [], "typedParams": []}],
+                "callGraph": [{"caller": "Run", "callee": "repository.Save", "lineNumber": 4}],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        edge_pairs = {(e["source"], e["target"], e["type"]) for e in assembled["edges"]}
+        self.assertEqual(stats["callsAdded"], 1)
+        self.assertIn((
+            "function:ProjectA/Services/Service.cs:Run",
+            "function:ProjectA/Repositories/IRepository.cs:Save",
+            "calls",
+        ), edge_pairs)
+        self.assertNotIn((
+            "function:ProjectB/Services/Service.cs:Run",
+            "function:ProjectA/Repositories/IRepository.cs:Save",
+            "calls",
+        ), edge_pairs)
+
+    def test_synthesizes_missing_inheritance_endpoint_nodes(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Services/Service.cs"),
+                _file_node("Services/IService.cs"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Services/Service.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 1,
+                    "endLine": 3,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.Service",
+                    "methods": [],
+                    "properties": [],
+                    "baseTypes": ["IService", "IDisposable"],
+                }],
+                "functions": [],
+                "callGraph": [],
+            },
+            {
+                "path": "Services/IService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IService",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "interface",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.IService",
+                    "methods": [],
+                    "properties": [],
+                }],
+                "functions": [],
+                "callGraph": [],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["classNodesSynthesized"], 2)
+        self.assertEqual(stats["containsEdgesAdded"], 2)
+        self.assertEqual(stats["inheritanceAdded"], 1)
+        self.assertEqual(stats["inheritanceSkipped"], 1)
+        self.assertEqual(stats["inheritanceTypeUnresolved"], 1)
+        nodes_by_id = {node["id"]: node for node in assembled["nodes"]}
+        synthesized = nodes_by_id["class:Services/IService.cs:IService"]
+        self.assertEqual(synthesized["lineRange"], [1, 2])
+        self.assertEqual(synthesized["complexity"], "simple")
+        self.assertIn("auto-linked", synthesized["tags"])
+        edge_pairs = {(e["source"], e["target"], e["type"]) for e in assembled["edges"]}
+        self.assertIn((
+            "class:Services/Service.cs:Service",
+            "class:Services/IService.cs:IService",
+            "implements",
+        ), edge_pairs)
+        self.assertIn((
+            "file:Services/Service.cs",
+            "class:Services/Service.cs:Service",
+            "contains",
+        ), edge_pairs)
+        self.assertIn((
+            "file:Services/IService.cs",
+            "class:Services/IService.cs:IService",
+            "contains",
+        ), edge_pairs)
+
+    def test_synthesizes_missing_call_endpoints_without_replacing_llm_nodes(self) -> None:
+        results = [
+            {
+                "path": "Services/Consumer.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Consumer",
+                    "startLine": 1,
+                    "endLine": 6,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.Consumer",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "service", "type": "IService"}],
+                }],
+                "functions": [{
+                    "name": "Run",
+                    "startLine": 3,
+                    "endLine": 5,
+                    "params": [],
+                    "typedParams": [],
+                }],
+                "callGraph": [{"caller": "Run", "callee": "service.Save", "lineNumber": 4}],
+            },
+            {
+                "path": "Services/IService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IService",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "interface",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.IService",
+                    "methods": ["Save"],
+                    "properties": [],
+                }],
+                "functions": [{
+                    "name": "Save",
+                    "startLine": 3,
+                    "endLine": 3,
+                    "params": [],
+                    "typedParams": [],
+                }],
+                "callGraph": [],
+            },
+        ]
+        common_nodes = [
+            _file_node("Services/Consumer.cs"),
+            _class_node("Services/Consumer.cs", "Consumer"),
+            _file_node("Services/IService.cs"),
+            _class_node("Services/IService.cs", "IService"),
+        ]
+
+        assembled = {
+            "nodes": common_nodes + [
+                _function_node("Services/Consumer.cs", "Run", summary="LLM caller summary"),
+            ],
+            "edges": [],
+        }
+        first_stats = self._link(assembled, results)
+
+        self.assertEqual(first_stats["functionNodesSynthesized"], 1)
+        self.assertEqual(first_stats["containsEdgesAdded"], 1)
+        self.assertEqual(first_stats["callsAdded"], 1)
+        nodes_by_id = {node["id"]: node for node in assembled["nodes"]}
+        self.assertEqual(
+            nodes_by_id["function:Services/Consumer.cs:Run"]["summary"],
+            "LLM caller summary",
+        )
+        self.assertIn("function:Services/IService.cs:Save", nodes_by_id)
+        first_output = mbg.json.dumps(assembled, sort_keys=True)
+
+        second_stats = self._link(assembled, results)
+
+        self.assertEqual(second_stats["functionNodesSynthesized"], 0)
+        self.assertEqual(second_stats["containsEdgesAdded"], 0)
+        self.assertEqual(second_stats["callsAdded"], 0)
+        self.assertEqual(mbg.json.dumps(assembled, sort_keys=True), first_output)
+
+        missing_caller = {
+            "nodes": common_nodes + [
+                _function_node("Services/IService.cs", "Save", summary="LLM target summary"),
+            ],
+            "edges": [],
+        }
+        caller_stats = self._link(missing_caller, results)
+
+        self.assertEqual(caller_stats["functionNodesSynthesized"], 1)
+        self.assertEqual(caller_stats["callsAdded"], 1)
+        caller_nodes = {node["id"]: node for node in missing_caller["nodes"]}
+        self.assertIn("function:Services/Consumer.cs:Run", caller_nodes)
+        self.assertEqual(
+            caller_nodes["function:Services/IService.cs:Save"]["summary"],
+            "LLM target summary",
+        )
+
+    def test_ambiguous_base_and_dependency_types_are_reported_without_synthesis(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("App/Service.cs"),
+                _file_node("A/IFoo.cs"),
+                _file_node("B/IFoo.cs"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "App/Service.cs",
+                "language": "csharp",
+                "imports": [
+                    {"source": "A", "kind": "namespace", "line": 1},
+                    {"source": "B", "kind": "namespace", "line": 2},
+                ],
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 4,
+                    "endLine": 6,
+                    "kind": "class",
+                    "namespace": "App",
+                    "fullName": "App.Service",
+                    "methods": [],
+                    "properties": [],
+                    "baseTypes": ["IFoo"],
+                    "primaryConstructorParams": [{"name": "foo", "type": "IFoo"}],
+                }],
+                "functions": [],
+                "callGraph": [],
+            },
+            {
+                "path": "A/IFoo.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IFoo",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "interface",
+                    "namespace": "A",
+                    "fullName": "A.IFoo",
+                    "methods": [],
+                    "properties": [],
+                }],
+                "functions": [],
+                "callGraph": [],
+            },
+            {
+                "path": "B/IFoo.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "IFoo",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "interface",
+                    "namespace": "B",
+                    "fullName": "B.IFoo",
+                    "methods": [],
+                    "properties": [],
+                }],
+                "functions": [],
+                "callGraph": [],
+            },
+        ]
+
+        stats, report = self._link_with_report(assembled, results)
+
+        self.assertEqual(stats["inheritanceAdded"], 0)
+        self.assertEqual(stats["inheritanceSkipped"], 1)
+        self.assertEqual(stats["inheritanceTypeAmbiguous"], 1)
+        self.assertEqual(stats["dependsOnSkipped"], 1)
+        self.assertEqual(stats["dependsOnTypeAmbiguous"], 1)
+        self.assertEqual(stats["classNodesSynthesized"], 0)
+        self.assertEqual(assembled["edges"], [])
+        self.assertIn("  inheritance skip reasons: ambiguous type: 1", report)
+        self.assertIn("  depends_on skip reasons: ambiguous type: 1", report)
+
+    def test_adds_class_dependencies_from_constructors_and_instance_fields_only(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Consumers.cs"),
+                _file_node("Dependencies.cs"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Consumers.cs",
+                "language": "csharp",
+                "classes": [
+                    {
+                        "name": "PrimaryConsumer",
+                        "startLine": 1,
+                        "endLine": 3,
+                        "kind": "class",
+                        "namespace": "App",
+                        "fullName": "App.PrimaryConsumer",
+                        "methods": [],
+                        "properties": [],
+                        "primaryConstructorParams": [
+                            {"name": "service", "type": "IService"},
+                            {"name": "logger", "type": "IExternalLogger"},
+                        ],
+                    },
+                    {
+                        "name": "ExplicitConsumer",
+                        "startLine": 5,
+                        "endLine": 10,
+                        "kind": "class",
+                        "namespace": "App",
+                        "fullName": "App.ExplicitConsumer",
+                        "methods": ["ExplicitConsumer"],
+                        "properties": [],
+                    },
+                    {
+                        "name": "FieldConsumer",
+                        "startLine": 12,
+                        "endLine": 20,
+                        "kind": "class",
+                        "namespace": "App",
+                        "fullName": "App.FieldConsumer",
+                        "methods": ["Execute"],
+                        "properties": ["_repository", "Cache"],
+                        "fields": [
+                            {"name": "_repository", "type": "IRepository"},
+                            {"name": "Cache", "type": "ICache", "isStatic": True},
+                        ],
+                    },
+                ],
+                "functions": [
+                    {
+                        "name": "ExplicitConsumer",
+                        "startLine": 7,
+                        "endLine": 9,
+                        "params": ["repository"],
+                        "typedParams": [{"name": "repository", "type": "IRepository"}],
+                        "kind": "constructor",
+                    },
+                    {
+                        "name": "Execute",
+                        "startLine": 17,
+                        "endLine": 19,
+                        "params": ["request"],
+                        "typedParams": [{"name": "request", "type": "IRequest"}],
+                        "kind": "method",
+                    },
+                ],
+                "callGraph": [],
+            },
+            {
+                "path": "Dependencies.cs",
+                "language": "csharp",
+                "classes": [
+                    {
+                        "name": name,
+                        "startLine": line,
+                        "endLine": line,
+                        "kind": "interface",
+                        "namespace": "App",
+                        "fullName": f"App.{name}",
+                        "methods": [],
+                        "properties": [],
+                    }
+                    for line, name in enumerate(
+                        ["IService", "IRepository", "ICache", "IRequest"],
+                        start=1,
+                    )
+                ],
+                "functions": [],
+                "callGraph": [],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["declaredDependenciesScanned"], 4)
+        self.assertEqual(stats["dependsOnAdded"], 3)
+        self.assertEqual(stats["dependsOnSkipped"], 1)
+        self.assertEqual(stats["dependsOnTypeUnresolved"], 1)
+        self.assertEqual(stats["classNodesSynthesized"], 5)
+        edge_pairs = {(e["source"], e["target"], e["type"]) for e in assembled["edges"]}
+        self.assertIn((
+            "class:Consumers.cs:PrimaryConsumer",
+            "class:Dependencies.cs:IService",
+            "depends_on",
+        ), edge_pairs)
+        self.assertIn((
+            "class:Consumers.cs:ExplicitConsumer",
+            "class:Dependencies.cs:IRepository",
+            "depends_on",
+        ), edge_pairs)
+        self.assertIn((
+            "class:Consumers.cs:FieldConsumer",
+            "class:Dependencies.cs:IRepository",
+            "depends_on",
+        ), edge_pairs)
+        self.assertNotIn((
+            "class:Consumers.cs:FieldConsumer",
+            "class:Dependencies.cs:ICache",
+            "depends_on",
+        ), edge_pairs)
+        self.assertNotIn((
+            "class:Consumers.cs:FieldConsumer",
+            "class:Dependencies.cs:IRequest",
+            "depends_on",
+        ), edge_pairs)
+
+    def test_same_named_method_in_another_class_in_target_file_is_skipped(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Services/Service.cs"),
+                _class_node("Services/Service.cs", "Service"),
+                _function_node("Services/Service.cs", "Run"),
+                _file_node("Abstractions.cs"),
+                _class_node("Abstractions.cs", "IA"),
+                _class_node("Abstractions.cs", "IB"),
+                _function_node("Abstractions.cs", "Run"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Services/Service.cs",
+                "language": "csharp",
+                "imports": [{"source": "App", "kind": "namespace", "line": 1}],
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 3,
+                    "endLine": 8,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.Service",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "a", "type": "IA"}],
+                }],
+                "functions": [{"name": "Run", "startLine": 5, "endLine": 7, "params": [], "typedParams": []}],
+                "callGraph": [{"caller": "Run", "callee": "a.Run", "lineNumber": 6}],
+            },
+            {
+                "path": "Abstractions.cs",
+                "language": "csharp",
+                "classes": [
+                    {
+                        "name": "IA",
+                        "startLine": 1,
+                        "endLine": 4,
+                        "kind": "interface",
+                        "namespace": "App",
+                        "fullName": "App.IA",
+                        "methods": ["Run"],
+                        "properties": [],
+                    },
+                    {
+                        "name": "IB",
+                        "startLine": 6,
+                        "endLine": 9,
+                        "kind": "interface",
+                        "namespace": "App",
+                        "fullName": "App.IB",
+                        "methods": ["Run"],
+                        "properties": [],
+                    },
+                ],
+                "functions": [
+                    {"name": "Run", "startLine": 3, "endLine": 3, "params": [], "typedParams": []},
+                    {"name": "Run", "startLine": 8, "endLine": 8, "params": [], "typedParams": []},
+                ],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 0)
+        self.assertEqual(stats["callsTargetMethodAmbiguous"], 1)
+        self.assertEqual(stats["functionNodesSynthesized"], 0)
+        self.assertNotIn("calls", {edge["type"] for edge in assembled["edges"]})
+        self.assertIn("depends_on", {edge["type"] for edge in assembled["edges"]})
+
+    def test_inherited_method_is_not_linked_to_base_class(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Services/Consumer.cs"),
+                _class_node("Services/Consumer.cs", "Consumer"),
+                _function_node("Services/Consumer.cs", "Run"),
+                _file_node("Services/BaseService.cs"),
+                _class_node("Services/BaseService.cs", "BaseService"),
+                _function_node("Services/BaseService.cs", "Validate"),
+                _file_node("Services/DerivedService.cs"),
+                _class_node("Services/DerivedService.cs", "DerivedService"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Services/Consumer.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Consumer",
+                    "startLine": 1,
+                    "endLine": 6,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.Consumer",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "service", "type": "DerivedService"}],
+                }],
+                "functions": [{"name": "Run", "startLine": 3, "endLine": 5, "params": [], "typedParams": []}],
+                "callGraph": [{"caller": "Run", "callee": "service.Validate", "lineNumber": 4}],
+            },
+            {
+                "path": "Services/BaseService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "BaseService",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.BaseService",
+                    "methods": ["Validate"],
+                    "properties": [],
+                }],
+                "functions": [{"name": "Validate", "startLine": 3, "endLine": 3, "params": [], "typedParams": []}],
+            },
+            {
+                "path": "Services/DerivedService.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "DerivedService",
+                    "startLine": 1,
+                    "endLine": 3,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.DerivedService",
+                    "methods": [],
+                    "properties": [],
+                    "baseTypes": ["BaseService"],
+                }],
+                "functions": [],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 0)
+        self.assertEqual(stats["callsTargetMethodMissing"], 1)
+        self.assertNotIn("calls", {edge["type"] for edge in assembled["edges"]})
+
+    def test_extension_method_is_not_linked_as_instance_method(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Services/Consumer.cs"),
+                _class_node("Services/Consumer.cs", "Consumer"),
+                _function_node("Services/Consumer.cs", "Run"),
+                _file_node("Models/Target.cs"),
+                _class_node("Models/Target.cs", "Target"),
+                _file_node("Extensions/TargetExtensions.cs"),
+                _class_node("Extensions/TargetExtensions.cs", "TargetExtensions"),
+                _function_node("Extensions/TargetExtensions.cs", "Validate"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Services/Consumer.cs",
+                "language": "csharp",
+                "imports": [{"source": "App.Models", "kind": "namespace", "line": 1}],
+                "classes": [{
+                    "name": "Consumer",
+                    "startLine": 3,
+                    "endLine": 8,
+                    "kind": "class",
+                    "namespace": "App.Services",
+                    "fullName": "App.Services.Consumer",
+                    "methods": ["Run"],
+                    "properties": [],
+                    "primaryConstructorParams": [{"name": "target", "type": "Target"}],
+                }],
+                "functions": [{"name": "Run", "startLine": 5, "endLine": 7, "params": [], "typedParams": []}],
+                "callGraph": [{"caller": "Run", "callee": "target.Validate", "lineNumber": 6}],
+            },
+            {
+                "path": "Models/Target.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Target",
+                    "startLine": 1,
+                    "endLine": 2,
+                    "kind": "class",
+                    "namespace": "App.Models",
+                    "fullName": "App.Models.Target",
+                    "methods": [],
+                    "properties": [],
+                }],
+                "functions": [],
+            },
+            {
+                "path": "Extensions/TargetExtensions.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "TargetExtensions",
+                    "startLine": 1,
+                    "endLine": 4,
+                    "kind": "class",
+                    "namespace": "App.Extensions",
+                    "fullName": "App.Extensions.TargetExtensions",
+                    "methods": ["Validate"],
+                    "properties": [],
+                }],
+                "functions": [{
+                    "name": "Validate",
+                    "startLine": 3,
+                    "endLine": 3,
+                    "params": ["target"],
+                    "typedParams": [{"name": "target", "type": "Target"}],
+                }],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 0)
+        self.assertEqual(stats["callsTargetMethodMissing"], 1)
+        self.assertNotIn("calls", {edge["type"] for edge in assembled["edges"]})
+        self.assertIn("depends_on", {edge["type"] for edge in assembled["edges"]})
+
+    def test_duplicate_function_node_id_caller_is_skipped(self) -> None:
+        assembled = {
+            "nodes": [
+                _file_node("Service.cs"),
+                _class_node("Service.cs", "Service"),
+                _function_node("Service.cs", "Run"),
+                _function_node("Service.cs", "Validate"),
+            ],
+            "edges": [],
+        }
+        results = [
+            {
+                "path": "Service.cs",
+                "language": "csharp",
+                "classes": [{
+                    "name": "Service",
+                    "startLine": 1,
+                    "endLine": 12,
+                    "kind": "class",
+                    "namespace": "App",
+                    "fullName": "App.Service",
+                    "methods": ["Run", "Run", "Validate"],
+                    "properties": [],
+                }],
+                "functions": [
+                    {"name": "Run", "startLine": 3, "endLine": 5, "params": [], "typedParams": []},
+                    {"name": "Run", "startLine": 7, "endLine": 9, "params": ["id"], "typedParams": [{"name": "id", "type": "int"}]},
+                    {"name": "Validate", "startLine": 11, "endLine": 11, "params": [], "typedParams": []},
+                ],
+                "callGraph": [{"caller": "Run", "callee": "Validate", "lineNumber": 4}],
+            },
+        ]
+
+        stats = self._link(assembled, results)
+
+        self.assertEqual(stats["callsAdded"], 0)
+        self.assertEqual(assembled["edges"], [])
 
 # ── fileCategory-prefixed IDs ─────────────────────────────────────────────
 

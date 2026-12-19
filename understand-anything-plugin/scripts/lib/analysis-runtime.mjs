@@ -63,7 +63,7 @@ function parserVersion(config) {
   const hash = createHash('sha256').update(version());
   if (config?.treeSitter) {
     fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/${config.treeSitter.wasmFile}`);
-    if (id === 'typescript') fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/tree-sitter-tsx.wasm`);
+    if (id === 'typescript' || id === 'vue') fingerprintGrammar(hash, `${config.treeSitter.wasmPackage}/tree-sitter-tsx.wasm`);
   }
   const blockLanguage = id === 'jenkinsfile' ? 'shell' : id;
   if (Object.hasOwn(BLOCK_GRAMMARS, blockLanguage)) {

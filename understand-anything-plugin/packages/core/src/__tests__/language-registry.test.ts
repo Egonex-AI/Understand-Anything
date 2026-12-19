@@ -49,15 +49,16 @@ describe("LanguageRegistry", () => {
   });
 
   describe("createDefault", () => {
-    it("registers all 42 built-in language configs", () => {
+    it("registers all 43 built-in language configs", () => {
       const registry = LanguageRegistry.createDefault();
       const all = registry.getAllLanguages();
-      expect(all.length).toBe(42);
+      expect(all.length).toBe(43);
     });
 
     it("maps all expected extensions", () => {
       const registry = LanguageRegistry.createDefault();
       expect(registry.getByExtension(".ts")?.id).toBe("typescript");
+      expect(registry.getByExtension(".vue")?.id).toBe("vue");
       expect(registry.getByExtension(".py")?.id).toBe("python");
       expect(registry.getByExtension(".go")?.id).toBe("go");
       expect(registry.getByExtension(".rs")?.id).toBe("rust");

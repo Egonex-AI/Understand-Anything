@@ -1,5 +1,6 @@
 import type { LanguageConfig } from "../types.js";
 import { typescriptConfig } from "./typescript.js";
+import { vueConfig } from "./vue.js";
 import { javascriptConfig } from "./javascript.js";
 import { pythonConfig } from "./python.js";
 import { goConfig } from "./go.js";
@@ -46,6 +47,7 @@ import { plaintextConfig } from "./plaintext.js";
 export const builtinLanguageConfigs: LanguageConfig[] = [
   // Code languages
   typescriptConfig,
+  vueConfig,
   javascriptConfig,
   pythonConfig,
   goConfig,

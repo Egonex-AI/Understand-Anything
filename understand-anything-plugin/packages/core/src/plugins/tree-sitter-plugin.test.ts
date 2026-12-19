@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { TreeSitterPlugin } from "./tree-sitter-plugin.js";
+import { parse as parseSfc, compileScript } from "@vue/compiler-sfc";
 
 describe("TreeSitterPlugin", () => {
   let plugin: TreeSitterPlugin;
@@ -10,6 +11,15 @@ describe("TreeSitterPlugin", () => {
   });
 
   describe("analyzeFile", () => {
+    it("retains import-equals names and CommonJS mode without collecting JSX text", () => {
+      const result = plugin.analyzeFile("client.tsx", `
+import helper = require('./helper.cjs');
+import Local = Namespace.Local;
+const view = <pre>import fake = require('./fake.cjs')</pre>;
+`);
+      expect(result.imports).toEqual([{ source: "./helper.cjs", specifiers: ["helper"], lineNumber: 2, isRequire: true }]);
+    });
+
     it("should extract function declarations from TypeScript", () => {
       const code = `
 function greet(name: string): string {
@@ -259,6 +269,128 @@ import * as path from 'path';
       expect(result[2].source).toBe("path");
       expect(result[2].resolvedPath).toBe("path");
       expect(result[2].specifiers).toEqual(["* as path"]);
+    });
+  });
+
+  describe("Vue SFC imports", () => {
+    it.each([
+      ["unterminated declaration", "export const value = 1", false],
+      ["trailing line comment", "export const value = 1 // module scope", false],
+      ["setup before declaration", "export const value = 1", true],
+      ["setup before trailing comment", "export const value = 1 // module scope", true],
+    ])("isolates same-line script blocks: %s", (_name, moduleSource, setupFirst) => {
+      const moduleBlock = `<script>${moduleSource}</script>`;
+      const setupBlock = "<script setup>import { helper } from './helper'; const run = () => helper();</script>";
+      const code = `<template><div>🦉</div></template>${setupFirst ? setupBlock + moduleBlock : moduleBlock + setupBlock}`;
+      const parsed = parseSfc(code, { filename: "Compact.vue" });
+      expect(parsed.errors).toEqual([]);
+      expect(compileScript(parsed.descriptor, { id: "compact" }).content).toContain("./helper");
+      const strict = plugin.analyzeFileStrict("Compact.vue", code);
+      const full = plugin.analyzeFileFull("Compact.vue", code);
+      expect(strict.status).toBe("succeeded");
+      expect(strict.structure).toEqual(full.structure);
+      expect(full.structure).toEqual(plugin.analyzeFile("Compact.vue", code));
+      expect(full.structure.imports).toMatchObject([{ source: "./helper", lineNumber: 1 }]);
+      expect(full.structure.exports).toMatchObject([{ name: "value", lineNumber: 1 }]);
+      expect(full.structure.functions).toMatchObject([{ name: "run", lineRange: [1, 1] }]);
+      expect(strict.symbolEvidence?.functions).toContainEqual({ name: "run", scope: { kind: "file" }, lineRange: [1, 1] });
+      expect(strict.symbolEvidence?.coverage.gaps).toEqual([]);
+      expect(full.callGraph).toEqual([{ caller: "run", callee: "helper", lineNumber: 1 }]);
+      expect(plugin.extractCallGraph("Compact.vue", code)).toEqual(full.callGraph);
+      expect(plugin.resolveImports("Compact.vue", code)).toMatchObject([{ source: "./helper" }]);
+    });
+
+    it("keeps automatic semicolon insertion within its own script block", () => {
+      const code = '<script>export const values = []</script>\n<script setup>[1].forEach(value => console.log(value))</script>';
+      const strict = plugin.analyzeFileStrict("App.vue", code);
+      expect(strict.status).toBe("succeeded");
+      expect(strict.structure?.exports).toMatchObject([{ name: "values", lineNumber: 1 }]);
+      expect(strict.symbolEvidence?.coverage.gaps).toEqual([]);
+    });
+
+    it("retains source positions and declaration evidence from independent script scopes", () => {
+      const code = '<script>function shared() { return first(); }</script>\r\n<template>🦉</template><script setup>function shared() { return second(); }</script>';
+      const strict = plugin.analyzeFileStrict("App.vue", code);
+      expect(strict.status).toBe("succeeded");
+      expect(strict.symbolEvidence?.functions).toEqual([
+        { name: "shared", scope: { kind: "file" }, lineRange: [1, 1] },
+        { name: "shared", scope: { kind: "file" }, lineRange: [2, 2] },
+      ]);
+      expect(plugin.analyzeFileFull("App.vue", code).callGraph).toEqual([
+        { caller: "shared", callee: "first", lineNumber: 1 },
+        { caller: "shared", callee: "second", lineNumber: 2 },
+      ]);
+    });
+
+    it.each([
+      '<script>function broken(</script><script setup>function valid() {}</script>',
+      '<script>function valid() {}</script><script setup>function broken(</script>',
+    ])("rejects syntax errors in either independent script block: %s", code => {
+      const result = plugin.analyzeFileStrict("Broken.vue", code);
+      expect(result).toEqual({ status: "failed", structure: null, symbolEvidence: null });
+    });
+
+    it("preserves source positions and TSX syntax across script blocks", () => {
+      const code = '<template><div>🦉</div></template>\n<script lang="tsx">\nimport { helper } from "./helper";\nexport function render() { return helper(<div/>); }\n</script>\n<script setup lang="tsx">\nconst run = () => helper();\n</script>';
+      const result = plugin.analyzeFileFull("App.vue", code);
+      expect(result.structure.imports).toMatchObject([{ source: "./helper", lineNumber: 3 }]);
+      expect(result.structure.functions).toMatchObject([
+        { name: "render", lineRange: [4, 4] },
+        { name: "run", lineRange: [7, 7] },
+      ]);
+      expect(result.callGraph).toEqual(expect.arrayContaining([
+        { caller: "render", callee: "helper", lineNumber: 4 },
+        { caller: "run", callee: "helper", lineNumber: 7 },
+      ]));
+    });
+
+    it.each([
+      ["script", `<script>
+import { useCounter } from "./useCounter";
+</script>`],
+      ["script setup", `<script setup>
+import { useCounter } from "./useCounter";
+</script>`],
+      ["TypeScript script setup", `<script setup lang="ts">
+import { useCounter } from "./useCounter";
+const count: number = 1;
+</script>`],
+    ])("extracts imports from %s blocks", (_name, code) => {
+      const result = plugin.resolveImports("/project/src/App.vue", code);
+
+      expect(result.map((imp) => imp.source)).toEqual(["./useCounter"]);
+    });
+
+    it("extracts imports from both script and script setup blocks", () => {
+      const code = `<script>
+import { helper } from "./helper";
+</script>
+<script setup lang="ts">
+import { useCounter } from "./useCounter";
+</script>`;
+      const result = plugin.resolveImports("/project/src/App.vue", code);
+
+      expect(result.map((imp) => imp.source)).toEqual(["./helper", "./useCounter"]);
+    });
+
+    it("returns no imports for SFCs without script or with an empty script", () => {
+      for (const code of [
+        `<template><div>No imports</div></template>`,
+        `<script setup lang="ts">
+</script><template><div /></template>`,
+      ]) {
+        expect(plugin.resolveImports("/project/src/App.vue", code)).toEqual([]);
+      }
+    });
+
+    it("extracts Vue imports during combined analysis", () => {
+      const code = `<template><div /></template>
+<script setup lang="ts">
+import { useCounter } from "./useCounter";
+</script>`;
+      const result = plugin.analyzeFileFull("/project/src/App.vue", code);
+
+      expect(result.structure.imports.map((imp) => imp.source)).toEqual(["./useCounter"]);
     });
   });
 
