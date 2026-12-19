@@ -10,6 +10,7 @@ import type { LanguageConfig } from "../languages/types.js";
 import type { LanguageExtractor } from "./extractors/types.js";
 import { collectSymbolEvidence, type SymbolEvidence } from "./symbol-evidence.js";
 import { builtinExtractors } from "./extractors/index.js";
+import { parse as parseSfc } from "@vue/compiler-sfc";
 
 // web-tree-sitter uses CJS internally; we need createRequire for .wasm resolution
 const require = createRequire(import.meta.url);
@@ -110,16 +111,20 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
 
   private getExtractor(langKey: string): LanguageExtractor | null {
     // tsx is a synthetic grammar key — extraction logic is identical to typescript
-    const key = langKey === "tsx" ? "typescript" : langKey;
+    const key = langKey === "tsx" || langKey === "vue" ? "typescript" : langKey;
     return this.extractors.get(key) ?? null;
   }
 
-  private languageKeyFromPath(filePath: string): string | null {
+  private languageKeyFromPath(filePath: string, content = ""): string | null {
     const ext = extname(filePath).toLowerCase();
 
     // Special cases: .tsx needs its own grammar; Vue SFC scripts use TypeScript.
     if (ext === ".tsx") return "tsx";
-    if (ext === ".vue") return "typescript";
+    if (ext === ".vue") {
+      const { descriptor } = parseSfc(content, { filename: filePath });
+      if ([descriptor.script, descriptor.scriptSetup].some(block => block?.lang === "tsx" || block?.lang === "jsx")) return "tsx";
+      return this._languages.has("vue") ? "vue" : "typescript";
+    }
 
     return this._extensionToLang.get(ext) ?? null;
   }
@@ -127,10 +132,26 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
   private contentForParser(filePath: string, content: string): string {
     if (extname(filePath).toLowerCase() !== ".vue") return content;
 
-    return Array.from(
-      content.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi),
-      (match) => match[1],
-    ).join("\n");
+    const { descriptor, errors } = parseSfc(content, { filename: filePath });
+    if (errors.length) throw new SyntaxError(errors.map(error => typeof error === "string" ? error : error.message).join("\n"));
+    const blocks = [descriptor.script, descriptor.scriptSetup].filter(block => block !== null)
+      .sort((first, second) => first.loc.start.offset - second.loc.start.offset);
+    let position = 0;
+    let source = "";
+    for (const block of blocks) {
+      if (block.lang && !["js", "ts", "jsx", "tsx"].includes(block.lang)) throw new Error(`Unsupported Vue script language: ${block.lang}`);
+      source += content.slice(position, block.loc.start.offset).replace(/[^\r\n]/g, " ") + block.content;
+      position = block.loc.end.offset;
+    }
+    return source + content.slice(position).replace(/[^\r\n]/g, " ");
+  }
+
+  private addVueScriptImports(filePath: string, content: string, analysis: StructuralAnalysis): StructuralAnalysis {
+    if (extname(filePath).toLowerCase() === ".vue") {
+      const { descriptor } = parseSfc(content, { filename: filePath });
+      if (descriptor.script?.src) analysis.imports.push({ source: descriptor.script.src, specifiers: [], lineNumber: descriptor.script.loc.start.line });
+    }
+    return analysis;
   }
 
   /**
@@ -163,7 +184,7 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
             this._languages.set(config.id, lang);
 
             // Special handling for TypeScript: also load TSX grammar
-            if (config.id === "typescript") {
+            if (config.id === "typescript" || config.id === "vue") {
               try {
                 const tsxWasm = require.resolve(
                   `${config.treeSitter!.wasmPackage}/tree-sitter-tsx.wasm`,
@@ -216,13 +237,13 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
    * Create a parser set to the appropriate language for the given file.
    * This is synchronous because all languages are pre-loaded during init().
    */
-  private getParser(filePath: string): TreeSitterParser | null {
+  private getParser(filePath: string, content = ""): TreeSitterParser | null {
     if (!this._initialized || !this._ParserClass) {
       throw new Error(
         "TreeSitterPlugin.init() must be called before use",
       );
     }
-    const langKey = this.languageKeyFromPath(filePath);
+    const langKey = this.languageKeyFromPath(filePath, content);
     if (!langKey) return null;
     const lang = this._languages.get(langKey);
     if (!lang) {
@@ -245,22 +266,57 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     return { functions: [], classes: [], imports: [], exports: [] };
   }
 
+  /**
+   * Parse `content`, then let the extractor swap in a re-parse of a
+   * position-preserving rewrite when the grammar is known to misread the
+   * source. Syntax errors in either parse remain explicit failures.
+   */
+  private parseSource(
+    parser: TreeSitterParser,
+    extractor: LanguageExtractor | null,
+    content: string,
+  ): ReturnType<TreeSitterParser["parse"]> {
+    const tree = parser.parse(content);
+    if (!tree || tree.rootNode.hasError || !extractor?.reparseSource) return tree;
+    const rewritten = extractor.reparseSource(tree.rootNode, content);
+    if (rewritten === null) return tree;
+    const originalLines = content.split(/\r\n|\r|\n/);
+    const rewrittenLines = rewritten.split(/\r\n|\r|\n/);
+    if (rewritten.length !== content.length || rewrittenLines.length !== originalLines.length
+      || rewrittenLines.some((line, index) => line.length !== originalLines[index].length)) {
+      tree.delete();
+      throw new Error("Grammar normalization must preserve source positions");
+    }
+    let reparsed: ReturnType<TreeSitterParser["parse"]>;
+    try {
+      reparsed = parser.parse(rewritten);
+    } finally {
+      tree.delete();
+    }
+    if (!reparsed) throw new Error("Grammar normalization produced no syntax tree");
+    if (reparsed.rootNode.hasError) {
+      reparsed.delete();
+      throw new SyntaxError("Grammar normalization produced syntax errors");
+    }
+    return reparsed;
+  }
+
   analyzeFile(
     filePath: string,
     content: string,
   ): StructuralAnalysis {
-    const parser = this.getParser(filePath);
+    const parser = this.getParser(filePath, content);
     if (!parser) {
       return { functions: [], classes: [], imports: [], exports: [] };
     }
 
-    const tree = parser.parse(this.contentForParser(filePath, content));
+    const langKey = this.languageKeyFromPath(filePath, content);
+    const extractor = langKey ? this.getExtractor(langKey) : null;
+
+    const tree = this.parseSource(parser, extractor, this.contentForParser(filePath, content));
     if (!tree) {
       return { functions: [], classes: [], imports: [], exports: [] };
     }
-
-    const langKey = this.languageKeyFromPath(filePath);
-    const extractor = langKey ? this.getExtractor(langKey) : null;
 
     let result: StructuralAnalysis;
     if (extractor) {
@@ -271,7 +327,7 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
 
     tree.delete();
 
-    return result;
+    return this.addVueScriptImports(filePath, content, result);
   }
 
   /**
@@ -292,22 +348,22 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
   } {
     let tree: ReturnType<TreeSitterParser["parse"]> = null;
     try {
-      const parser = this.getParser(filePath);
-      const langKey = this.languageKeyFromPath(filePath);
+      const parser = this.getParser(filePath, content);
+      const langKey = this.languageKeyFromPath(filePath, content);
       const extractor = langKey ? this.getExtractor(langKey) : null;
       if (!parser || !extractor) {
         return { status: "unsupported", structure: null, symbolEvidence: null };
       }
-      tree = parser.parse(this.contentForParser(filePath, content));
+      tree = this.parseSource(parser, extractor, this.contentForParser(filePath, content));
       if (!tree || tree.rootNode.hasError) {
         return { status: "failed", structure: null, symbolEvidence: null };
       }
-      const structure = extractor.extractStructure(tree.rootNode);
+      const structure = this.addVueScriptImports(filePath, content, extractor.extractStructure(tree.rootNode));
       return {
         status: "succeeded",
         language: langKey!,
         structure,
-        symbolEvidence: collectSymbolEvidence(tree.rootNode, structure, langKey!),
+        symbolEvidence: collectSymbolEvidence(tree.rootNode, structure, langKey === "vue" ? "typescript" : langKey!),
       };
     } catch {
       return { status: "failed", structure: null, symbolEvidence: null };
@@ -329,18 +385,18 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     filePath: string,
     content: string,
   ): { structure: StructuralAnalysis; callGraph: CallGraphEntry[] } {
-    const parser = this.getParser(filePath);
+    const parser = this.getParser(filePath, content);
     if (!parser) {
       return { structure: TreeSitterPlugin.emptyStructure(), callGraph: [] };
     }
 
-    const tree = parser.parse(this.contentForParser(filePath, content));
+    const langKey = this.languageKeyFromPath(filePath, content);
+    const extractor = langKey ? this.getExtractor(langKey) : null;
+
+    const tree = this.parseSource(parser, extractor, this.contentForParser(filePath, content));
     if (!tree) {
       return { structure: TreeSitterPlugin.emptyStructure(), callGraph: [] };
     }
-
-    const langKey = this.languageKeyFromPath(filePath);
-    const extractor = langKey ? this.getExtractor(langKey) : null;
 
     const structure = extractor
       ? extractor.extractStructure(tree.rootNode)
@@ -349,7 +405,7 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
 
     tree.delete();
 
-    return { structure, callGraph };
+    return { structure: this.addVueScriptImports(filePath, content, structure), callGraph };
   }
 
   resolveImports(
@@ -381,16 +437,17 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     filePath: string,
     content: string,
   ): CallGraphEntry[] {
-    const parser = this.getParser(filePath);
+    const parser = this.getParser(filePath, content);
     if (!parser) return [];
 
-    const tree = parser.parse(this.contentForParser(filePath, content));
+    const langKey = this.languageKeyFromPath(filePath, content);
+    const extractor = langKey ? this.getExtractor(langKey) : null;
+
+    const tree = this.parseSource(parser, extractor, this.contentForParser(filePath, content));
     if (!tree) {
       return [];
     }
 
-    const langKey = this.languageKeyFromPath(filePath);
-    const extractor = langKey ? this.getExtractor(langKey) : null;
     const result = extractor ? extractor.extractCallGraph(tree.rootNode) : [];
 
     tree.delete();

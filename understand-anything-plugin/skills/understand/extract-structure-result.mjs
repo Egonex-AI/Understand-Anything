@@ -96,7 +96,7 @@ const STRUCTURE_ENTRY_VALIDATORS = {
     isLineRange(entry.lineRange),
 };
 
-function isValidStructuralAnalysis(analysis) {
+export function isValidStructuralAnalysis(analysis) {
   if (!isPlainObject(analysis)) {
     return false;
   }
@@ -111,7 +111,7 @@ function isValidStructuralAnalysis(analysis) {
       ));
 }
 
-function isValidCallGraph(callGraph) {
+export function isValidCallGraph(callGraph) {
   return Array.isArray(callGraph) && callGraph.every(entry =>
     isPlainObject(entry) &&
     typeof entry.caller === 'string' &&
@@ -129,7 +129,7 @@ function mapCallGraph(callGraph) {
     : null;
 }
 
-export function analyzeFileWithOutcomes(registry, file, content) {
+export function analyzeFileWithOutcomes(registry, file, content, onFailure) {
   const wantsCallGraph =
     file.fileCategory === 'code' || file.fileCategory === 'script';
   const selectedPlugin = typeof registry.getPluginForFile === 'function'
@@ -154,7 +154,8 @@ export function analyzeFileWithOutcomes(registry, file, content) {
     let full;
     try {
       full = registry.analyzeFileFull(file.path, content);
-    } catch {
+    } catch (error) {
+      onFailure?.({ stage: 'structure', message: String(error.message ?? error) });
       return {
         analysis: null,
         callGraph: null,
@@ -168,6 +169,8 @@ export function analyzeFileWithOutcomes(registry, file, content) {
       : null;
     const hasValidCallGraph = wantsCallGraph && isValidCallGraph(full?.callGraph);
     const callGraph = hasValidCallGraph ? mapCallGraph(full.callGraph) : null;
+    if (analysis === null) onFailure?.({ stage: 'structure', message: 'Parser returned an invalid structural analysis' });
+    if (wantsCallGraph && !hasValidCallGraph) onFailure?.({ stage: 'call-graph', message: 'Parser returned an invalid call graph' });
 
     return {
       analysis,
@@ -191,8 +194,11 @@ export function analyzeFileWithOutcomes(registry, file, content) {
     if (isValidStructuralAnalysis(extractedAnalysis)) {
       analysis = extractedAnalysis;
       structureOutcome = 'succeeded';
+    } else {
+      onFailure?.({ stage: 'structure', message: 'Parser returned an invalid structural analysis' });
     }
-  } catch {
+  } catch (error) {
+    onFailure?.({ stage: 'structure', message: String(error.message ?? error) });
     analysis = null;
     structureOutcome = 'failed';
   }
@@ -203,8 +209,11 @@ export function analyzeFileWithOutcomes(registry, file, content) {
       if (isValidCallGraph(extractedCallGraph)) {
         callGraph = mapCallGraph(extractedCallGraph);
         callGraphOutcome = 'succeeded';
+      } else {
+        onFailure?.({ stage: 'call-graph', message: 'Parser returned an invalid call graph' });
       }
-    } catch {
+    } catch (error) {
+      onFailure?.({ stage: 'call-graph', message: String(error.message ?? error) });
       callGraph = null;
       callGraphOutcome = 'failed';
     }
