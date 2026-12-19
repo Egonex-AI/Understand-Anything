@@ -39,8 +39,11 @@ export interface FileFingerprint {
   hasStructuralAnalysis: boolean;
 }
 
+export const FINGERPRINT_ANALYSIS_POLICY = "raw-bytes-v2";
+
 export interface FingerprintStore {
   version: "1.0.0";
+  analysisPolicy?: typeof FINGERPRINT_ANALYSIS_POLICY;
   gitCommitHash: string;
   generatedAt: string;
   files: Record<string, FileFingerprint>;
@@ -50,12 +53,12 @@ export interface FingerprintBuildOptions {
   /**
    * Languages whose StructuralAnalysis fields are fully represented by
    * FileFingerprint. Other languages receive content-only fingerprints so a
-   * content change is classified conservatively instead of as cosmetic.
+   * content change is classified as structural when signatures are unavailable.
    */
   structuralFingerprintLanguages?: ReadonlySet<string>;
 }
 
-export type ChangeLevel = "NONE" | "COSMETIC" | "STRUCTURAL";
+export type ChangeLevel = "NONE" | "CONTENT" | "STRUCTURAL";
 
 export interface FileChangeResult {
   filePath: string;
@@ -68,7 +71,7 @@ export interface ChangeAnalysis {
   newFiles: string[];
   deletedFiles: string[];
   structurallyChangedFiles: string[];
-  cosmeticOnlyFiles: string[];
+  contentChangedFiles: string[];
   unchangedFiles: string[];
 }
 
@@ -77,18 +80,18 @@ export interface ChangeAnalysis {
 /**
  * Compute SHA-256 content hash for a file's content.
  */
-export function contentHash(content: string): string {
+export function contentHash(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
 /**
  * Extract a structural fingerprint from a file using its tree-sitter analysis.
- * The fingerprint captures only the elements that affect the knowledge graph
- * (function/class/import/export signatures), not implementation details.
+ * Signatures describe structural changes; the content hash also tracks changes
+ * to implementation, comments, and other inputs to semantic graph analysis.
  */
 export function extractFileFingerprint(
   filePath: string,
-  content: string,
+  content: string | Buffer,
   analysis: StructuralAnalysis,
 ): FileFingerprint {
   const hash = contentHash(content);
@@ -118,7 +121,7 @@ export function extractFileFingerprint(
 
   const exports = analysis.exports.map((e) => e.name);
 
-  const totalLines = content.split("\n").length;
+  const totalLines = content.toString().split("\n").length;
 
   return {
     filePath,
@@ -136,7 +139,7 @@ export function extractFileFingerprint(
  * Compare two file fingerprints and determine the change level.
  *
  * - NONE: content hash identical (file unchanged)
- * - COSMETIC: content differs but structural signatures match (internal logic only)
+ * - CONTENT: content differs but structural signatures match; reanalysis required
  * - STRUCTURAL: signature-level changes detected
  */
 export function compareFingerprints(
@@ -178,39 +181,50 @@ export function compareFingerprints(
   if (JSON.stringify(ownership(oldFp.functions)) !== JSON.stringify(ownership(newFp.functions))) {
     details.push("function ownership changed");
   }
-  const oldFuncNames = new Set(oldFp.functions.map((f) => f.name));
-  const newFuncNames = new Set(newFp.functions.map((f) => f.name));
+  // Functions are identified by (owner, name), not name alone: Go/Rust/C++
+  // methods on different receivers routinely share a name (`A::new` and
+  // `B::new`), and matching by name paired each one with the wrong
+  // counterpart. Same-key overloads are paired in declaration order.
+  const oldFuncs = groupFunctions(oldFp.functions);
+  const newFuncs = groupFunctions(newFp.functions);
 
-  for (const name of newFuncNames) {
-    if (!oldFuncNames.has(name)) {
-      details.push(`new function: ${name}`);
+  for (const [key, fns] of newFuncs) {
+    if (!oldFuncs.has(key)) {
+      details.push(`new function: ${functionLabel(fns[0])}`);
     }
   }
-  for (const name of oldFuncNames) {
-    if (!newFuncNames.has(name)) {
-      details.push(`removed function: ${name}`);
+  for (const [key, fns] of oldFuncs) {
+    if (!newFuncs.has(key)) {
+      details.push(`removed function: ${functionLabel(fns[0])}`);
     }
   }
 
   // Compare shared functions for signature changes
-  for (const newFn of newFp.functions) {
-    const oldFn = oldFp.functions.find((f) => f.name === newFn.name);
-    if (!oldFn) continue;
+  for (const [key, newGroup] of newFuncs) {
+    const oldGroup = oldFuncs.get(key);
+    if (!oldGroup) continue;
 
-    if (JSON.stringify(oldFn.params) !== JSON.stringify(newFn.params)) {
-      details.push(`params changed: ${newFn.name}`);
-    }
-    if (oldFn.returnType !== newFn.returnType) {
-      details.push(`return type changed: ${newFn.name}`);
-    }
-    if (oldFn.exported !== newFn.exported) {
-      details.push(`export status changed: ${newFn.name}`);
-    }
-    // Flag large line count changes (>50% growth or shrink)
-    if (oldFn.lineCount > 0) {
-      const ratio = newFn.lineCount / oldFn.lineCount;
-      if (ratio > 1.5 || ratio < 0.5) {
-        details.push(`significant size change: ${newFn.name} (${oldFn.lineCount} → ${newFn.lineCount} lines)`);
+    const pairs = Math.min(oldGroup.length, newGroup.length);
+    for (let i = 0; i < pairs; i++) {
+      const oldFn = oldGroup[i];
+      const newFn = newGroup[i];
+      const label = functionLabel(newFn);
+
+      if (JSON.stringify(oldFn.params) !== JSON.stringify(newFn.params)) {
+        details.push(`params changed: ${label}`);
+      }
+      if (oldFn.returnType !== newFn.returnType) {
+        details.push(`return type changed: ${label}`);
+      }
+      if (oldFn.exported !== newFn.exported) {
+        details.push(`export status changed: ${label}`);
+      }
+      // Flag large line count changes (>50% growth or shrink)
+      if (oldFn.lineCount > 0) {
+        const ratio = newFn.lineCount / oldFn.lineCount;
+        if (ratio > 1.5 || ratio < 0.5) {
+          details.push(`significant size change: ${label} (${oldFn.lineCount} → ${newFn.lineCount} lines)`);
+        }
       }
     }
   }
@@ -268,9 +282,27 @@ export function compareFingerprints(
   // Content changed but structure is identical
   return {
     filePath: newFp.filePath,
-    changeLevel: "COSMETIC",
-    details: ["internal logic changed (no structural impact)"],
+    changeLevel: "CONTENT",
+    details: ["content changed; semantic analysis required"],
   };
+}
+
+/** Group functions by (owner, name), preserving declaration order. */
+function groupFunctions(
+  functions: FunctionFingerprint[],
+): Map<string, FunctionFingerprint[]> {
+  const groups = new Map<string, FunctionFingerprint[]>();
+  for (const fn of functions) {
+    const key = JSON.stringify([fn.owner ?? null, fn.name]);
+    const group = groups.get(key);
+    if (group) group.push(fn);
+    else groups.set(key, [fn]);
+  }
+  return groups;
+}
+
+function functionLabel(fn: FunctionFingerprint): string {
+  return fn.owner ? `${fn.owner}.${fn.name}` : fn.name;
 }
 
 /**
@@ -291,22 +323,23 @@ export function buildFingerprintStore(
     const absolutePath = join(projectDir, filePath);
     if (!existsSync(absolutePath)) continue;
 
-    const content = readFileSync(absolutePath, "utf-8");
-    const analysis = registry.analyzeFile(filePath, content);
+    const bytes = readFileSync(absolutePath);
+    const content = bytes.toString();
     let fingerprintCoversAnalysis = true;
     if (options.structuralFingerprintLanguages !== undefined) {
       const language = registry.getLanguageForFile(filePath);
       fingerprintCoversAnalysis =
         language !== null && options.structuralFingerprintLanguages.has(language);
     }
+    const analysis = fingerprintCoversAnalysis ? registry.analyzeFile(filePath, content) : null;
 
     if (analysis && fingerprintCoversAnalysis) {
-      files[filePath] = extractFileFingerprint(filePath, content, analysis);
+      files[filePath] = extractFileFingerprint(filePath, bytes, analysis);
     } else {
       // No tree-sitter support: content hash only (conservative)
       files[filePath] = {
         filePath,
-        contentHash: contentHash(content),
+        contentHash: contentHash(bytes),
         functions: [],
         classes: [],
         imports: [],
@@ -319,6 +352,7 @@ export function buildFingerprintStore(
 
   return {
     version: "1.0.0",
+    analysisPolicy: FINGERPRINT_ANALYSIS_POLICY,
     gitCommitHash,
     generatedAt: new Date().toISOString(),
     files,
@@ -339,7 +373,7 @@ export function analyzeChanges(
   const newFiles: string[] = [];
   const deletedFiles: string[] = [];
   const structurallyChangedFiles: string[] = [];
-  const cosmeticOnlyFiles: string[] = [];
+  const contentChangedFiles: string[] = [];
   const unchangedFiles: string[] = [];
 
   for (const filePath of changedFiles) {
@@ -372,18 +406,19 @@ export function analyzeChanges(
     }
 
     // File exists in both — compare fingerprints
-    const content = readFileSync(absolutePath, "utf-8");
+    const bytes = readFileSync(absolutePath);
+    const content = bytes.toString();
     const analysis = registry.analyzeFile(filePath, content);
     const oldFp = existingStore.files[filePath];
 
     let newFp: FileFingerprint;
     if (analysis) {
-      newFp = extractFileFingerprint(filePath, content, analysis);
+      newFp = extractFileFingerprint(filePath, bytes, analysis);
     } else {
       // No tree-sitter support: content hash only
       newFp = {
         filePath,
-        contentHash: contentHash(content),
+        contentHash: contentHash(bytes),
         functions: [],
         classes: [],
         imports: [],
@@ -400,8 +435,8 @@ export function analyzeChanges(
       case "NONE":
         unchangedFiles.push(filePath);
         break;
-      case "COSMETIC":
-        cosmeticOnlyFiles.push(filePath);
+      case "CONTENT":
+        contentChangedFiles.push(filePath);
         break;
       case "STRUCTURAL":
         structurallyChangedFiles.push(filePath);
@@ -414,7 +449,7 @@ export function analyzeChanges(
     newFiles,
     deletedFiles,
     structurallyChangedFiles,
-    cosmeticOnlyFiles,
+    contentChangedFiles,
     unchangedFiles,
   };
 }

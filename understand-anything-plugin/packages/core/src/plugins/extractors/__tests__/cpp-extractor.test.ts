@@ -31,6 +31,48 @@ function parse(code: string) {
 describe("CppExtractor", () => {
   const extractor = new CppExtractor();
 
+  it("traverses combined linkage, template and conditional member wrappers", () => {
+    const { tree, parser, root } = parse(`#ifndef LIB_H
+#define LIB_H
+extern "C" {
+#include "other.h"
+void c_api() { helper(); }
+}
+template<class T> struct Box {
+#if ENABLED
+  template<class U> void first(U value) { consume(value); }
+#elif OTHER
+  void second();
+#else
+  void third() {}
+#endif
+};
+#endif`);
+    const result = extractor.extractStructure(root);
+    expect(result.classes.map(cls => cls.name)).toEqual(["Box"]);
+    expect(result.classes[0].methods).toEqual(["first", "second", "third"]);
+    expect(result.functions.map(fn => fn.name)).toEqual(["c_api", "first", "third"]);
+    expect(result.functions.find(fn => fn.name === "first")?.owner).toBe("Box");
+    expect(result.imports.map(entry => entry.source)).toEqual(["other.h"]);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("qualifies pointer, reference, template and nested method callers", () => {
+    const { tree, parser, root } = parse(`int *Alpha::get() { loadAlpha(); return nullptr; }
+int &Beta::get() { loadBeta(); return value; }
+template<class T> void Box<T>::run() { visit(); }
+void N::Worker::run() { work(); }`);
+    expect(extractor.extractCallGraph(root)).toEqual([
+      { caller: "Alpha::get", callee: "loadAlpha", lineNumber: 1 },
+      { caller: "Beta::get", callee: "loadBeta", lineNumber: 2 },
+      { caller: "Box<T>::run", callee: "visit", lineNumber: 3 },
+      { caller: "N::Worker::run", callee: "work", lineNumber: 4 },
+    ]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("distinguishes free functions from inline and out-of-class methods", () => {
     const { tree, parser, root } = parse(`struct A { void run() {} };
 void B::run() {}
@@ -531,6 +573,121 @@ void process() {
       tree.delete();
       parser.delete();
     });
+
+    it("qualifies out-of-class method callers with their class (issue #732)", () => {
+      const { tree, parser, root } = parse(`
+void first() {}
+void second() {}
+
+void Alpha::run() {
+    first();
+}
+
+void Beta::run() {
+    second();
+}
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result.filter((e) => e.caller === "Alpha::run").map((e) => e.callee)).toEqual(["first"]);
+      expect(result.filter((e) => e.caller === "Beta::run").map((e) => e.callee)).toEqual(["second"]);
+      expect(result.some((e) => e.caller === "run")).toBe(false);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("qualifies inline class method callers with their class", () => {
+      const { tree, parser, root } = parse(`
+struct Store {
+    void refresh() {
+        helper();
+    }
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "Store::refresh", callee: "helper", lineNumber: 4 });
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("does not inherit the enclosing class for methods of an unnamed nested struct", () => {
+      const { tree, parser, root } = parse(`
+struct Outer {
+    struct {
+        void refresh() {
+            helper();
+        }
+    } inner;
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "refresh", callee: "helper", lineNumber: 5 });
+      expect(result.some((e) => e.caller === "Outer::refresh")).toBe(false);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("still qualifies methods of a named nested class with their class", () => {
+      const { tree, parser, root } = parse(`
+struct Outer {
+    struct Inner {
+        void refresh() {
+            helper();
+        }
+    };
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "Inner::refresh", callee: "helper", lineNumber: 5 });
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("tracks named and unnamed nested unions without inheriting the outer owner", () => {
+      const { tree, parser, root } = parse(`void helper();
+struct Outer {
+    union Inner {
+        void refresh() { helper(); }
+    };
+    union {
+        void prune() { helper(); }
+    } nested;
+    void keep() { helper(); }
+};
+`);
+      expect(extractor.extractCallGraph(root)).toEqual([
+        { caller: "Inner::refresh", callee: "helper", lineNumber: 4 },
+        { caller: "prune", callee: "helper", lineNumber: 7 },
+        { caller: "Outer::keep", callee: "helper", lineNumber: 9 },
+      ]);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("does not qualify inline friend functions with the enclosing class", () => {
+      const { tree, parser, root } = parse(`
+struct Store {
+    friend void refresh(Store) {
+        helper();
+    }
+};
+`);
+      const result = extractor.extractCallGraph(root);
+
+      expect(result).toContainEqual({ caller: "refresh", callee: "helper", lineNumber: 4 });
+      expect(result.some((e) => e.caller === "Store::refresh")).toBe(false);
+
+      tree.delete();
+      parser.delete();
+    });
   });
 
   // ---- Comprehensive C++ test ----
@@ -597,6 +754,205 @@ namespace utils {
 
       tree.delete();
       parser.delete();
+    });
+  });
+
+  describe("extractStructure - declarations without a body", () => {
+    const names = (code: string) => {
+      const { tree, parser, root } = parse(code);
+      const result = extractor.extractStructure(root);
+      tree.delete();
+      parser.delete();
+      return result;
+    };
+
+    it("extracts prototypes with params, return type and line", () => {
+      const { functions, exports } = names(`
+int add(int a, int b);
+void noop(void);
+`);
+      expect(functions.map(f => [f.name, f.owner, f.lineRange, f.returnType])).toEqual([
+        ["add", "", [2, 2], "int"],
+        ["noop", "", [3, 3], "void"],
+      ]);
+      expect(functions[0].params).toEqual(["a", "b"]);
+      expect(exports.map(e => e.name)).toEqual(["add", "noop"]);
+    });
+
+    it("unwraps pointer and reference return types", () => {
+      const { functions } = names(`char *dup(const char *s);
+char **split(char *s);
+int &ref(void);
+`);
+      expect(functions.map(f => f.name)).toEqual(["dup", "split", "ref"]);
+    });
+
+    it("extracts every declarator of a single declaration", () => {
+      const { functions } = names("int first(void), second(void);\n");
+      expect(functions.map(f => f.name)).toEqual(["first", "second"]);
+    });
+
+    it("does not treat variables or function pointers as functions", () => {
+      const { functions } = names(`int count;
+int *ptr;
+int (*callback)(int);
+`);
+      expect(functions).toEqual([]);
+    });
+
+    it("does not export static prototypes", () => {
+      const { functions, exports } = names("static int hidden(void);\n");
+      expect(functions.map(f => f.name)).toEqual(["hidden"]);
+      expect(exports).toEqual([]);
+    });
+
+    it("prefers the definition when a prototype is in the same file", () => {
+      const { functions, exports } = names(`int helper(void);
+int main(void) { return helper(); }
+int helper(void) {
+  return 1;
+}
+`);
+      expect(functions.map(f => [f.name, f.lineRange])).toEqual([
+        ["main", [2, 2]],
+        ["helper", [3, 5]],
+      ]);
+      expect(exports.map(e => e.name)).toEqual(["main", "helper"]);
+    });
+
+    it("preserves different signatures across conditional branches", () => {
+      const { functions } = names(`#ifdef A
+int shared(int a);
+#else
+int shared(long a);
+#endif
+`);
+      expect(functions.map(f => f.name)).toEqual(["shared", "shared"]);
+    });
+
+    it("deduplicates matching signatures without dropping overloads or other namespaces", () => {
+      const { functions } = names(`int run(int value);
+int run(double value);
+int run(int input) { return input; }
+namespace Other { int run(int value); }
+int run(double renamed);
+int run(int *value);
+`);
+      expect(functions.map(fn => fn.lineRange)).toEqual([[3, 3], [2, 2], [4, 4], [6, 6]]);
+    });
+
+    it("retains a free prototype beside an inline method with the same signature", () => {
+      const { functions } = names('struct Worker { int run(int value) { return value; } };\nint run(int value);');
+      expect(functions.map(fn => [fn.name, fn.owner])).toEqual([["run", "Worker"], ["run", ""]]);
+    });
+
+    it("reads declarations inside include guards and extern C blocks", () => {
+      const { functions, classes, imports } = names(`#ifndef API_H
+#define API_H
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct Point { int x; };
+int plain(void);
+extern int ext_fn(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#if defined(X)
+int in_if(void);
+#elif defined(Y)
+int in_elif(void);
+#else
+int in_else(void);
+#endif
+
+#endif
+`);
+      expect(functions.map(f => f.name).sort()).toEqual(
+        ["ext_fn", "in_elif", "in_else", "in_if", "plain"],
+      );
+      expect(classes.map(c => c.name)).toEqual(["Point"]);
+      expect(imports.map(i => i.source)).toEqual(["stddef.h"]);
+    });
+
+    it("reads a single-line extern C declaration", () => {
+      const { functions } = names('extern "C" int c_api(void);\n');
+      expect(functions.map(f => f.name)).toEqual(["c_api"]);
+    });
+
+    it("extracts export-macro decorated prototypes", () => {
+      const { functions } = names("API_EXPORT int decorated(int a);\n");
+      expect(functions.map(f => f.name)).toEqual(["decorated"]);
+    });
+  });
+
+  describe("definitions returning pointers or references", () => {
+    const analyze = (code: string) => {
+      const { tree, parser, root } = parse(code);
+      const structure = extractor.extractStructure(root);
+      const calls = extractor.extractCallGraph(root);
+      tree.delete();
+      parser.delete();
+      return { ...structure, calls };
+    };
+
+    it("extracts free functions with params and return type", () => {
+      const { functions, exports } = analyze(`char *dup(const char *s) { return 0; }
+char **split(char *s) {
+  return 0;
+}
+int &ref(void) { static int x; return x; }
+`);
+      expect(functions.map(f => [f.name, f.owner, f.lineRange])).toEqual([
+        ["dup", "", [1, 1]],
+        ["split", "", [2, 4]],
+        ["ref", "", [5, 5]],
+      ]);
+      expect(functions[0].params).toEqual(["s"]);
+      expect(functions[0].returnType).toBe("char");
+      expect(exports.map(e => e.name)).toEqual(["dup", "split", "ref"]);
+    });
+
+    it("attributes calls to the enclosing function", () => {
+      const { calls } = analyze(`char *outer(void) {
+  return inner();
+}
+`);
+      expect(calls.map(c => [c.caller, c.callee])).toEqual([["outer", "inner"]]);
+    });
+
+    it("extracts inline and out-of-class methods", () => {
+      const { functions, classes } = analyze(`class Server {
+public:
+  char *name() { return 0; }
+};
+char *Server::path() { return 0; }
+`);
+      expect(functions.map(f => [f.name, f.owner])).toEqual([
+        ["name", "Server"],
+        ["path", "Server"],
+      ]);
+      expect(classes[0].methods).toEqual(["name", "path"]);
+    });
+
+    it("keeps the definition over its prototype", () => {
+      const { functions } = analyze(`char *dup(const char *s);
+char *dup(const char *s) {
+  return 0;
+}
+`);
+      expect(functions.map(f => [f.name, f.lineRange])).toEqual([["dup", [2, 4]]]);
+    });
+
+    it("does not export static definitions", () => {
+      const { functions, exports } = analyze("static char *hidden(void) { return 0; }\n");
+      expect(functions.map(f => f.name)).toEqual(["hidden"]);
+      expect(exports).toEqual([]);
     });
   });
 
@@ -701,6 +1057,137 @@ int main() {
       const calls = extractor.extractCallGraph(root);
       expect(calls.some((e) => e.caller === "factorial" && e.callee === "factorial")).toBe(true);
       expect(calls.some((e) => e.caller === "main" && e.callee === "factorial")).toBe(true);
+
+      tree.delete();
+      parser.delete();
+    });
+  });
+
+  // ---- Include guards & templates ----
+  //
+  // Regression: real C/C++ headers wrap their contents in an `#ifndef … #endif`
+  // include guard (a `preproc_ifdef` node) and frequently declare templated
+  // classes/functions (`template_declaration` nodes). Neither was traversed, so
+  // guard-wrapped and/or templated declarations were silently dropped — leaving
+  // most header files with zero extracted symbols.
+
+  describe("extractStructure - include guards and templates", () => {
+    it("extracts declarations wrapped in an #ifndef include guard", () => {
+      const { tree, parser, root } = parse(`
+#ifndef FOO_H
+#define FOO_H
+class Foo {
+public:
+    void bar();
+};
+void freeFn() {}
+#endif
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.classes.map((c) => c.name)).toContain("Foo");
+      expect(result.classes[0].methods).toContain("bar");
+      expect(result.functions.map((f) => f.name)).toContain("freeFn");
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("extracts a top-level templated class", () => {
+      const { tree, parser, root } = parse(`
+template <typename T>
+class Vec {
+public:
+    void push(T item);
+    T pop();
+};
+`);
+      const result = extractor.extractStructure(root);
+
+      const vec = result.classes.find((c) => c.name === "Vec");
+      expect(vec).toBeDefined();
+      expect(vec!.methods).toContain("push");
+      expect(vec!.methods).toContain("pop");
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("extracts a templated class nested in a namespace", () => {
+      const { tree, parser, root } = parse(`
+namespace util {
+template <class T>
+class Queue {
+public:
+    void enqueue(T item);
+    T dequeue();
+};
+}
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.classes.map((c) => c.name)).toContain("Queue");
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("extracts a templated member method (definition inside a class)", () => {
+      const { tree, parser, root } = parse(`
+class Logger {
+public:
+    void plain();
+    template <typename T>
+    void log(T msg) {}
+};
+`);
+      const result = extractor.extractStructure(root);
+
+      // The templated method must appear in both the class method list and
+      // the flat functions list (with a body it is a function_definition).
+      expect(result.classes[0].methods).toContain("log");
+      expect(result.functions.map((f) => f.name)).toContain("log");
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("extracts a top-level templated free function", () => {
+      const { tree, parser, root } = parse(`
+template <typename T>
+T identity(T x) {
+    return x;
+}
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.functions.map((f) => f.name)).toContain("identity");
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("combines include guard + namespace + templates (real-header shape)", () => {
+      const { tree, parser, root } = parse(`
+#ifndef QUEUE_H
+#define QUEUE_H
+namespace util {
+template <class T>
+class Queue {
+public:
+    void enqueue(T item);
+    template <typename U>
+    void emplace(U&& u) {}
+};
+}
+#endif
+`);
+      const result = extractor.extractStructure(root);
+
+      const q = result.classes.find((c) => c.name === "Queue");
+      expect(q).toBeDefined();
+      expect(q!.methods).toContain("enqueue");
+      expect(q!.methods).toContain("emplace");
 
       tree.delete();
       parser.delete();
