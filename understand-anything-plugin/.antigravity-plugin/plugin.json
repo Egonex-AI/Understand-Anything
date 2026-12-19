@@ -1,0 +1,17 @@
+{
+  "name": "understand-anything",
+  "displayName": "Understand Anything",
+  "version": "2.10.3",
+  "description": "AI-powered codebase understanding — analyze, visualize, and explain any project",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Analyze this codebase with /understand and build its knowledge graph",
+    "Explain how this project is structured using /understand-chat",
+    "Open the interactive knowledge graph with /understand-dashboard"
+  ],
+  "author": {
+    "name": "Egonex"
+  },
+  "homepage": "https://github.com/KnowifyLab/Understand-Anything",
+  "repository": "https://github.com/KnowifyLab/Understand-Anything"
+}
