@@ -9,6 +9,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./graph-index": {
+      "types": "./dist/graph-index.d.ts",
+      "default": "./dist/graph-index.js"
+    },
     "./search": {
       "types": "./dist/search.d.ts",
       "default": "./dist/search.js"
@@ -41,12 +45,16 @@
     "vitest": "^3.1.0"
   },
   "dependencies": {
+    "@tree-sitter-grammars/tree-sitter-hcl": "1.2.0",
     "@tree-sitter-grammars/tree-sitter-kotlin": "1.1.0",
     "@understand-anything/tree-sitter-dart-wasm": "workspace:*",
     "@understand-anything/tree-sitter-swift-wasm": "workspace:*",
-    "fuse.js": "^7.1.0",
+    "graphql": "^16.12.0",
     "ignore": "^7.0.5",
     "jsonc-parser": "^3.3.1",
+    "minisearch": "^7.2.0",
+    "minimatch": "^11.0.19",
+    "tree-sitter-bash": "^0.25.1",
     "tree-sitter-c-sharp": "^0.23.1",
     "tree-sitter-cpp": "^0.23.4",
     "tree-sitter-go": "^0.25.0",
@@ -58,6 +66,7 @@
     "tree-sitter-rust": "^0.24.0",
     "tree-sitter-scala": "^0.24.0",
     "tree-sitter-typescript": "^0.23.2",
+    "tree-sitter-wasm": "1.1.1",
     "web-tree-sitter": "^0.26.6",
     "yaml": "^2.8.3",
     "zod": "^4.3.6"

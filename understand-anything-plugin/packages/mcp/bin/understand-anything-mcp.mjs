@@ -5,7 +5,7 @@
  *
  * Tools:
  *   understand_status     — graph presence, metadata, counts, freshness
- *   understand_search     — fuzzy search + 1-hop graph context (markdown)
+ *   understand_search     — BM25+ search + ranked graph context (markdown)
  *   understand_explain    — deep-dive on a file or file:function (markdown)
  *   understand_diff       — impact analysis of current git changes (markdown)
  *   understand_onboard    — full onboarding guide (markdown)
@@ -21,7 +21,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
-  loadGraph,
   loadConfig,
   resolveUaDir,
   getGraphFreshnessBatch,
@@ -29,14 +28,19 @@ import {
 import {
   buildChatContext,
   formatContextForPrompt,
+  getChatFreshness,
   buildDiffContext,
   formatDiffAnalysis,
   buildExplainContext,
   formatExplainPrompt,
   buildOnboardingGuide,
+  graphSource,
 } from "@understand-anything/skill";
 import { changedFiles } from "../lib/changed-files.mjs";
 import { analysisSummary, analysisWarning } from "../lib/analysis-status.mjs";
+import { GraphCache } from "../lib/graph-cache.mjs";
+
+const graphCache = new GraphCache();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const VIEWER_BIN = path.resolve(__dirname, "../../viewer/bin/viewer.mjs");
@@ -75,10 +79,11 @@ function errorResult(message) {
  * Load the project's knowledge graph or return an MCP error result for the
  * caller to pass through.
  */
-function requireGraph(root) {
-  let graph;
+function requireGraph(root, selection = "structural") {
+  const source = graphSource(selection);
+  let index;
   try {
-    graph = loadGraph(root);
+    index = graphCache.get(root, selection);
   } catch (err) {
     return {
       error: errorResult(
@@ -86,16 +91,16 @@ function requireGraph(root) {
       ),
     };
   }
-  if (!graph) {
+  if (!index) {
     return {
       error: errorResult(
-        `No knowledge graph found at ${path.join(resolveUaDir(root), "knowledge-graph.json")}.\n` +
-          "Run Understand Anything's /understand analysis on this project first, " +
+        `No knowledge graph found at ${path.join(resolveUaDir(root), source.filename)}.\n` +
+          `Run Understand Anything's ${source.command} analysis on this project first, ` +
           "then call this tool again.",
       ),
     };
   }
-  return { graph };
+  return { graph: index.graph, graphIndex: index };
 }
 
 async function freshnessSummary(root, graph) {
@@ -129,14 +134,14 @@ async function freshnessSummary(root, graph) {
   }
 }
 
-async function stalenessWarning(root, graph) {
+async function stalenessWarning(root, graph, selection = "structural") {
   const summary = await freshnessSummary(root, graph);
   const completeness = analysisWarning(graph);
   if (summary === "fresh") return completeness;
   return (
     completeness + `> **Graph freshness: ${summary}.** ` +
     "Graph-derived context may omit recent changes. " +
-    "Re-run /understand to refresh.\n\n"
+    `Re-run ${graphSource(selection).command} to refresh.\n\n`
   );
 }
 
@@ -238,6 +243,9 @@ const server = new McpServer(
       "1. understand_status — check a graph exists and whether it is fresh.",
       "2. understand_search / understand_explain / understand_diff /",
       "   understand_onboard — pull focused context for the task at hand.",
+      "Use graph='domain' for business domains, flows, and steps; graph='structural'",
+      "selects code, wiki, or Figma content in knowledge-graph.json. Query both",
+      "selections when a question spans code and business behavior.",
       "3. understand_dashboard — when the user wants the visual graph UI.",
       "If no graph exists, tell the user to run Understand Anything's",
       "/understand analysis first.",
@@ -252,6 +260,9 @@ const projectPathParam = z
     "Project directory. Defaults to DEVIN_PROJECT_DIR or the server's working directory.",
   );
 
+const graphParam = z.enum(["structural", "domain"]).optional()
+  .describe("Graph to query: structural (default; includes knowledge/wiki and Figma design graphs) or domain (business flows in domain-graph.json).");
+
 server.registerTool(
   "understand_status",
   {
@@ -260,13 +271,13 @@ server.registerTool(
       "Check whether a knowledge graph exists for a project, show its metadata " +
       "(name, description, languages, frameworks, analyzed commit), node/edge counts, " +
       "and whether it is stale relative to the current git state.",
-    inputSchema: { projectPath: projectPathParam },
+    inputSchema: { projectPath: projectPathParam, graph: graphParam },
     annotations: { readOnlyHint: true },
   },
-  async ({ projectPath }) => {
+  async ({ projectPath, graph: selection }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root);
+      const { graph, error } = requireGraph(root, selection);
       if (error) return error;
 
       const config = loadConfig(root);
@@ -281,7 +292,7 @@ server.registerTool(
           `# Understand Anything status: ${graph.project.name}`,
           "",
           `- **Project root:** ${root}`,
-          `- **Graph:** ${path.join(resolveUaDir(root), "knowledge-graph.json")}`,
+          `- **Graph:** ${path.join(resolveUaDir(root), graphSource(selection).filename)}`,
           `- **Description:** ${graph.project.description}`,
           `- **Languages:** ${graph.project.languages.join(", ") || "—"}`,
           `- **Frameworks:** ${graph.project.frameworks.join(", ") || "—"}`,
@@ -305,10 +316,11 @@ server.registerTool(
     title: "Understand Anything: search",
     description:
       "Search the project's knowledge graph for components relevant to a query " +
-      "(names, summaries, tags), expanded to 1-hop neighbours with layers and " +
-      "relationships. Returns markdown context for answering codebase questions.",
+      "using BM25+ over names, paths and semantic metadata, with ranked 1-hop " +
+      "supporting nodes and fresh source snippets. Returns token-bounded markdown context.",
     inputSchema: {
       projectPath: projectPathParam,
+      graph: graphParam,
       query: z
         .string()
         .min(1)
@@ -320,18 +332,23 @@ server.registerTool(
         .max(50)
         .optional()
         .describe("Max seed nodes to match before 1-hop expansion (default 15)."),
+      maxTokens: z.number().int().min(500).max(20000).optional()
+        .describe("Estimated token budget for graph context (default 3500)."),
     },
     annotations: { readOnlyHint: true },
   },
-  async ({ projectPath, query, limit }) => {
+  async ({ projectPath, graph: selection, query, limit, maxTokens }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root);
-      if (error) return error;
-
-      const context = buildChatContext(graph, query, limit);
-      const warning = await stalenessWarning(root, graph);
-      return textResult(warning + formatContextForPrompt(context));
+      const source = graphSource(selection);
+      const cached = graphCache.get(root, selection);
+      if (!cached) return errorResult(`No knowledge graph found at ${path.join(resolveUaDir(root), source.filename)}. Run ${source.command} first.`);
+      const { graph, searchEngine } = cached;
+      const { warning, excludeFiles } = await getChatFreshness(root, graph, source.command);
+      const context = buildChatContext(graph, query, {
+        maxSeedNodes: limit, maxTokens, projectRoot: root, excludeFiles, searchEngine, graphIndex: cached,
+      });
+      return textResult(analysisWarning(graph) + warning + formatContextForPrompt(context));
     } catch (err) {
       return errorResult(err.message);
     }
@@ -343,26 +360,27 @@ server.registerTool(
   {
     title: "Understand Anything: explain",
     description:
-      "Deep-dive on one component: a file path ('src/auth.ts') or a specific " +
+      "Deep-dive on one component: an exact node ID, a unique name, a file path ('src/auth.ts') or a specific " +
       "function ('src/auth.ts:login'). Returns its summary, complexity, layer, " +
-      "children, connections, and relationships from the knowledge graph.",
+      "children, connections, and relationships from the knowledge graph. Unresolved queries return BM25+ ranked candidates.",
     inputSchema: {
       projectPath: projectPathParam,
+      graph: graphParam,
       path: z
         .string()
         .min(1)
-        .describe("Project-relative file path, optionally suffixed with :functionName."),
+        .describe("Node ID, unique name, project-relative file path, file:functionName, or search terms to discover candidates."),
     },
     annotations: { readOnlyHint: true },
   },
-  async ({ projectPath, path: target }) => {
+  async ({ projectPath, graph: selection, path: target }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root);
+      const { graph, graphIndex, error } = requireGraph(root, selection);
       if (error) return error;
 
-      const context = buildExplainContext(graph, target);
-      const warning = await stalenessWarning(root, graph);
+      const context = buildExplainContext(graph, target, graphIndex);
+      const warning = await stalenessWarning(root, graph, selection);
       return textResult(warning + formatExplainPrompt(context));
     } catch (err) {
       return errorResult(err.message);
@@ -381,6 +399,7 @@ server.registerTool(
       "for the index only, or base='<ref>' to diff a ref against HEAD.",
     inputSchema: {
       projectPath: projectPathParam,
+      graph: graphParam,
       staged: z
         .boolean()
         .optional()
@@ -392,10 +411,10 @@ server.registerTool(
     },
     annotations: { readOnlyHint: true },
   },
-  async ({ projectPath, staged, base }) => {
+  async ({ projectPath, graph: selection, staged, base }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root);
+      const { graph, graphIndex, error } = requireGraph(root, selection);
       if (error) return error;
 
       let files;
@@ -415,8 +434,8 @@ server.registerTool(
         return textResult(analysisWarning(graph) + `No changed files found ${scope} for this project.`);
       }
 
-      const context = buildDiffContext(graph, files);
-      const warning = await stalenessWarning(root, graph);
+      const context = buildDiffContext(graph, files, graphIndex);
+      const warning = await stalenessWarning(root, graph, selection);
       return textResult(warning + formatDiffAnalysis(context));
     } catch (err) {
       return errorResult(err.message);
@@ -432,16 +451,16 @@ server.registerTool(
       "Generate a standalone markdown onboarding guide from the knowledge graph: " +
       "project overview, architectural layers, key concepts, guided tour, file map, " +
       "and complexity hotspots.",
-    inputSchema: { projectPath: projectPathParam },
+    inputSchema: { projectPath: projectPathParam, graph: graphParam },
     annotations: { readOnlyHint: true },
   },
-  async ({ projectPath }) => {
+  async ({ projectPath, graph: selection }) => {
     try {
       const root = resolveProjectRoot(projectPath);
-      const { graph, error } = requireGraph(root);
+      const { graph, error } = requireGraph(root, selection);
       if (error) return error;
 
-      const warning = await stalenessWarning(root, graph);
+      const warning = await stalenessWarning(root, graph, selection);
       return textResult(warning + buildOnboardingGuide(graph));
     } catch (err) {
       return errorResult(err.message);

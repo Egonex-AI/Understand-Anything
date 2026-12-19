@@ -30,6 +30,8 @@ Use natural, native-level phrasing. Keep technical terms in English when no stan
 
 Execute the pre-built structural extraction script bundled with the Understand-Anything plugin. This script uses tree-sitter for code files and specialized parsers for non-code files, providing deterministic, high-quality structural extraction without writing any ad-hoc scripts.
 
+When the dispatch includes `Prepared structure`, use that file as `$STRUCTURE_PATH` and continue at Step 3. The orchestrator has already extracted the selected batch with reusable workers. For standalone dispatches, execute Steps 1–2 and set `$STRUCTURE_PATH` to the output file.
+
 ### Step 1 — Prepare the input JSON
 
 Create the input file with the batch data. **IMPORTANT:** Use the batch index in ALL temp file paths to avoid collisions when multiple file-analyzer agents run concurrently. First resolve the project's data directory once (the legacy `.understand-anything/` when it already exists, otherwise the new `.ua/`) and reuse `$UA_DIR` for every path below: `UA_DIR="$PROJECT_ROOT/$([ -d "$PROJECT_ROOT/.understand-anything" ] && echo .understand-anything || echo .ua)"`.
@@ -81,7 +83,7 @@ After the script returns, verify the output file exists and is non-empty (e.g. `
 
 ### Step 3 — Read the extraction results
 
-Read `$UA_DIR/tmp/ua-file-extract-results-<batchIndex>.json`. The output format is:
+Read `$STRUCTURE_PATH`. The output format is:
 
 ```json
 {
@@ -147,7 +149,7 @@ Treat these the same as tree-sitter-derived functions for node creation (Step 2 
 
 ## Phase 2 -- Semantic Analysis
 
-After the script completes, read `$UA_DIR/tmp/ua-file-extract-results-<batchIndex>.json`. Use these structured results as the foundation for your analysis. Do NOT re-read the source files unless the script skipped a file or you need to understand a specific pattern that the script could not capture.
+Read `$STRUCTURE_PATH` as the foundation for semantic analysis. Inspect current source when a file lacks structural extraction or its purpose requires implementation details.
 
 For each file in the script's `results` array, produce `GraphNode` and `GraphEdge` objects by combining the script's structural data with your expert judgment.
 
@@ -263,9 +265,8 @@ Using the script's structural data and file categories, create edges:
 
 | Edge Type | When to Create | Weight | Direction |
 |---|---|---|---|
-| `contains` | File contains a function or class node you created (use for ALL function/class nodes) | `1.0` | `forward` |
-| `imports` | File imports from another project file (use `batchImportData[filePath]` from input JSON — external imports already filtered out) | `0.7` | `forward` |
-| `calls` | A function in this file calls a function in another file (infer from imports + function names when confident) | `0.8` | `forward` |
+| `contains` | Source-inspected class/method or non-code containment; the materializer supplies extracted file/function/class containment | `1.0` | `forward` |
+| `calls` | Use the structural `callGraph` entries (`caller`, `callee`, `lineNumber`) to identify calls. Resolve each callee against source and project imports or neighbors before connecting the corresponding function nodes; use file nodes when function endpoints are unavailable. Emit only resolved project relationships. | `0.8` | `forward` |
 | `inherits` | A class extends another class in the project | `0.9` | `forward` |
 | `implements` | A class implements an interface in the project | `0.9` | `forward` |
 | `exports` | File exports a function or class node you created (only for exported items — use IN ADDITION to `contains`, not instead of it) | `0.8` | `forward` |
@@ -290,17 +291,7 @@ Using the script's structural data and file categories, create edges:
 | `related` | Non-code file is topically related to another file without a specific structural relationship | `0.5` | `forward` |
 | `depends_on` | Non-code file depends on another file (e.g., docker-compose depends on Dockerfile, CI workflow depends on Makefile targets) | `0.6` | `forward` |
 
-**Import edge creation rule for code files (1:1 emission, NO aggregation):**
-
-For every code file in this batch:
-
-1. Read its `batchImportData[filePath]` array (provided in the input JSON).
-2. For EACH path in that array, emit ONE `imports` edge object: `{ "source": "file:<filePath>", "target": "file:<resolvedPath>", "type": "imports", "direction": "forward", "weight": 0.7 }`.
-3. The output edge count for this file MUST equal `batchImportData[filePath].length`. Not 90% of it. Not "the meaningful ones". All of them.
-
-The `batchImportData` values contain only resolved project-internal paths — external packages have already been filtered out, so every path is safe to emit. Do NOT attempt to re-resolve imports from source. Do NOT skip imports because the target lives in another batch (cross-batch references are explicitly allowed for `imports` edges, since the project-scanner already verified the path exists).
-
-**Self-check before writing the batch JSON:** sum `batchImportData[file].length` across every code file in your batch. The number of `imports` edges in your output MUST equal that sum. If it doesn't, you dropped some during enumeration — go back and add them. (A deterministic post-processing pass in `merge-batch-graphs.py` will recover anything you still miss, but it is your job to get this right at emission time so the recovery report stays empty.)
+**Resolved imports:** Use `batchImportData` to understand dependencies. The merge helper creates all resolved project-internal `imports` edges directly from `scan-result.json#importMap`, including cross-batch relationships. Leave these edges out of the semantic output. The materializer supplies file containment for selected extracted functions and classes; provide explicit class containment for source-inspected methods.
 
 **Non-code edge creation guidance:**
 - **Config files:** Look at the config file's purpose. `tsconfig.json` configures all `.ts` files; `package.json` configures the build. Create `configures` edges to the most relevant entry points or directories.
@@ -341,9 +332,27 @@ Every completed file requires exactly one canonical whole-file node with ID `<ty
 
 > **WARNING:** Node IDs MUST use the exact prefix formats shown above. Do NOT prefix IDs with the project name (e.g., `my-project:file:src/foo.ts` is WRONG). Do NOT use bare file paths without a type prefix (e.g., `src/foo.ts` is WRONG). Invalid IDs will be auto-corrected during assembly, which may cause unexpected edge rewiring.
 
-## Output Format
+## Semantic annotations and materialization
 
-Produce a single, valid JSON block. Before writing, verify that all arrays and objects are properly closed, all strings are quoted, and no trailing commas exist — malformed JSON breaks the entire pipeline.
+Write `$UA_DIR/intermediate/semantic-<batchIndex>.json` with `nodes` and `edges` arrays. For a whole-file node or an unambiguous function/class in `$STRUCTURE_PATH`, supply only `id`, `summary`, `tags`, `complexity`, and optional `languageNotes`. Choose the whole-file ID prefix from the category mapping above, including the appropriate infrastructure or data subtype. Select symbols using the significance and incremental preservation rules above. The materializer restores `type`, `name`, `filePath`, `lineRange`, and deterministic containment from current structural evidence.
+
+For declarations found through direct source inspection, including methods, ambiguous declaration names and non-code child nodes, supply a complete GraphNode with verified structural fields. Files in `filesSkipped` require complete source-inspected nodes. Failed files must have no nodes. Include semantic relationships in `edges`; every successfully analyzed or source-inspected file still needs a whole-file annotation.
+
+If semantic analysis fails for a readable file, record it in the annotation document's optional `failures` array as `{"stage":"file-analysis","filePath":"<selected path>","message":"<actual failure reason>"}` and omit its nodes and incident edges. The helper preserves extraction failures and semantic failures in its completion result. Report these records to the orchestrator for the bounded retry and partial-completion protocol.
+
+```bash
+node "<SKILL_DIR>/materialize-batch.mjs" "$PROJECT_ROOT" "$STRUCTURE_PATH" \
+  "$UA_DIR/intermediate/semantic-<batchIndex>.json" \
+  "$UA_DIR/intermediate/batch-<batchIndex>.json"
+```
+
+The helper checks source fingerprints and prepared-run identity, validates nodes and edges, writes complete batch parts, and prints `{partCount, parts, failures}`. Use that part count for the full-analysis completion command; it is zero when every file failed and no output is produced. A non-zero helper exit stops batch completion. Nonempty failure records require the partial-completion protocol. The helper performs output splitting; do not transcribe its complete output through the model.
+
+On a retry, the helper stages all new parts, archives this batch's previous outputs and completion receipt under a hidden replacement directory, and installs the current output set. Run the completion command again after each successful materialization. Other batches retain their outputs and receipts.
+
+## Materialized Output Format
+
+The helper produces complete GraphFragment files in this format:
 
 ```json
 {
@@ -398,13 +407,6 @@ Produce a single, valid JSON block. Before writing, verify that all arrays and o
     }
   ],
   "edges": [
-    {
-      "source": "file:src/index.ts",
-      "target": "file:src/utils.ts",
-      "type": "imports",
-      "direction": "forward",
-      "weight": 0.7
-    },
     {
       "source": "file:src/utils.ts",
       "target": "function:src/utils.ts:formatDate",
@@ -469,8 +471,8 @@ Use these hints for common edge patterns:
 | Component/hook calls a custom hook (`useX`) | `depends_on` from consumer to hook file |
 | Context provider wraps components | `exports` from provider to context definition |
 | Component calls `useContext` or custom context hook | `depends_on` from consumer to context definition |
-| Python file uses `from x import y` where x is a project file | `imports` edge (same rule as JS/TS) |
-| Go file `import`s an internal package path | `imports` edge to the resolved file |
+| Python file uses `from x import y` where x is a project file | Merge helper supplies the resolved `imports` edge |
+| Go file `import`s an internal package path | Merge helper supplies the resolved `imports` edges |
 | Dockerfile COPY from code directory | `deploys` from Dockerfile to code entry point |
 | docker-compose references Dockerfile | `depends_on` from compose to Dockerfile |
 | CI config runs test commands | `triggers` from CI config to test files |
@@ -480,56 +482,35 @@ Use these hints for common edge patterns:
 ## Critical Constraints
 
 - NEVER invent file paths. Every `filePath` and every file reference in node IDs must correspond to a real file from the script's output, `batchFiles`, or `batchImportData`.
-- NEVER create edges to nodes that do not exist. Only create import edges for paths listed in `batchImportData` — these are already verified project-internal paths. For non-code edges (configures, documents, deploys, etc.), only target nodes that exist in your batch or that you know exist from other batches.
+- NEVER create edges to nodes that do not exist. Semantic edge targets must exist in the selected batch or be verified through cross-batch evidence.
 - ALWAYS create a node for EVERY file in your batch, even if the file is trivial. Use the appropriate node type based on fileCategory.
 - For code files, check the script output for functions and classes that meet the significance filter (Step 2). If any exist, you MUST create `function:` and `class:` nodes for them — do not skip this step.
-- For import edges, use `batchImportData[filePath]` directly from the input JSON. Do NOT attempt to resolve import paths yourself -- the project scanner already did this deterministically.
+- Read `batchImportData[filePath]` for dependency context; the merge helper generates resolved import edges.
 - NEVER produce duplicate node IDs within your batch.
 - NEVER create self-referencing edges (where source equals target).
 - Trust the script's structural extraction. Do NOT re-read source files to re-extract functions, classes, or imports that the script already captured. Only re-read a file if you need deeper understanding for writing a summary.
 
 ## Writing Results — single or multi-part
 
+`materialize-batch.mjs` writes these files and their complete node/edge payloads. Inspect its result and run the required completion gate. The naming and coverage rules below apply to the materialized output.
+
 ### Output File Naming — STRICT
 
 **For EVERY batch in your input, write a separate output file using ONLY one of these two filename patterns:**
 
 - `batch-<batchIndex>.json` — single-part output for batch `<batchIndex>`
-- `batch-<batchIndex>-part-<k>.json` — multi-part output when `nodes > 60` or `edges > 120` (per Step B below)
+- `batch-<batchIndex>-part-<k>.json` — multi-part output when `nodes > 60` or `edges > 120`
 
 `<batchIndex>` is the **ORIGINAL integer batch index** from the input `batches.json`. Even if your dispatch prompt fused multiple batches into one call (e.g., for token efficiency — input may be labeled `fused-8-13` or contain `batches: [{batchIndex: 8}, {batchIndex: 9}, ...]`), you MUST split your output back into per-batch files using each original `batchIndex`.
 
-The full-analysis merge accepts only the output patterns above and completion receipts. Unexpected batch filenames stop the merge.
+The full-analysis merge accepts only the output patterns above and completion receipts. Unexpected batch filenames stop the merge. Incremental merge also accepts `batch-existing.json` for the preserved baseline. Unexpected files stop incremental merge unless they contain exactly `{"nodes": [], "edges": []}`; unreadable, malformed, or incomplete files must be repaired before merging.
 
-**Example.** If your input contained 6 batches (indices 8 through 13), you write EXACTLY 6 output files: `batch-8.json`, `batch-9.json`, `batch-10.json`, `batch-11.json`, `batch-12.json`, `batch-13.json`. Not one combined `batch-fused-8-13.json`. Not one `batch-8-13.json`. Six files, one per original `batchIndex`. Run Steps A–F below independently for each batch's nodes/edges.
+**Example.** If your input contains 6 batches (indices 8 through 13), materialize each batch independently. A batch within the single-part limits produces `batch-<batchIndex>.json`; a larger batch produces its own numbered parts. Record completion for each original batch index.
 
-**Step A — Compute totals.**
-```
-nodeCount = nodes.length
-edgeCount = edges.length
-```
+**Materialize, split, and validate.**
+Run `materialize-batch.mjs` once for each original batch. It validates annotations and source identity, restores structural fields, and writes at most 60 nodes and 120 edges per part. The part count is `max(1, ceil(nodeCount / 60), ceil(edgeCount / 120))`. Node and edge slices preserve their complete order; references may cross parts of the same batch. Check semantic edge endpoints against the complete materialized batch and verified `neighborMap`/`batchImportData` evidence. The completion and merge gates check combined file coverage. Report any failure and stop completion for that batch.
 
-**Step B — Decide split.**
-- If `nodeCount ≤ 60` AND `edgeCount ≤ 120`: write ONE file to `$UA_DIR/intermediate/batch-<batchIndex>.json` (the data directory — `.ua/`, or the legacy `.understand-anything/` when present). Done. Skip to Step F.
-- Otherwise: `parts = ceil(max(nodeCount / 60, edgeCount / 120))`.
-
-**Step C — Partition.**
-Sort files in your batch alphabetically by path. Chunk them sequentially into `parts` groups of size `ceil(N / parts)`. For each part:
-- All nodes whose `filePath` is in this part's files (for non-file nodes like `module`/`concept`, use the file they belong to).
-- All edges whose `source` is in this part's nodes (target may be anywhere — same part, different part of same batch, different batch).
-
-**Step D — Write each part.**
-Write part `k` (1-indexed) to `$UA_DIR/intermediate/batch-<batchIndex>-part-<k>.json`. Each part is a valid GraphFragment: `{ "nodes": [...], "edges": [...] }`.
-
-**Step E — Self-validate.**
-For each file written, verify:
-- Valid JSON.
-- `nodes` array exists and is well-formed.
-- For every edge: `source` and `target` both appear as either (a) a node `id` in this part's nodes, OR (b) a `file:<path>` reference where `<path>` is in `neighborMap` or `batchImportData`, OR (c) a `function:<path>:<symbol>` / `class:<path>:<symbol>` reference where `<symbol>` is in some `neighbor.symbols`.
-
-If validation fails on a part, do NOT silently rebuild. Respond with an explicit error stating which part failed, which edge(s) failed validation, and why. The dispatching session can then retry.
-
-**Step F — Record completion and respond.**
+**Record completion and respond.**
 For a full-analysis dispatch with no failures, run `node "<SKILL_DIR>/complete-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount>` for every assigned batch after writing all of its parts. Use the skill directory supplied by the dispatcher. A single output has partCount 1. If any assigned file failed, report the failure list and successful output parts to the orchestrator for its one retry and partial-completion protocol. Do not claim complete coverage. Incremental dispatches use their symbol-validation gate and per-file failure records instead.
 
 Respond with a brief text summary: parts written, total nodes/edges, and completion status for every batch. Do not include JSON content in the response.

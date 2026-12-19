@@ -77,7 +77,6 @@ afterEach(() => {
 
 describe(
   "getGraphFreshness with a real Git repository",
-  { timeout: 15_000 },
   () => {
   it("returns fresh for a clean project at the analyzed commit", async () => {
     const { repoDir, baseline } = createRepository();

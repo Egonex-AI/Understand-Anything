@@ -723,6 +723,21 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     expect(result.output.stats.totalEdges).toBe(2);
   });
 
+  it('uses YAML aliases and standard glob character classes for workspace selection', () => {
+    const result = runFixture({
+      'package.json': '{"private":true}',
+      'pnpm-workspace.yaml': 'selection: &members ["packages/lib-[ab]", "apps/?eb"]\npackages: *members\n',
+      'packages/lib-a/package.json': '{"name":"selected"}',
+      'packages/lib-a/src/index.ts': 'export {};',
+      'packages/lib-z/package.json': '{"name":"unselected"}',
+      'packages/lib-z/src/index.ts': 'export {};',
+      'apps/web/package.json': '{"name":"web"}',
+      'apps/web/src/main.ts': "import 'selected'; import 'unselected';",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual(['packages/lib-a/src/index.ts']);
+  });
+
   it('accepts YAML null for a root-only pnpm workspace package list', () => {
     for (const value of ['null', 'Null', 'NULL', '~', '"null"']) {
       const result = runFixture({
@@ -733,11 +748,13 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
         'packages/unlisted/package.json': '{"name":"unlisted","main":"index.js"}',
         'packages/unlisted/index.js': 'module.exports = 1;',
       });
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.output.importMap['src/main.ts']).toEqual(['src/helper.ts']);
       if (value === '"null"') {
-        expect(result.stderr).toMatch(/pnpm workspace manifest at .* failed to parse/);
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('packages must be an array of strings');
+        expect(result.output).toBeNull();
       } else {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.output.importMap['src/main.ts']).toEqual(['src/helper.ts']);
         expect(result.stderr).not.toMatch(/pnpm workspace manifest at .* failed to parse/);
         expect(result.output.failures ?? []).toEqual([]);
       }
@@ -2420,7 +2437,7 @@ describe('extract-import-map.mjs — C/C++ resolver', () => {
   });
 });
 
-describe('extract-import-map.mjs — Swift resolver', { timeout: 20_000 }, () => {
+describe('extract-import-map.mjs — Swift resolver', () => {
   let projectRoot;
 
   afterEach(() => {

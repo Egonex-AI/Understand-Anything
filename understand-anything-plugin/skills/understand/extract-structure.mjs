@@ -20,75 +20,38 @@
  * Read failures stop extraction because the scanned source snapshot is unavailable.
  */
 
-import { createRequire } from 'node:module';
-import { dirname, resolve, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import {
-  analyzeFileWithOutcomes,
   buildResult as buildExtractResult,
 } from './extract-structure-result.mjs';
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
 
 export {
   analyzeFileWithOutcomes,
   buildResult,
 } from './extract-structure-result.mjs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-// skills/understand/ -> plugin root is two dirs up
-const pluginRoot = resolve(__dirname, '../..');
-const require = createRequire(resolve(pluginRoot, 'package.json'));
-
-// ---------------------------------------------------------------------------
-// Resolve @understand-anything/core
-//
-// Node ESM dynamic import() requires a file:// URL on Windows; passing a raw
-// absolute path like "C:\..." throws ERR_UNSUPPORTED_ESM_URL_SCHEME because the
-// loader parses "C:" as a URL scheme. Wrap both resolutions in pathToFileURL().
-// ---------------------------------------------------------------------------
-let core;
-try {
-  core = await import(pathToFileURL(require.resolve('@understand-anything/core')).href);
-} catch {
-  // Fallback: direct path for installed plugin cache layouts
-  core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
-}
-
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers } = core;
-
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
-async function main() {
-  const [,, inputPath, outputPath] = process.argv;
-  if (!inputPath || !outputPath) {
-    process.stderr.write('Usage: node extract-structure.mjs <input.json> <output.json>\n');
-    process.exit(1);
-  }
-
-  // Read input
-  const inputRaw = readFileSync(inputPath, 'utf-8');
-  const input = JSON.parse(inputRaw);
+export async function extractStructure(input) {
   const { projectRoot, batchFiles, batchImportData } = input;
 
   if (!projectRoot || !Array.isArray(batchFiles)) {
     throw new Error('Invalid input: must contain projectRoot and batchFiles array');
   }
 
-  // Create tree-sitter plugin with all configs that have WASM grammars
-  const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
-  const tsPlugin = new TreeSitterPlugin(tsConfigs);
-  await tsPlugin.init();
-
-  // Create registry and register tree-sitter + all non-code parsers
-  const registry = new PluginRegistry();
-  registry.register(tsPlugin);
-  registerAllParsers(registry);
+  const runtime = new AnalysisRuntime(projectRoot);
 
   const results = [];
   const filesSkipped = [];
   const filesUnreadable = [];
   const failures = [];
+  const sourceHashes = Object.create(null);
   const analysisOutcomes = {
     structure: { succeeded: 0, failed: 0 },
     callGraph: { succeeded: 0, failed: 0, skipped: 0 },
@@ -97,7 +60,9 @@ async function main() {
   for (const file of batchFiles) {
     const absolutePath = join(projectRoot, file.path);
 
-    const content = readFileSync(absolutePath, 'utf-8');
+    const bytes = readFileSync(absolutePath);
+    const content = bytes.toString('utf8');
+    sourceHashes[file.path] = createHash('sha256').update(bytes).digest('hex');
 
     // Line counts. POSIX text files end in a trailing newline, which makes
     // `split('\n')` produce one extra empty element. Match `wc -l` semantics
@@ -107,7 +72,7 @@ async function main() {
     const nonEmptyLines = lines.filter(l => l.trim().length > 0).length;
 
     const { analysis, callGraph, structureOutcome, callGraphOutcome } =
-      analyzeFileWithOutcomes(registry, file, content, failure => failures.push({ ...failure, filePath: file.path }));
+      await runtime.analyze(file, content, failure => failures.push({ ...failure, filePath: file.path }));
 
     if (structureOutcome === 'skipped') {
       filesSkipped.push(file.path);
@@ -124,7 +89,7 @@ async function main() {
   }
 
   // Write output
-  const output = {
+  return {
     scriptCompleted: true,
     analysisStatus: failures.length ? 'partial' : 'complete',
     failures,
@@ -132,8 +97,21 @@ async function main() {
     filesSkipped,
     filesUnreadable,
     analysisOutcomes,
+    sourceHashes,
     results,
   };
+}
+
+async function main() {
+  const [,, inputPath, outputPath] = process.argv;
+  if (inputPath === '--session') {
+    for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+      if (line.trim()) console.log(JSON.stringify(await extractStructure(JSON.parse(line))));
+    }
+    return;
+  }
+  if (!inputPath || !outputPath) throw new Error('Usage: node extract-structure.mjs <input.json> <output.json> | --session');
+  const output = await extractStructure(JSON.parse(readFileSync(inputPath, 'utf8')));
 
   writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');
 

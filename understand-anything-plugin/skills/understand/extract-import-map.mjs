@@ -44,6 +44,9 @@ import { dirname, resolve, join, posix, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
+import { ResolutionCache } from '../../scripts/lib/resolution-cache.mjs';
+import { createHash } from 'node:crypto';
 
 /**
  * Read a list of files concurrently while preserving result order. Failures
@@ -87,7 +90,10 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers, parseJsoncObject } = core;
+const { parseJsoncObject } = core;
+const coreRequire = createRequire(resolve(pluginRoot, 'packages/core/package.json'));
+const { parse: parseYaml } = coreRequire('yaml');
+const { minimatch } = coreRequire('minimatch');
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -450,165 +456,18 @@ async function loadSwiftPackageTargets(projectRoot, files) {
   return { targets, warnings, failures };
 }
 
-/**
- * Strip one layer of YAML quoting from a workspace glob value.
- */
-function stripYamlQuotes(value) {
-  if (value.length < 2) return value;
-  const first = value[0];
-  if ((first === "'" || first === '"') && value[value.length - 1] === first) {
-    return value.slice(1, -1);
-  }
-  return value;
-}
-
-function splitYamlFlowItems(value) {
-  const items = [];
-  let quote = null;
-  let start = 0;
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i];
-    if (quote === '"' && ch === '\\') {
-      i++;
-    } else if (quote === "'" && ch === "'" && value[i + 1] === "'") {
-      i++;
-    } else if (quote === ch) {
-      quote = null;
-    } else if (!quote && (ch === "'" || ch === '"') && value.slice(start, i).trim() === '') {
-      quote = ch;
-    } else if (!quote && ch === ',') {
-      items.push(value.slice(start, i));
-      start = i + 1;
-    }
-  }
-  if (quote) return null;
-  items.push(value.slice(start));
-  return items;
-}
-
-/**
- * Parse the `packages` glob list out of a pnpm-workspace.yaml manifest.
- *
- * This is a focused parser, not a general YAML reader: workspace manifests
- * only need the `packages:` block-sequence form pnpm documents:
- *
- *   packages:
- *     - 'packages/*'
- *     - 'apps/*'
- *     - '!packages/legacy'
- *
- * The inline flow form (`packages: ['packages/*']`) is accepted because
- * hand-written one-package configs use it. Returns [] when the manifest has
- * no `packages` key, and null when the `packages` shape is not understood so
- * the caller can emit a deterministic Warning instead of silently dropping
- * every workspace glob.
- */
 function parsePnpmWorkspaceGlobs(raw) {
-  const globs = [];
-  let inPackages = false;
-  const lines = raw.replace(/^\uFEFF/, '').split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    const line = rawLine.trimEnd();
-    // YAML comments start at `#`. Workspace globs never contain `#`, so a
-    // plain strip is enough here.
-    const text = line.replace(/(^|\s)#.*$/, '');
-    if (!inPackages) {
-      const match = /^packages:\s*(.*)$/.exec(text);
-      if (!match) continue;
-      let inline = match[1].trim();
-      if (inline === '') {
-        inPackages = true;
-        continue;
-      }
-      // An explicit YAML null has the same meaning as an omitted list.
-      if (/^(?:null|Null|NULL|~)$/.test(inline)) return [];
-      if (!inline.startsWith('[')) return null;
-      while (!inline.endsWith(']') && i + 1 < lines.length) {
-        const next = lines[++i].replace(/(^|\s)#.*$/, '');
-        if (/^\S/.test(next) && !next.startsWith(']')) return null;
-        inline += ' ' + next.trim();
-      }
-      if (!inline.endsWith(']')) return null;
-      const items = splitYamlFlowItems(inline.slice(1, -1));
-      if (!items) return null;
-      for (const item of items) {
-        const glob = stripYamlQuotes(item.trim());
-        if (glob) globs.push(glob);
-      }
-      return globs;
-    }
-    if (text.trim() === '') continue; // blank lines are legal inside a sequence
-    const item = /^\s*-\s*(.+)$/.exec(text);
-    if (!item) break; // the next top-level key ends the sequence
-    const glob = stripYamlQuotes(item[1].trim());
-    if (glob) globs.push(glob);
+  const manifest = parseYaml(raw);
+  const packages = manifest?.packages;
+  if (packages == null) return [];
+  if (!Array.isArray(packages) || packages.some(pattern => typeof pattern !== 'string')) {
+    throw new TypeError('pnpm-workspace.yaml packages must be an array of strings');
   }
-  return globs;
+  return packages;
 }
 
-/** Expand workspace-glob brace alternations (`packages/{a,b}`). */
-function expandWorkspaceBraces(glob) {
-  const match = /\{([^{}]*)\}/.exec(glob);
-  if (!match) return [glob];
-  return match[1]
-    .split(',')
-    .flatMap(alternative => expandWorkspaceBraces(glob.replace(match[0], alternative)));
-}
-
-/**
- * Match a workspace glob against a project-relative POSIX directory.
- * Workspace globs select directories, so only whole path segments are
- * compared:
- *   - `{a,b}` alternations select either branch (expanded above);
- *   - `**` matches zero or more segments (nested workspaces);
- *   - a segment containing `*` matches within that single segment (`*`,
- *     `*-app`, `pkg*`), with each `*` matching any run of characters;
- *   - every other segment must match literally.
- *
- * Negation (`!glob`) is applied by the caller, not here.
- */
 function matchWorkspaceGlob(glob, dir) {
-  return expandWorkspaceBraces(glob).some(expanded => matchExpandedWorkspaceGlob(expanded, dir));
-}
-
-function matchExpandedWorkspaceGlob(glob, dir) {
-  const globParts = glob
-    .replace(/^\.\//, '')
-    .split('/')
-    .filter(part => part !== '' && part !== '.');
-  const dirParts = dir.split('/').filter(Boolean);
-  return matchWorkspaceSegments(globParts, 0, dirParts, 0);
-}
-
-function matchWorkspaceSegments(globParts, globIndex, dirParts, dirIndex) {
-  if (globIndex === globParts.length) return dirIndex === dirParts.length;
-  if (globParts[globIndex] === '**') {
-    for (let next = dirIndex; next <= dirParts.length; next++) {
-      if (matchWorkspaceSegments(globParts, globIndex + 1, dirParts, next)) return true;
-      // A globstar may stop before an explicit dot segment, not consume it.
-      if (dirParts[next]?.startsWith('.')) break;
-    }
-    return false;
-  }
-  if (dirIndex >= dirParts.length) return false;
-  return matchWorkspaceSegment(globParts[globIndex], dirParts[dirIndex]) &&
-    matchWorkspaceSegments(globParts, globIndex + 1, dirParts, dirIndex + 1);
-}
-
-function matchWorkspaceSegment(pattern, segment) {
-  if (segment.startsWith('.') && !pattern.startsWith('.')) return false;
-  const parts = pattern.split('*');
-  if (parts.length === 1) return pattern === segment;
-  if (!segment.startsWith(parts[0])) return false;
-  let index = parts[0].length;
-  for (let i = 1; i < parts.length - 1; i++) {
-    const found = segment.indexOf(parts[i], index);
-    if (found === -1) return false;
-    index = found + parts[i].length;
-  }
-  const tail = parts[parts.length - 1];
-  return segment.length - index >= tail.length && segment.endsWith(tail);
+  return minimatch(dir, glob.replace(/^\.\//, '').replace(/\/+$/, ''), { nonegate: true });
 }
 
 /** npm drops an earlier ignore when a later positive pattern matches it. */
@@ -2592,33 +2451,19 @@ async function main() {
     return;
   }
 
-  // Create tree-sitter plugin with all configs that have WASM grammars.
-  //
-  // WHY graceful init: the most likely real-world failure mode is the WASM
-  // loader failing to locate or fetch the grammar binaries (cache eviction,
-  // restricted sandboxes, transient FS issues). When that happens, we still
-  // want the script to complete — producing an empty importMap for every
-  // code file — rather than crashing the whole project-scanner pipeline.
-  // The structural graph will lose import edges, but all OTHER analysis
-  // (file inventory, exports inferred from filenames, etc.) keeps working.
-  let registry = null;
-  let treeSitterReady = false;
+  const runtime = new AnalysisRuntime(projectRoot);
+  const resolverVersion = createHash('sha256')
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update(readFileSync(new URL('../../scripts/lib/resolution-cache.mjs', import.meta.url))).digest('hex');
+  const resolutionCache = new ResolutionCache(projectRoot, resolverVersion);
   const failures = [];
+  let treeSitterReady = true;
   try {
-    const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
-    const tsPlugin = new TreeSitterPlugin(tsConfigs);
-    await tsPlugin.init();
-    registry = new PluginRegistry();
-    registry.register(tsPlugin);
-    registerAllParsers(registry);
-    treeSitterReady = true;
+    await runtime.prepare(analysisFiles.filter((file) => file.fileCategory === 'code'));
   } catch (err) {
+    treeSitterReady = false;
     failures.push({ path: null, stage: 'tree-sitter-init', message: err.message });
-    process.stderr.write(
-      `Warning: extract-import-map: tree-sitter init failed ` +
-      `(${err.message}) — all importMap entries will be empty — ` +
-      `structural graph will have no import edges\n`,
-    );
+    process.stderr.write(`Warning: extract-import-map: tree-sitter init failed (${err.message}) — structural graph will have no import edges\n`);
   }
 
   // Build resolution context (cached configs). The loader pass for the
@@ -2640,9 +2485,6 @@ async function main() {
       continue;
     }
 
-    // Tree-sitter init failed earlier — produce empty importMap entries for
-    // every code file and skip the analysis path. The one-time warning was
-    // already emitted at startup.
     if (!treeSitterReady) {
       importMap[path] = [];
       continue;
@@ -2667,52 +2509,47 @@ async function main() {
     // Analyze + resolve
     let resolved;
     try {
-      const resolvedSet = new Set();
+      resolved = await resolutionCache.resolve(file, content, ctx, runtime.revision(file), async (ctx) => {
+        const resolvedSet = new Set();
 
-      // Ruby is the only language whose tree-sitter import field doesn't
-      // preserve the require vs require_relative discriminator, so the
-      // resolver needs the regex-parsed shape directly. All other tree-sitter
-      // languages get analyzed once and dispatched normally.
-      if (file.language === 'ruby') {
-        for (const imp of parseRubyImports(content)) {
-          for (const out of resolveRubyImport(imp, file, ctx)) {
-            if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+        // Ruby is the only language whose tree-sitter import field doesn't
+        // preserve the require vs require_relative discriminator, so the
+        // resolver needs the regex-parsed shape directly. All other tree-sitter
+        // languages get analyzed once and dispatched normally.
+        if (file.language === 'ruby') {
+          for (const imp of parseRubyImports(content)) {
+            for (const out of resolveRubyImport(imp, file, ctx)) {
+              if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+            }
           }
-        }
-      } else {
-        const analysis = registry.analyzeFile(file.path, content);
-        const imports = analysis?.imports ?? [];
-        for (const imp of imports) {
-          const outs = resolveImport(imp, file, ctx);
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
+        } else {
+          const { analysis } = await runtime.analyze(file, content, (failure) => {
+            throw new Error(failure.message);
+          });
+          const imports = analysis?.imports ?? [];
+          for (const imp of imports) {
+            const outs = resolveImport(imp, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
+            }
+          }
+          for (const extra of extractExtraImportSources(file, content)) {
+            const outs = resolveImport({ source: extra, specifiers: [], isRequire: TS_JS_LANGS.has(file.language) }, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
             }
           }
         }
-        // Supplemental pass for sources tree-sitter doesn't capture (e.g.
-        // CJS require() calls, Kotlin imports). Dedup via the same set. For
-        // TS/JS these are CommonJS require() literals, so mark them as such:
-        // workspace exports must honor the `require` condition, not `import`.
-        const supplementalSourcesAreRequire = TS_JS_LANGS.has(file.language);
-        for (const extra of extractExtraImportSources(file, content)) {
-          const outs = resolveImport(
-            { source: extra, specifiers: [], isRequire: supplementalSourcesAreRequire },
-            file,
-            ctx,
-          );
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
-            }
-          }
-        }
-      }
-      resolved = [...resolvedSet].sort((a, b) =>
-        file.language === 'scala'
-          ? compareScalaPackageMembers(a, b)
-          : comparePaths(a, b),
-      );
+        return [...resolvedSet].sort((a, b) =>
+          file.language === 'scala'
+            ? compareScalaPackageMembers(a, b)
+            : comparePaths(a, b),
+        );
+      });
     } catch (err) {
       failures.push({ path, stage: 'file-analyze', message: err.message });
       process.stderr.write(
@@ -2751,6 +2588,7 @@ async function main() {
     `extract-import-map: filesScanned=${analysisFiles.length} ` +
     `filesWithImports=${filesWithImports} totalEdges=${totalEdges}\n`,
   );
+  process.stderr.write(`analysis-cache: ${JSON.stringify(runtime.stats)} resolution-cache: ${JSON.stringify(resolutionCache.stats)}\n`);
 }
 
 // ---------------------------------------------------------------------------

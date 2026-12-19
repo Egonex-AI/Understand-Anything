@@ -623,13 +623,13 @@ function createStderrInspector() {
   };
 }
 
-export function runNodeStage(name, scriptPath, args, redactionRoots = []) {
+export function runNodeStage(name, scriptPath, args, redactionRoots = [], environment = {}) {
   const startedAt = performance.now();
   return new Promise((resolveStage) => {
     const child = spawn(
       process.execPath,
       [WORKER, scriptPath, ...args],
-      { cwd: REPO_ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+      { cwd: REPO_ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...environment } },
     );
     const stdoutCollector = createBoundedByteCollector();
     const stderrInspector = createStderrInspector();
@@ -1688,7 +1688,8 @@ export async function runBenchmark(options, hooks = {}) {
     [artifactRoot, '<artifacts>'],
   ];
   const onProgress = hooks.onProgress ?? (() => {});
-  const runStage = hooks.runStage ?? runNodeStage;
+  const runStage = (name, script, args, roots) => (hooks.runStage ?? runNodeStage)(name, script, args, roots,
+    { UA_ANALYSIS_CACHE_ROOT: join(artifactRoot, 'cache') });
   const toolGit = gitMetadata(REPO_ROOT);
   const subjectGit = gitMetadata(options.repoRoot);
   const stageResults = [];

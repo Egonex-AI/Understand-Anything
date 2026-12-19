@@ -95,7 +95,7 @@ function failSecondBatch(f) {
   save(join(f.inter, 'assembled-graph.json'), f.graph);
 }
 
-describe('full analysis publication contract', { timeout: 30_000 }, () => {
+describe('full analysis publication contract', () => {
   it('rejects a stable dirty source snapshot as a Git baseline', () => {
     const f = fixture();
     trackFixture(f);

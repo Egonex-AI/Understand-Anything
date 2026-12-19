@@ -1037,8 +1037,7 @@ describe('path redaction', () => {
   );
 });
 
-// 集成测试创建上千个真实文件并调用 Git，预算包含 CI 文件系统延迟。
-describe('Git metadata probes', { timeout: 30_000 }, () => {
+describe('Git metadata probes', () => {
   const cleanup = [];
 
   afterEach(async () => {
@@ -1300,12 +1299,13 @@ describe('large repository benchmark CLI', () => {
           keepArtifacts: false,
         },
         {
-          async runStage(name, scriptPath, args, redactionRoots) {
+          async runStage(name, scriptPath, args, redactionRoots, environment) {
             const stage = await benchmark.runNodeStage(
               name,
               scriptPath,
               args,
               redactionRoots,
+              environment,
             );
             if (name === targetStage && stage.status === 'ok') {
               const artifactPath =
@@ -1418,7 +1418,7 @@ describe('large repository benchmark CLI', () => {
           keepArtifacts: false,
         },
         {
-          async runStage(name, scriptPath, args, redactionRoots) {
+          async runStage(name, scriptPath, args, redactionRoots, environment) {
             stagesStarted.push(name);
             if (name !== 'scan') {
               throw new Error('nested scan corruption reached a later stage');
@@ -1428,6 +1428,7 @@ describe('large repository benchmark CLI', () => {
               scriptPath,
               args,
               redactionRoots,
+              environment,
             );
             expect(stage.status).toBe('ok');
             const artifactPath = args[1];

@@ -318,6 +318,15 @@ export const ru = {
     sourceNotUploaded: "Исходный код не загружается в Understand Anything Cloud. Откройте файл в репозитории.",
     viewSource: "Открыть исходный код в репозитории",
     madeWith: "Создано с помощью Understand Anything",
+    teamNotes: "Заметки команды",
+    notePlaceholder: "Добавьте то, что команда знает об этом",
+    addNote: "Добавить заметку",
+    saveNote: "Сохранить",
+    cancelNote: "Отмена",
+    editNote: "Изменить",
+    deleteNote: "Удалить",
+    notesPublic: "Заметки на публичной карте видны всем, у кого есть ссылка.",
+    noteFailed: "Не удалось сохранить заметку. Попробуйте ещё раз.",
   },
 };
 
