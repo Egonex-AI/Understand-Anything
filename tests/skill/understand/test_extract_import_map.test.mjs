@@ -90,6 +90,21 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     expect(result.output.importMap['src/Child.vue']).toEqual(['src/external.ts']);
   });
 
+  it.each(['export const value = 1', 'export const value = 1 // module scope'])('resolves independent same-line Vue script imports after %s', moduleSource => {
+    const sources = {
+      'src/Compact.vue': `<script>${moduleSource}</script><script setup>import { helper } from './helper'; helper();</script><template><div/></template>`,
+      'src/helper.ts': 'export function helper() {}',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: Object.keys(sources).map(path => ({ path, language: path.endsWith('.vue') ? 'vue' : 'typescript', fileCategory: 'code' })),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['src/Compact.vue']).toEqual(['src/helper.ts']);
+  });
+
   it('resolves typescript relative imports with extension probes', () => {
     projectRoot = setupTree({
       'src/index.ts': `import { foo } from './utils';\nimport cfg from './config';\nfoo(cfg);\n`,
