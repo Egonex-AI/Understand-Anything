@@ -103,6 +103,7 @@ function isImportResolverConfig(path) {
   return name === 'tsconfig.json'
     || name.endsWith('.cs')
     || name.endsWith('.csproj')
+    || name === 'jsconfig.json'
     || name === 'go.mod'
     || name === 'composer.json'
     || name === 'Package.swift';

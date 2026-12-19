@@ -3,7 +3,7 @@ import type { LanguageConfig } from "../types.js";
 export const typescriptConfig = {
   id: "typescript",
   displayName: "TypeScript",
-  extensions: [".ts", ".tsx"],
+  extensions: [".ts", ".tsx", ".mts", ".cts"],
   treeSitter: {
     wasmPackage: "tree-sitter-typescript",
     wasmFile: "tree-sitter-typescript.wasm",

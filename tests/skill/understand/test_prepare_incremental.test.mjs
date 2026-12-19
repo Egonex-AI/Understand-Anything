@@ -1471,9 +1471,9 @@ describe('prepare-incremental.mjs', () => {
     expect(scan.importMap['Consumer.cs']).toEqual([]);
   });
 
-  it('re-resolves unchanged importers when resolver configuration changes', () => {
+  it.each(['tsconfig.json', 'jsconfig.json'])('re-resolves unchanged importers when %s changes', (configName) => {
     const { root, baseCommit } = setupRepository({
-      'tsconfig.json': JSON.stringify({
+      [configName]: JSON.stringify({
         compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } },
       }),
       'src/index.ts': "import { value } from '@/foo';\nexport { value };\n",
@@ -1481,7 +1481,7 @@ describe('prepare-incremental.mjs', () => {
       'alternate/foo.ts': 'export const value = 2;\n',
       'src/a.ts': 'export const a = 1;\n',
     });
-    writeProjectFile(root, 'tsconfig.json', JSON.stringify({
+    writeProjectFile(root, configName, JSON.stringify({
       compilerOptions: { baseUrl: '.', paths: { '@/*': ['alternate/*'] } },
     }));
     commit(root, 'change alias target');
@@ -1522,7 +1522,7 @@ describe('prepare-incremental.mjs', () => {
     expect(readFileSync(scanPath, 'utf-8')).toBe(scanBefore);
   });
 
-  it('refreshes supplemental require imports and schedules content analysis', () => {
+  it('refreshes require imports as structural changes and schedules analysis', () => {
     const { root, baseCommit } = setupRepository({
       'src/index.js': "const value = require('./a');\nmodule.exports = value;\n",
       'src/a.js': 'module.exports = 1;\n',
@@ -1534,11 +1534,11 @@ describe('prepare-incremental.mjs', () => {
       'src/index.js',
       "const value = require('./b');\nmodule.exports = value;\n",
     );
-    commit(root, 'change supplemental require');
+    commit(root, 'change require dependency');
 
     const { plan, scan } = prepare(root, baseCommit);
     expect(plan.action).toBe('PARTIAL_UPDATE');
-    expect(plan.contentFiles).toEqual(['src/index.js']);
+    expect(plan.contentFiles).toEqual([]);
     expect(plan.filesToReanalyze).toEqual(['src/index.js']);
     expect(scan.importMap['src/index.js']).toEqual(['src/b.js']);
   });

@@ -93,8 +93,8 @@ def _file_node(path: str, **extra: Any) -> dict[str, Any]:
     return node
 
 
-def _whole_file_node(node_type: str, path: str) -> dict[str, Any]:
-    return _file_node(path, id=f"{node_type}:{path}", type=node_type)
+def _whole_file_node(node_type: str, path: str, **extra: Any) -> dict[str, Any]:
+    return _file_node(path, id=f"{node_type}:{path}", type=node_type, **extra)
 
 
 class WholeFileImportIndexTests(unittest.TestCase):
@@ -168,6 +168,10 @@ class IsTestPathTests(unittest.TestCase):
             "src/foo.spec.tsx",
             "src/foo.spec.js",
             "src/Component.spec.vue",
+            "src/foo.test-d.ts",
+            "src/foo.test-d.tsx",
+            "src/foo.spec-d.ts",
+            "src/foo.spec-d.tsx",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(mbg.is_test_path(path), f"{path} should be a test")
@@ -175,6 +179,17 @@ class IsTestPathTests(unittest.TestCase):
     def test_underscore_test_dir_with_test_extension(self) -> None:
         self.assertTrue(mbg.is_test_path("src/__tests__/foo.test.js"))
         self.assertTrue(mbg.is_test_path("src/__tests__/foo.test.ts"))
+
+    def test_module_test_extensions(self) -> None:
+        for extension in ("mts", "cts", "mjs", "cjs"):
+            for marker in ("test", "spec", "test-d", "spec-d"):
+                path = f"tests/widget.{marker}.{extension}"
+                with self.subTest(path=path):
+                    self.assertTrue(mbg.is_test_path(path))
+            for stem in ("widget", "widget.d", "widget.test-helper", "test_widget"):
+                path = f"tests/{stem}.{extension}"
+                with self.subTest(path=path):
+                    self.assertFalse(mbg.is_test_path(path))
 
     def test_tests_directory_with_test_extension(self) -> None:
         self.assertTrue(mbg.is_test_path("tests/foo/X.test.ts"))
@@ -189,6 +204,32 @@ class IsTestPathTests(unittest.TestCase):
         self.assertTrue(mbg.is_test_path("tests/test_bar.py"))
         self.assertTrue(mbg.is_test_path("bar_test.py"))
         self.assertTrue(mbg.is_test_path("test_bar.py"))
+        self.assertTrue(mbg.is_test_path("conftest.py"))
+        self.assertTrue(mbg.is_test_path("backend/tests/integration/conftest.py"))
+        self.assertFalse(mbg.is_test_path("backend/src/conftest_helper.py"))
+
+    def test_python_tests_directory(self) -> None:
+        # Files under `tests/` count as tests even without a `test_` prefix or
+        # `_test` suffix — e.g. `tests/run_tests.py`, `tests/stage4_e2e.py`.
+        for path in [
+            "tests/run_tests.py",
+            "tests/stage3_tests.py",
+            "tests/stage4_e2e.py",
+            "tests/gen_data.py",
+            "tests/helpers.py",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(mbg.is_test_path(path), f"{path} should be a test")
+
+    def test_python_non_test_paths(self) -> None:
+        # A `tests` substring elsewhere in the path must not trigger a match.
+        for path in [
+            "data_agent/core/sqlite_utils.py",
+            "mypkg/testing/helpers.py",
+            "src/latest.py",
+        ]:
+            with self.subTest(path=path):
+                self.assertFalse(mbg.is_test_path(path), f"{path} should NOT be a test")
 
     def test_java_test_files(self) -> None:
         self.assertTrue(mbg.is_test_path("src/test/java/com/foo/BarTest.java"))
@@ -305,10 +346,34 @@ class ProductionCandidatesTests(unittest.TestCase):
         self.assertIn("src/foo/X.tsx", cands)
         self.assertIn("src/foo/X.ts", cands)
 
+    def test_js_ts_type_test_sibling(self) -> None:
+        cands = mbg.production_candidates("src/foo/X.test-d.ts")
+        self.assertIn("src/foo/X.ts", cands)
+        self.assertIn("src/foo/X.tsx", cands)
+
+    def test_js_ts_spec_d_sibling(self) -> None:
+        cands = mbg.production_candidates("src/foo/X.spec-d.tsx")
+        self.assertIn("src/foo/X.tsx", cands)
+        self.assertIn("src/foo/X.ts", cands)
+
     def test_underscore_tests_dir(self) -> None:
         cands = mbg.production_candidates("src/foo/__tests__/X.test.ts")
         # Walking out of __tests__/ should produce src/foo/X.ts
         self.assertIn("src/foo/X.ts", cands)
+
+    def test_module_candidates_preserve_extension_priority(self) -> None:
+        for extension in ("mts", "cts"):
+            for directory in ("src", "src/__tests__", "tests"):
+                path = f"{directory}/widget.test-d.{extension}"
+                with self.subTest(path=path):
+                    candidates = mbg.production_candidates(path)
+                    self.assertEqual(candidates[0], f"{directory}/widget.{extension}")
+                    self.assertIn(f"src/widget.{extension}", candidates)
+                    self.assertIn("src/widget.ts", candidates)
+        for extension in ("ts", "js", "mjs", "cjs"):
+            candidates = mbg.production_candidates(f"tests/widget.test.{extension}")
+            self.assertIn("src/widget.mts", candidates)
+            self.assertIn("src/widget.cts", candidates)
 
     def test_mirrored_tests_tree(self) -> None:
         cands = mbg.production_candidates("tests/foo/X.test.ts")
@@ -451,6 +516,46 @@ class RustProductionCandidatesTests(unittest.TestCase):
 
 class LinkTestsTests(unittest.TestCase):
     """End-to-end behaviour of the linker against a node/edge set."""
+
+    def test_module_test_edges_are_preserved_and_normalized(self) -> None:
+        for extension in ("mts", "cts"):
+            for marker in ("test", "spec", "test-d", "spec-d"):
+                for inverted in (False, True):
+                    with self.subTest(extension=extension, marker=marker, inverted=inverted):
+                        production = _file_node(f"src/widget.{extension}")
+                        test = _file_node(f"tests/widget.{marker}.{extension}")
+                        nodes = {production["id"]: production, test["id"]: test}
+                        edge = {
+                            "source": test["id"] if inverted else production["id"],
+                            "target": production["id"] if inverted else test["id"],
+                            "type": "tested_by", "direction": "forward", "weight": 0.8,
+                            "description": "explicit module coverage",
+                        }
+                        edges = [edge]
+                        self.assertEqual(mbg.link_tests(nodes, edges), (0, 0, 1, int(inverted)))
+                        self.assertEqual(edges, [{
+                            "source": production["id"], "target": test["id"],
+                            "type": "tested_by", "direction": "forward", "weight": 0.8,
+                            "description": "explicit module coverage" + (" [direction corrected]" if inverted else ""),
+                        }])
+                        self.assertIn("tested", production["tags"])
+                        self.assertNotIn("tested", test["tags"])
+                        self.assertEqual(mbg.link_tests(nodes, edges), (0, 0, 0, 0))
+                        self.assertEqual(edges[0]["description"].count("[direction corrected]"), int(inverted))
+
+    def test_module_test_pairing_uses_the_source_inventory(self) -> None:
+        for production_extension in ("mts", "cts"):
+            for test_extension in ("mts", "cts", "ts", "js"):
+                for directory in ("src", "src/__tests__", "tests"):
+                    with self.subTest(production=production_extension, test=test_extension, directory=directory):
+                        production = _file_node(f"src/widget.{production_extension}")
+                        test = _file_node(f"{directory}/widget.test-d.{test_extension}")
+                        nodes = {production["id"]: production, test["id"]: test}
+                        edges = []
+                        self.assertEqual(mbg.link_tests(nodes, edges), (1, 0, 1, 0))
+                        self.assertEqual(len(edges), 1)
+                        self.assertEqual(edges[0]["source"], production["id"])
+                        self.assertEqual(edges[0]["target"], test["id"])
 
     def test_basic_pairing_emits_forward_edge(self) -> None:
         nodes_by_id = {
@@ -680,6 +785,66 @@ class LinkTestsTests(unittest.TestCase):
         tested_by_edges = [e for e in edges if e["type"] == "tested_by"]
         self.assertEqual(len(tested_by_edges), 1)
         self.assertEqual(tested_by_edges[0]["description"], "original")
+
+    def test_type_test_canonical_llm_edges_preserved(self) -> None:
+        # Pre-existing tested_by edges pointing to Vitest type-test files
+        # (*.test-d.ts, *.spec-d.ts) must be classified as production -> test
+        # and kept unchanged, not dropped as prod <-> prod pairs.
+        nodes_by_id = {
+            "file:src/schema.ts": _file_node("src/schema.ts"),
+            "file:src/schema.test-d.ts": _file_node("src/schema.test-d.ts"),
+            "file:src/schema.spec-d.ts": _file_node("src/schema.spec-d.ts"),
+        }
+        edges: list[dict[str, Any]] = [
+            {
+                "source": "file:src/schema.ts",
+                "target": "file:src/schema.test-d.ts",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+                "description": "type-test",
+            },
+            {
+                "source": "file:src/schema.ts",
+                "target": "file:src/schema.spec-d.ts",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+                "description": "spec-d-test",
+            },
+        ]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, swapped), (0, 0, 0))
+        self.assertEqual(tagged, 1)
+        tested_by_edges = [e for e in edges if e["type"] == "tested_by"]
+        self.assertEqual(len(tested_by_edges), 2)
+        self.assertIn("tested", nodes_by_id["file:src/schema.ts"]["tags"])
+        self.assertNotIn("tested", nodes_by_id["file:src/schema.test-d.ts"]["tags"])
+        self.assertNotIn("tested", nodes_by_id["file:src/schema.spec-d.ts"]["tags"])
+
+    def test_type_test_inverted_llm_edge_is_swapped_and_tagged(self) -> None:
+        nodes_by_id = {
+            "file:src/schema.ts": _file_node("src/schema.ts"),
+            "file:src/schema.test-d.ts": _file_node("src/schema.test-d.ts"),
+        }
+        edges: list[dict[str, Any]] = [
+            {
+                "source": "file:src/schema.test-d.ts",
+                "target": "file:src/schema.ts",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+            },
+        ]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, swapped), (0, 0, 1))
+        self.assertEqual(tagged, 1)
+        self.assertEqual(edges[0]["source"], "file:src/schema.ts")
+        self.assertEqual(edges[0]["target"], "file:src/schema.test-d.ts")
 
     def test_keeps_rust_edges_to_in_crate_test_modules(self) -> None:
         # #815: these edges were read as production ↔ production and dropped.
@@ -987,6 +1152,59 @@ class LinkTestsTests(unittest.TestCase):
         self.assertIn("tested", nodes_by_id["file:src/shippingservice/tracker.go"]["tags"])
         self.assertNotIn("tested", nodes_by_id["file:src/shippingservice/quote.go"]["tags"])
 
+    def test_python_conftest_tested_by_edges_preserved_and_canonicalized(self) -> None:
+        # #816: pytest conftest.py files are test infrastructure. Pass 1 must
+        # preserve prod → conftest edges (and swap inverted conftest → prod
+        # edges) while dropping test ↔ conftest pairs and avoiding bogus Pass 2
+        # filename supplements for conftest.py.
+        nodes_by_id = {
+            "file:backend/src/pkg/config.py": _file_node("backend/src/pkg/config.py"),
+            "file:backend/src/pkg/service.py": _file_node("backend/src/pkg/service.py"),
+            "file:backend/tests/integration/conftest.py": _file_node("backend/tests/integration/conftest.py"),
+            "file:backend/tests/integration/test_service.py": _file_node("backend/tests/integration/test_service.py"),
+        }
+        edges: list[dict[str, Any]] = [
+            {
+                "source": "file:backend/src/pkg/config.py",
+                "target": "file:backend/tests/integration/conftest.py",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.7,
+            },
+            {
+                "source": "file:backend/tests/integration/conftest.py",
+                "target": "file:backend/src/pkg/service.py",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.8,
+            },
+            {
+                "source": "file:backend/tests/integration/test_service.py",
+                "target": "file:backend/tests/integration/conftest.py",
+                "type": "tested_by",
+                "direction": "forward",
+                "weight": 0.5,
+            },
+        ]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual(added, 0)
+        self.assertEqual(dropped, 1)  # test_service.py → conftest.py is test↔test
+        self.assertEqual(swapped, 1)  # conftest.py → service.py swapped to canonical
+        self.assertEqual(tagged, 2)
+        kept = sorted(
+            (e["source"], e["target"]) for e in edges if e["type"] == "tested_by"
+        )
+        self.assertEqual(
+            kept,
+            [
+                ("file:backend/src/pkg/config.py", "file:backend/tests/integration/conftest.py"),
+                ("file:backend/src/pkg/service.py", "file:backend/tests/integration/conftest.py"),
+            ],
+        )
+        self.assertEqual(mbg.production_candidates("backend/tests/integration/conftest.py"), [])
+
     def test_unrelated_edges_pass_through(self) -> None:
         nodes_by_id = {
             "file:src/foo.ts": _file_node("src/foo.ts"),
@@ -1165,6 +1383,204 @@ class LinkTestsTests(unittest.TestCase):
                 self.assertEqual(prod["tags"], ["tested"])
 
 
+# ── file-level node classification ────────────────────────────────────────
+
+class FileLevelNodeTests(unittest.TestCase):
+    """`tested_by` endpoints span every file-level node type, not just `file:`.
+
+    SKILL.md documents nine node types whose IDs carry a project-relative
+    path, and its Phase 6 validator treats all nine as file-level. The linker
+    used to classify `file:` only, so a `tested_by` edge whose production
+    endpoint was a `config:`/`schema:`/... node was discarded as an orphan.
+    """
+
+    FILE_LEVEL_TYPES = (
+        "file", "config", "document", "service",
+        "pipeline", "table", "schema", "resource", "endpoint",
+    )
+
+    def test_every_file_level_type_resolves_to_its_path(self) -> None:
+        for node_type in self.FILE_LEVEL_TYPES:
+            with self.subTest(node_type=node_type):
+                node = _whole_file_node(node_type, "docs/app.config.json")
+                self.assertEqual(
+                    mbg._file_node_path(node), "docs/app.config.json"
+                )
+
+    def test_sub_file_and_logical_types_have_no_path(self) -> None:
+        for nid in [
+            "function:src/app.py:main",
+            "class:src/app.py:App",
+            "module:billing",
+            "concept:event-sourcing",
+        ]:
+            with self.subTest(nid=nid):
+                node = {"id": nid, "type": nid.split(":", 1)[0], "filePath": ""}
+                self.assertIsNone(mbg._file_node_path(node))
+
+    def test_id_fallback_when_file_path_missing(self) -> None:
+        node = {"id": "config:docs/app.config.json", "type": "config"}
+        self.assertEqual(mbg._file_node_path(node), "docs/app.config.json")
+
+    def test_id_fallback_drops_trailing_name_for_table_and_endpoint(self) -> None:
+        # `table:`/`endpoint:` IDs are `<prefix>:<path>:<name>` (SKILL.md).
+        for nid, expected in [
+            ("table:migrations/001_init.sql:users", "migrations/001_init.sql"),
+            ("endpoint:src/api/routes.py:GET /users", "src/api/routes.py"),
+            ("endpoint:src/routes.ts:/users/:id", "src/routes.ts"),
+            ("table:src/schema.ts:namespace:users", "src/schema.ts"),
+        ]:
+            with self.subTest(nid=nid):
+                node = {"id": nid, "type": nid.split(":", 1)[0]}
+                self.assertEqual(mbg._file_node_path(node), expected)
+
+    def test_config_production_endpoint_is_kept_and_tagged(self) -> None:
+        config = _whole_file_node("config", "docs/app.config.json")
+        test = _file_node("tests/test_config.py")
+        nodes_by_id = {config["id"]: config, test["id"]: test}
+        edges: list[dict[str, Any]] = [{
+            "source": config["id"],
+            "target": test["id"],
+            "type": "tested_by",
+            "direction": "forward",
+            "weight": 0.5,
+        }]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (0, 0, 1, 0))
+        self.assertEqual(len(edges), 1)
+        self.assertEqual(edges[0]["source"], config["id"])
+        self.assertEqual(edges[0]["target"], test["id"])
+        self.assertIn("tested", config["tags"])
+
+    def test_path_convention_targets_whole_files_in_either_node_order(self) -> None:
+        for node_type in ("table", "endpoint", "service", "schema", "resource"):
+            for reverse in (False, True):
+                with self.subTest(node_type=node_type, reverse=reverse):
+                    prod = _file_node("src/routes.ts")
+                    test = _file_node("src/routes.test.ts")
+                    child = _file_node(
+                        "src/routes.ts",
+                        id=f"{node_type}:src/routes.ts:/users/:id",
+                        type=node_type,
+                    )
+                    test_child = _file_node(
+                        "src/routes.test.ts",
+                        id=f"{node_type}:src/routes.test.ts:fixture",
+                        type=node_type,
+                    )
+                    nodes = [prod, child, test, test_child]
+                    if reverse:
+                        nodes.reverse()
+                    edges: list[dict[str, Any]] = []
+
+                    result = mbg.link_tests({n["id"]: n for n in nodes}, edges)
+
+                    self.assertEqual(result, (1, 0, 1, 0))
+                    self.assertEqual(edges[0]["source"], prod["id"])
+                    self.assertEqual(edges[0]["target"], test["id"])
+                    self.assertIn("tested", prod["tags"])
+                    self.assertNotIn("tested", child["tags"])
+
+    def test_path_convention_does_not_guess_child_coverage(self) -> None:
+        child = _file_node(
+            "src/routes.ts", id="endpoint:src/routes.ts:/users/:id", type="endpoint"
+        )
+        test = _file_node("src/routes.test.ts")
+        edges: list[dict[str, Any]] = []
+
+        result = mbg.link_tests({n["id"]: n for n in (child, test)}, edges)
+
+        self.assertEqual(result, (0, 0, 0, 0))
+        self.assertEqual(edges, [])
+        self.assertNotIn("tested", child["tags"])
+
+    def test_explicit_child_coverage_survives_in_either_direction(self) -> None:
+        for node_type in ("table", "endpoint"):
+            for inverted in (False, True):
+                with self.subTest(node_type=node_type, inverted=inverted):
+                    prod = _file_node("src/routes.ts")
+                    child = _file_node(
+                        "src/routes.ts",
+                        id=f"{node_type}:src/routes.ts:/users/:id",
+                        type=node_type,
+                    )
+                    test = _file_node("src/routes.test.ts")
+                    source, target = (test, child) if inverted else (child, test)
+                    edges = [{
+                        "source": source["id"], "target": target["id"],
+                        "type": "tested_by", "weight": 0.5,
+                    }]
+
+                    result = mbg.link_tests(
+                        {n["id"]: n for n in (prod, child, test)}, edges
+                    )
+
+                    self.assertEqual(result, (0, 0, 1, int(inverted)))
+                    self.assertEqual(edges[0]["source"], child["id"])
+                    self.assertEqual(edges[0]["target"], test["id"])
+                    self.assertIn("tested", child["tags"])
+                    self.assertNotIn("tested", prod["tags"])
+
+    def test_inverted_edge_into_a_config_node_is_swapped_not_dropped(self) -> None:
+        config = _whole_file_node("config", "docs/app.config.json")
+        test = _file_node("tests/test_config.py")
+        nodes_by_id = {config["id"]: config, test["id"]: test}
+        edges: list[dict[str, Any]] = [{
+            "source": test["id"],
+            "target": config["id"],
+            "type": "tested_by",
+            "direction": "forward",
+            "weight": 0.5,
+        }]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (0, 0, 1, 1))
+        self.assertEqual(edges[0]["source"], config["id"])
+        self.assertEqual(edges[0]["target"], test["id"])
+
+    def test_path_convention_supplements_a_config_node(self) -> None:
+        config = _whole_file_node("config", "src/app.config.ts")
+        test = _file_node("src/app.config.test.ts")
+        nodes_by_id = {config["id"]: config, test["id"]: test}
+        edges: list[dict[str, Any]] = []
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (1, 0, 1, 0))
+        self.assertEqual(edges[0]["source"], config["id"])
+        self.assertEqual(edges[0]["target"], test["id"])
+        self.assertIn("tested", config["tags"])
+
+    def test_sub_file_production_endpoint_is_still_dropped(self) -> None:
+        func = {
+            "id": "function:src/app.py:main",
+            "type": "function",
+            "name": "main",
+            "filePath": "src/app.py",
+            "summary": "",
+            "tags": [],
+            "complexity": "simple",
+        }
+        test = _file_node("tests/test_app.py")
+        nodes_by_id = {func["id"]: func, test["id"]: test}
+        edges: list[dict[str, Any]] = [{
+            "source": func["id"],
+            "target": test["id"],
+            "type": "tested_by",
+            "direction": "forward",
+            "weight": 0.5,
+        }]
+
+        added, dropped, tagged, swapped = mbg.link_tests(nodes_by_id, edges)
+
+        self.assertEqual((added, dropped, tagged, swapped), (0, 1, 0, 0))
+        self.assertEqual(edges, [])
+        self.assertNotIn("tested", func["tags"])
+
+
 # ── merge_and_normalize integration ───────────────────────────────────────
 
 class MergeIntegrationTests(unittest.TestCase):
@@ -1243,6 +1659,49 @@ class MergeIntegrationTests(unittest.TestCase):
         # Production node tagged
         prod_node = next(n for n in assembled["nodes"] if n["id"] == "file:src/foo.ts")
         self.assertIn("tested", prod_node["tags"])
+
+    def test_config_tested_by_survives_the_merge(self) -> None:
+        """Repro from the issue: a `config:` production endpoint is kept."""
+        batch = {
+            "nodes": [
+                _whole_file_node("config", "docs/app.config.json", tags=["config"]),
+                _file_node("src/app.py", tags=["code"]),
+                _file_node("tests/test_config.py", tags=["test"]),
+                _file_node("tests/test_app.py", tags=["test"]),
+            ],
+            "edges": [
+                {
+                    "source": "config:docs/app.config.json",
+                    "target": "file:tests/test_config.py",
+                    "type": "tested_by",
+                    "direction": "forward",
+                    "weight": 0.5,
+                },
+                {
+                    "source": "file:src/app.py",
+                    "target": "file:tests/test_app.py",
+                    "type": "tested_by",
+                    "direction": "forward",
+                    "weight": 0.5,
+                },
+            ],
+        }
+
+        assembled, _report = mbg.merge_and_normalize([batch])
+
+        pairs = sorted(
+            (e["source"], e["target"])
+            for e in assembled["edges"]
+            if e["type"] == "tested_by"
+        )
+        self.assertEqual(pairs, [
+            ("config:docs/app.config.json", "file:tests/test_config.py"),
+            ("file:src/app.py", "file:tests/test_app.py"),
+        ])
+        config_node = next(
+            n for n in assembled["nodes"] if n["id"] == "config:docs/app.config.json"
+        )
+        self.assertIn("tested", config_node["tags"])
 
 
 class NormalizeDirectionTests(unittest.TestCase):

@@ -238,6 +238,7 @@ function parseTsConfigText(raw, filename) {
  * Returns an empty map if no tsconfigs are found — many JS-only projects
  * have none, and relative imports still resolve without one. Malformed
  * tsconfigs stop extraction before an incomplete import map is written.
+ * `jsconfig.json` supplies aliases when its directory has no tsconfig.json.
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
@@ -245,22 +246,25 @@ async function loadTsConfigs(projectRoot, files) {
   const failures = [];
   // Collect the candidate paths in the original file order before reading,
   // so warning emit order matches the previous sequential implementation.
-  const candidates = [];
+  const candidates = new Map();
   for (const f of files) {
     const p = toPosix(f.path);
     const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
-    if (base !== 'tsconfig.json') continue;
+    if (base !== 'tsconfig.json' && base !== 'jsconfig.json') continue;
     const absPath = join(projectRoot, p);
-    if (!existsSync(absPath)) continue;
-    candidates.push({ key: p, absPath });
+    const directory = dirOf(p);
+    if (base === 'tsconfig.json' || !candidates.has(directory)) {
+      candidates.set(directory, { key: p, absPath });
+    }
   }
-  const reads = await readFilesParallel(candidates);
+  const reads = await readFilesParallel([...candidates.values()]);
   for (const { key: p, raw, err } of reads) {
+    const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
     if (err) {
       failures.push({ path: p, stage: 'resolver-config-read', message: err.message });
       // absPath isn't carried through the helper return shape; reconstruct it.
       warnings.push(
-        `Warning: extract-import-map: tsconfig.json at ${join(projectRoot, p)} failed ` +
+        `Warning: extract-import-map: ${base} at ${join(projectRoot, p)} failed ` +
         `to read (${err.message}) — path aliases from this config will ` +
         `not be applied — relative imports unaffected\n`,
       );
@@ -745,43 +749,10 @@ function applyTsAlias(target, wildcard) {
   return target.slice(0, starIdx) + wildcard + target.slice(starIdx + 1);
 }
 
-/**
- * Tree-sitter's TS/JS extractor only records ES module `import` declarations.
- * CommonJS `require('./foo')` is treated as a generic call expression and
- * never enters `analysis.imports`, which would silently drop edges in
- * Node-style codebases. Patch coverage with a focused regex pass on the file
- * content — we only want literal string arguments, so the regex is narrow.
- *
- * Limitations (intentional):
- *   - Computed requires (`require(name)`) are external/dynamic — skipped.
- *   - Template-literal requires are unresolved.
- *   - String concatenation in the argument is unresolved.
- */
-const REQUIRE_LITERAL_RE = /\brequire\(\s*(['"])([^'"`\n]+?)\1\s*\)/g;
-
-/**
- * Strip JS/TS line and block comments before running text-pattern matchers.
- * Replaces with spaces (preserving offsets isn't critical here, but keeping
- * roughly the same length avoids surprising the matcher with collapsed
- * whitespace). Does not attempt to honor string contents — that's fine for
- * the narrow patterns we run (`require('...')`, etc.) because the same
- * comment-or-not heuristic applies uniformly to all matched literals.
- */
 function stripJsLikeComments(content) {
   return content
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '');
-}
-
-function extractRequireSources(content) {
-  const sources = [];
-  let m;
-  const stripped = stripJsLikeComments(content);
-  REQUIRE_LITERAL_RE.lastIndex = 0;
-  while ((m = REQUIRE_LITERAL_RE.exec(stripped)) !== null) {
-    sources.push(m[2]);
-  }
-  return sources;
 }
 
 /**
@@ -852,7 +823,8 @@ function extractKotlinSources(content) {
 export function resolvePythonImport(rawImport, specifiers, file, ctx) {
   if (typeof rawImport !== 'string') return [];
   const src = rawImport;
-  const importerDir = dirOf(toPosix(file.path));
+  const importerPath = toPosix(file.path);
+  const importerDir = dirOf(importerPath);
 
   // Count leading dots; the rest is a dotted module path
   let dots = 0;
@@ -903,22 +875,28 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
         // the package itself: `from . import NAME` binds from `__init__.py`.
         else if (usePkgInit) matches.push(pkgInit);
       }
-      return matches;
+      return matches.filter((target) => target !== importerPath);
     }
 
     const moduleParts = baseParts.concat(tailSegments);
-    return resolvePythonProbe(moduleParts, specifiers, ctx);
+    return resolvePythonProbe(moduleParts, specifiers, ctx).filter((target) => target !== importerPath);
   }
 
   // Absolute import. Walk up from the importer's directory and try every
-  // ancestor as a candidate Python root — the first one where probing
-  // resolves anything wins. This handles the multi-service / multi-package
-  // case where each service's directory acts as its own implicit
+  // ancestor that could be a sys.path root as a candidate — the first one
+  // where probing resolves anything wins. This handles the multi-service /
+  // multi-package case where each service's directory acts as its own implicit
   // sys.path entry (e.g. `import demo_pb2_grpc` from
   // `src/emailservice/email_server.py` should resolve to
   // `src/emailservice/demo_pb2_grpc.py`, NOT fail because the file isn't
   // at `<projectRoot>/demo_pb2_grpc.py`).
   //
+  // Two candidate roots are ruled out below, because Python's import system
+  // does not treat them as sys.path entries: a directory carrying an
+  // `__init__.py` is a package (only its parent goes on sys.path), and the
+  // importing file is never the target of its own import. Both rules narrow
+  // the walk without changing the multi-service case above, whose service
+  // directories carry no `__init__.py`.
   // Importer-scope precedence (deepest ancestor first) means that when
   // the same module name exists in multiple services, each service's
   // file shadows the others — no cross-service edges.
@@ -931,9 +909,29 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
   const importerParts = importerDir ? importerDir.split('/').filter(Boolean) : [];
   for (let i = importerParts.length; i >= 0; i--) {
     const rootParts = importerParts.slice(0, i);
+    // A directory holding an `__init__.py` is a PACKAGE, and Python puts a
+    // package's PARENT on sys.path — never the package itself. Offering one
+    // as a root makes any stdlib or third-party module whose name collides
+    // with a module inside the package (`logging`, `types`, `json`, `email`,
+    // `queue`, ...) resolve to the in-tree file, and lets a module resolve to
+    // itself. Its parent is still a candidate on the next iteration, so the
+    // real `from app.logging import ...` edge is unaffected.
+    if (rootParts.length > 0 && ctx.fileSet.has(`${rootParts.join('/')}/__init__.py`)) {
+      continue;
+    }
     const candidateModule = rootParts.concat(tailSegments);
     const matches = resolvePythonProbe(candidateModule, specifiers, ctx);
-    if (matches.length > 0) return matches;
+    if (matches.length > 0) return matches.filter(target => target !== importerPath);
+
+    // PEP 517 / setuptools src-layout: probe `<ancestor>/src` as a sibling
+    // Python root unless that `src/` directory is itself a Python package
+    // (`src/__init__.py` present).
+    const srcParts = rootParts.concat('src');
+    const srcInit = `${srcParts.join('/')}/__init__.py`;
+    if (!ctx.fileSet.has(srcInit)) {
+      const srcMatches = resolvePythonProbe(srcParts.concat(tailSegments), specifiers, ctx);
+      if (srcMatches.length > 0) return srcMatches.filter(target => target !== importerPath);
+    }
   }
   return [];
 }
@@ -962,23 +960,17 @@ function resolvePythonProbe(moduleParts, specifiers, ctx) {
   }
   if (ctx.fileSet.has(packageInit)) {
     matches.push(packageInit);
-    // Package match: probe each specifier as a submodule
-    if (Array.isArray(specifiers)) {
-      for (const spec of specifiers) {
-        // Wildcard `*` and qualified specifiers (`Foo.bar`) skip; the
-        // surface name is what tree-sitter records for `from pkg import x`.
-        if (!spec || spec === '*' || spec.includes('.')) continue;
-        const subFile = `${base}/${spec}.py`;
-        const subInit = `${base}/${spec}/__init__.py`;
-        if (ctx.fileSet.has(subFile)) matches.push(subFile);
-        else if (ctx.fileSet.has(subInit)) matches.push(subInit);
-      }
-    }
-    return matches;
   }
-
-  // No match — external package.
-  return [];
+  if (Array.isArray(specifiers)) {
+    for (const spec of specifiers) {
+      if (!spec || spec === '*' || spec.includes('.')) continue;
+      const subFile = `${base}/${spec}.py`;
+      const subInit = `${base}/${spec}/__init__.py`;
+      if (ctx.fileSet.has(subFile)) matches.push(subFile);
+      else if (ctx.fileSet.has(subInit)) matches.push(subInit);
+    }
+  }
+  return matches;
 }
 
 // ---------------------------------------------------------------------------
@@ -1228,7 +1220,17 @@ function resolveDottedFqn(fqn, ext, suffixIndex) {
 // ---------------------------------------------------------------------------
 
 export function resolveJavaImport(rawImport, _file, ctx) {
-  return resolveDottedFqn(rawImport, '.java', ctx.javaIndex);
+  const direct = resolveDottedFqn(rawImport, '.java', ctx.javaIndex);
+  if (direct.length > 0 || typeof rawImport !== 'string') return direct;
+  // `import static a.b.C.member` and nested-type imports like
+  // `a.b.Outer.Inner` name a member or nested type, not a file. Probe the
+  // enclosing top-level classes by dropping trailing dotted segments.
+  const segments = rawImport.replace(/\.\*$/, '').split('.');
+  for (let end = segments.length - 1; end > 0; end--) {
+    const matches = resolveDottedFqn(segments.slice(0, end).join('.'), '.java', ctx.javaIndex);
+    if (matches.length > 0) return matches;
+  }
+  return [];
 }
 
 // ---------------------------------------------------------------------------
@@ -1617,6 +1619,22 @@ export function resolveSwiftImport(rawImport, file, ctx) {
   if (!matches) return [];
   const importer = toPosix(file.path);
   return matches.filter(p => p !== importer);
+}
+
+// ---------------------------------------------------------------------------
+// Dart resolver
+//
+// Dart imports are URIs. `dart:` (SDK) and `package:` (pub) URIs carry a
+// scheme and stay unresolved; scheme-less URIs (`foo.dart`,
+// `../widgets/bar.dart`) are relative to the importer's directory.
+// ---------------------------------------------------------------------------
+
+export function resolveDartImport(rawImport, file, _ctx) {
+  if (!rawImport || typeof rawImport !== 'string') return [];
+  const src = rawImport.trim();
+  if (!src || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(src)) return [];
+  const out = resolveRelative(dirOf(toPosix(file.path)), src);
+  return out ? [out] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -2103,21 +2121,16 @@ function resolveImport(imp, file, ctx) {
   if (lang === 'c' || lang === 'cpp') {
     return resolveCppImport(src, file, ctx);
   }
+  if (lang === 'dart') {
+    return resolveDartImport(src, file, ctx);
+  }
   // Ruby is handled via a dedicated pathway because its tree-sitter
   // extractor flattens require vs require_relative into a single field,
   // losing the discriminator the resolver needs.
   return [];
 }
 
-/**
- * Collect extra raw import sources that tree-sitter doesn't capture. Today
- * this is CommonJS require() literals for JS/TS files. Returns an array of
- * import-source strings to be passed through resolveImport().
- */
 function extractExtraImportSources(file, content) {
-  if (TS_JS_LANGS.has(file.language)) {
-    return extractRequireSources(content);
-  }
   if (file.language === 'kotlin') {
     return extractKotlinSources(content);
   }

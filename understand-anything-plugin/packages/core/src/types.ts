@@ -281,6 +281,8 @@ export interface StructuralAnalysis {
     specifiers: string[];
     lineNumber: number;
     kind?: "namespace" | "alias" | "static";
+    isRequire?: boolean;
+    isDynamic?: boolean;
     alias?: string;
     isGlobal?: boolean;
     namespace?: string;

@@ -380,7 +380,9 @@ export function buildResult(file, totalLines, nonEmptyLines, analysis, callGraph
   }
 
   if (callGraph && callGraph.length > 0) {
-    base.callGraph = callGraph;
+    base.callGraph = callGraph.map(entry => entry.caller === '<file>'
+      ? { ...entry, callerId: `file:${process.platform === 'win32' ? file.path.replaceAll('\\', '/') : file.path}` }
+      : entry);
   }
 
   const metrics = {};

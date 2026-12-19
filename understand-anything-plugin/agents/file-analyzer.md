@@ -277,6 +277,10 @@ For C#, the deterministic merge step supplements these edges at three levels: re
 
 **Note on `tested_by`:** It's fine to emit even if you're unsure of the direction (you typically see the relationship while analyzing the *test* file, where the import points back at production). The merge script (`merge-batch-graphs.py`) canonicalizes direction to `production → test` and drops semantically broken edges (test↔test, prod↔prod, orphan endpoint). Path-convention pairing supplements anything you miss.
 
+**File-scope callers.** A `callGraph` entry whose `caller` is `"<file>"` represents file-scope execution. Its `callerId` is the canonical `file:<path>` node ID. Use that file node as the edge source; never create a function named `<file>`. Resolve the callee from source and imports before emitting the relationship.
+
+Anonymous callback and lambda bodies retain their own caller identity, including location-qualified names when no binding exists. Instance field initializers use `Class.<instance_initializer>`. Do not reassign these callers to the file node. Python parameter defaults belong to the scope evaluating the definition; function bodies belong to the defined function. Resolve synthetic caller identities against their source scope before creating graph endpoints.
+
 #### Edges for non-code files:
 
 | Edge Type | When to Create | Weight | Direction |
