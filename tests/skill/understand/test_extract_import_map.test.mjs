@@ -86,6 +86,20 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     expect(result.output.importMap['client.cts']).toEqual(['helper.cjs']);
   });
 
+  it.each([false, true])('selects tsconfig before parsing a superseded jsconfig (reverse=%s)', (reverse) => {
+    const source = {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      'jsconfig.json': '{ invalid',
+      'src/index.js': "import '@/helper';",
+      'src/helper.js': 'export const helper = 1;',
+    };
+    projectRoot = setupTree(source);
+    const files = Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'javascript', fileCategory: path.endsWith('.json') ? 'config' : 'code' }));
+    const result = runScript(projectRoot, { projectRoot, files: reverse ? files.reverse() : files });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.js']).toEqual(['src/helper.js']);
+  });
+
   let projectRoot;
 
   afterEach(() => {
@@ -645,6 +659,71 @@ import('./' + name);`,
     expect(result.output.importMap['src/app.ts']).toContain('lib/thing.ts');
   });
 
+  // ── jsconfig.json path aliases ──────────────────────────────────────────
+  //
+  // `create-next-app` writes jsconfig.json (not tsconfig.json) when you
+  // decline TypeScript, carrying the identical `compilerOptions.paths`.
+  // Matching only the literal filename "tsconfig.json" meant every alias in a
+  // JS-only Next.js project resolved to nothing, so the graph lost all of its
+  // app→lib import edges.
+
+  it('resolves jsconfig.json paths aliases in a JS-only project', () => {
+    projectRoot = setupTree({
+      'jsconfig.json': JSON.stringify({
+        compilerOptions: {
+          baseUrl: '.',
+          paths: { '@/*': ['./*'] },
+        },
+      }),
+      'app/page.js': `import { x } from '@/lib/thing.js';\nconst _ = x;\n`,
+      'lib/thing.js': `export const x = 1;\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'app/page.js', language: 'javascript', fileCategory: 'code' },
+        { path: 'lib/thing.js', language: 'javascript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['app/page.js']).toContain('lib/thing.js');
+  });
+
+  it('prefers tsconfig.json over jsconfig.json when a directory holds both', () => {
+    // A vestigial jsconfig alongside a real tsconfig must not win, whichever
+    // order the parallel reads happen to complete in. Only the tsconfig alias
+    // (@ts/*) resolves; the jsconfig-only alias (@js/*) does not.
+    projectRoot = setupTree({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { paths: { '@ts/*': ['./lib/*'] } },
+      }),
+      'jsconfig.json': JSON.stringify({
+        compilerOptions: { paths: { '@js/*': ['./lib/*'] } },
+      }),
+      'src/app.ts': `import { x } from '@ts/thing';\nimport { y } from '@js/other';\nconst _ = x + y;\n`,
+      'lib/thing.ts': `export const x = 1;\n`,
+      'lib/other.ts': `export const y = 2;\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'lib/thing.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'lib/other.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/app.ts']).toContain('lib/thing.ts');
+    expect(result.output.importMap['src/app.ts']).not.toContain('lib/other.ts');
+  });
+
   // ── #294: NodeNext / ESM TypeScript `.js → .ts` rewrite ────────────────
   //
   // Under `moduleResolution: NodeNext`, TypeScript does NOT rewrite import
@@ -791,6 +870,28 @@ import('./' + name);`,
 });
 
 describe('extract-import-map.mjs — Python resolver', () => {
+  it('resolves namespace package submodules in src layouts without creating package nodes', () => {
+    const source = {
+      'tests/test_namespace.py': 'from namespace_pkg import helper\nfrom namespace_pkg.deep import child\nfrom namespace_pkg import absent\n',
+      'src/namespace_pkg/helper.py': 'VALUE = 42\n',
+      'src/namespace_pkg/deep/child.py': 'VALUE = 43\n',
+      'src/namespace_pkg/other.py': 'VALUE = 44\n',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'python', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['tests/test_namespace.py']).toEqual(['src/namespace_pkg/deep/child.py', 'src/namespace_pkg/helper.py']);
+  });
+
+  it('excludes relative self imports and stops at the first absolute module', async () => {
+    const { resolvePythonImport } = await import(pathToFileURL(SCRIPT).href);
+    const context = { fileSet: new Set(['src/main.py', 'main.py', 'src/helper.py']) };
+    const importer = { path: 'src/main.py' };
+    expect(resolvePythonImport('main', [], importer, context)).toEqual([]);
+    expect(resolvePythonImport('.', ['main', 'helper'], importer, context)).toEqual(['src/helper.py']);
+    expect(resolvePythonImport('.main', [], importer, context)).toEqual([]);
+  });
+
   let projectRoot;
 
   afterEach(() => {
@@ -993,6 +1094,66 @@ describe('extract-import-map.mjs — Python resolver', () => {
     expect(result.output.importMap['app.py']).toEqual(['local.py']);
   });
 
+  // Regression for #621: the absolute-import walk-up offered every ancestor
+  // directory as a candidate sys.path root, including directories that hold
+  // an `__init__.py`. Those are packages, and Python puts a package's PARENT
+  // on sys.path — never the package itself. Offering one let a module inside
+  // the package shadow the stdlib module of the same name, and let a module
+  // resolve to itself.
+  it('does not treat a package directory as a sys.path root', () => {
+    projectRoot = setupTree({
+      'service/app/__init__.py': `# package\n`,
+      // `service/app/logging.py` shadows the stdlib `logging` module by name.
+      'service/app/logging.py': `import logging\n`,
+      // `service/` has no __init__.py -> legitimately a sys.path root, so
+      // `from app.logging import ...` is still a real in-tree edge.
+      'service/app/main.py': `from app.logging import get_logger\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'service/app/__init__.py', language: 'python', fileCategory: 'code' },
+        { path: 'service/app/logging.py', language: 'python', fileCategory: 'code' },
+        { path: 'service/app/main.py', language: 'python', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `import logging` inside the package is the stdlib module: the in-tree
+    // `service/app/logging.py` is not on sys.path, so there is no edge — and
+    // above all no self-edge.
+    expect(result.output.importMap['service/app/logging.py']).toEqual([]);
+    // The genuine edge survives: `service/` is still a candidate root.
+    expect(result.output.importMap['service/app/main.py']).toEqual([
+      'service/app/logging.py',
+    ]);
+  });
+
+  it('never resolves a python import to the importing file', () => {
+    projectRoot = setupTree({
+      // No __init__.py anywhere — PEP 420 namespace packages throughout.
+      'src/svc/main.py': `import svc.main\nimport helpers\n`,
+      'src/svc/helpers.py': `def help(): pass\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/svc/main.py', language: 'python', fileCategory: 'code' },
+        { path: 'src/svc/helpers.py', language: 'python', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `import svc.main` from `src/svc/main.py` resolves to itself under the
+    // `src/` root; a module is never its own import target. `import helpers`
+    // is the real sibling edge and must be kept.
+    expect(result.output.importMap['src/svc/main.py']).toEqual([
+      'src/svc/helpers.py',
+    ]);
+  });
+
   it('resolves absolute imports against the importers per-service root in multi-service repos', () => {
     // Mirrors microservices-demo: each service ships its own sibling files
     // under src/<service>/, and uses bare `import helpers` to reach them.
@@ -1034,6 +1195,103 @@ describe('extract-import-map.mjs — Python resolver', () => {
     expect(result.output.importMap['src/svc_b/main.py']).not.toContain(
       'src/svc_a/helpers.py',
     );
+  });
+
+  it('resolves absolute imports from tests/ across Python src-layout roots (#816)', () => {
+    projectRoot = setupTree({
+      'pkg/src/mymod/__init__.py': '',
+      'pkg/src/mymod/core.py': `def answer():\n    return 42\n`,
+      'pkg/src/mymod/other.py': `from mymod.core import answer\n`,
+      'pkg/tests/test_core.py': `from mymod.core import answer\n`,
+      'pkg/tests/conftest.py': `from mymod import core\n`,
+      'other_pkg/src/mymod/__init__.py': '',
+      'other_pkg/src/mymod/core.py': `def answer():\n    return 99\n`,
+      'other_pkg/tests/unit/test_core.py': `from mymod.core import answer\n`,
+      // Project directory itself named `src` containing its own `src/` layout root.
+      'components/src/src/mymod/__init__.py': '',
+      'components/src/src/mymod/core.py': `def answer():\n    return 7\n`,
+      'components/src/tests/test_core.py': `from mymod.core import answer\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'pkg/src/mymod/__init__.py',
+        'pkg/src/mymod/core.py',
+        'pkg/src/mymod/other.py',
+        'pkg/tests/test_core.py',
+        'pkg/tests/conftest.py',
+        'other_pkg/src/mymod/__init__.py',
+        'other_pkg/src/mymod/core.py',
+        'other_pkg/tests/unit/test_core.py',
+        'components/src/src/mymod/__init__.py',
+        'components/src/src/mymod/core.py',
+        'components/src/tests/test_core.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['pkg/src/mymod/other.py']).toEqual([
+      'pkg/src/mymod/core.py',
+    ]);
+    expect(result.output.importMap['pkg/tests/test_core.py']).toEqual([
+      'pkg/src/mymod/core.py',
+    ]);
+    expect(result.output.importMap['pkg/tests/conftest.py']).toEqual([
+      'pkg/src/mymod/__init__.py',
+      'pkg/src/mymod/core.py',
+    ]);
+    // Importer-scope precedence: each sub-package resolves to its own sibling
+    // src/ root rather than leaking across packages.
+    expect(result.output.importMap['other_pkg/tests/unit/test_core.py']).toEqual([
+      'other_pkg/src/mymod/core.py',
+    ]);
+    expect(result.output.importMap['components/src/tests/test_core.py']).toEqual([
+      'components/src/src/mymod/core.py',
+    ]);
+  });
+
+  it('keeps direct ancestor precedence ahead of sibling src/ (#816)', () => {
+    projectRoot = setupTree({
+      'svc/helper.py': `VALUE = "direct"\n`,
+      'svc/src/helper.py': `VALUE = "src"\n`,
+      'svc/tests/test_precedence.py': `import helper\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'svc/helper.py',
+        'svc/src/helper.py',
+        'svc/tests/test_precedence.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    // Direct ancestor `svc/helper.py` wins over sibling `svc/src/helper.py`.
+    expect(result.output.importMap['svc/tests/test_precedence.py']).toEqual([
+      'svc/helper.py',
+    ]);
+  });
+
+  it('does not treat a Python package directory named src/ (with __init__.py) as a src-layout root (#816)', () => {
+    projectRoot = setupTree({
+      'src/__init__.py': '',
+      'src/config.py': `DEBUG = True\n`,
+      'tests/test_external.py': `import config\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'src/__init__.py',
+        'src/config.py',
+        'tests/test_external.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['tests/test_external.py']).toEqual([]);
   });
 });
 
@@ -1206,6 +1464,34 @@ describe('extract-import-map.mjs — Java resolver', () => {
     // java.util/java.io are external (no project file matches the suffix);
     // x.Local maps via suffix to src/x/Local.java.
     expect(result.output.importMap['src/x/App.java']).toEqual(['src/x/Local.java']);
+  });
+
+  it('resolves static-member and nested-class imports to their enclosing file', () => {
+    projectRoot = setupTree({
+      'src/main/java/com/example/App.java':
+        `package com.example;\n\nimport static com.example.util.Util.helper;\nimport com.example.model.Outer.Inner;\n\npublic class App { }\n`,
+      'src/main/java/com/example/util/Util.java':
+        `package com.example.util;\n\npublic final class Util { public static void helper() {} }\n`,
+      'src/main/java/com/example/model/Outer.java':
+        `package com.example.model;\n\npublic class Outer { public static class Inner {} }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/main/java/com/example/App.java', language: 'java', fileCategory: 'code' },
+        { path: 'src/main/java/com/example/util/Util.java', language: 'java', fileCategory: 'code' },
+        { path: 'src/main/java/com/example/model/Outer.java', language: 'java', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `...Util.helper` and `...Outer.Inner` name a member / nested type rather
+    // than a file; the dependency belongs to the enclosing top-level class.
+    expect([...result.output.importMap['src/main/java/com/example/App.java']].sort()).toEqual([
+      'src/main/java/com/example/model/Outer.java',
+      'src/main/java/com/example/util/Util.java',
+    ]);
   });
 });
 
@@ -1814,6 +2100,50 @@ describe('extract-import-map.mjs — Swift resolver', () => {
     expect(result.status).toBe(0);
     expect(result.output.importMap['Sources/App/View.swift']).toEqual([]);
     expect(result.output.stats.totalEdges).toBe(0);
+  });
+});
+
+describe('extract-import-map.mjs — Dart resolver', { timeout: 20_000 }, () => {
+  let projectRoot;
+
+  afterEach(() => {
+    if (projectRoot) {
+      rmSync(projectRoot, { recursive: true, force: true });
+      projectRoot = null;
+    }
+  });
+
+  it('resolves relative Dart imports against the importer directory', () => {
+    projectRoot = setupTree({
+      'lib/screens/home_screen.dart':
+        `import 'dart:async';\n` +
+        `import 'package:flutter/material.dart';\n` +
+        `import '../app_state.dart';\n` +
+        `import '../widgets/chip.dart';\n` +
+        `import 'detail_screen.dart';\n\n` +
+        `class HomeScreen {}\n`,
+      'lib/screens/detail_screen.dart': `class DetailScreen {}\n`,
+      'lib/widgets/chip.dart': `class Chip {}\n`,
+      'lib/app_state.dart': `class AppState {}\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'lib/screens/home_screen.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/screens/detail_screen.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/widgets/chip.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/app_state.dart', language: 'dart', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `dart:` and `package:` URIs are external and stay unresolved.
+    expect(result.output.importMap['lib/screens/home_screen.dart']).toEqual([
+      'lib/app_state.dart',
+      'lib/screens/detail_screen.dart',
+      'lib/widgets/chip.dart',
+    ]);
   });
 });
 
