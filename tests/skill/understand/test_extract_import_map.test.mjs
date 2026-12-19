@@ -1676,11 +1676,11 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
         stage: 'resolver-config-parse',
       }),
     ]);
-    expect(result.stderr).toMatch(
+    expect(result.stderr.replaceAll('\\', '/')).toMatch(
       /workspace package\.json at .*packages\/broken\/package\.json failed to parse/,
     );
     // The broken manifest outside the workspace globs stays silent.
-    expect(result.stderr).not.toContain('fixtures/other/package.json');
+    expect(result.stderr.replaceAll('\\', '/')).not.toContain('fixtures/other/package.json');
     expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
       'packages/ok/src/index.ts',
     ]);
