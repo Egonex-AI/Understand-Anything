@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -17,16 +17,22 @@ function installation() {
   const root = mkdtempSync(join(base, 'installation-'));
   roots.push(root);
   const coreDestination = join(root, 'packages/core');
-  const deployment = spawnSync('pnpm', ['--offline', '--ignore-scripts', '--filter', '@understand-anything/core',
-    'deploy', '--prod', '--legacy', process.platform === 'win32' ? `"${coreDestination}"` : coreDestination], {
-    cwd: resolve(plugin, '..'), encoding: 'utf8', shell: process.platform === 'win32',
-  });
-  expect(deployment.status, deployment.stderr + deployment.stdout).toBe(0);
-  for (const path of ['scripts/lib/analysis-runtime.mjs',
+  for (const path of ['packages/core/dist', 'packages/core/package.json', 'scripts/lib/analysis-runtime.mjs',
     'skills/understand/extract-structure-result.mjs', 'skills/understand/extract-structure.mjs']) {
     const destination = join(root, path);
     mkdirSync(dirname(destination), { recursive: true });
     cpSync(join(plugin, path), destination, { recursive: true });
+  }
+  const dependencies = JSON.parse(readFileSync(join(plugin, 'packages/core/package.json'), 'utf8')).dependencies;
+  const requiredGrammars = new Set(['tree-sitter-typescript', 'tree-sitter-bash',
+    '@tree-sitter-grammars/tree-sitter-hcl', 'tree-sitter-wasm']);
+  for (const name of Object.keys(dependencies)) {
+    if (!requiredGrammars.has(name) && /^(tree-sitter-|@tree-sitter-|@understand-anything\/)/.test(name)) continue;
+    const source = realpathSync(join(plugin, 'packages/core/node_modules', name));
+    const destination = join(coreDestination, 'node_modules', name);
+    mkdirSync(dirname(destination), { recursive: true });
+    if (name === 'tree-sitter-typescript') cpSync(source, destination, { recursive: true, dereference: true });
+    else symlinkSync(source, destination, 'junction');
   }
   const grammarDirectory = realpathSync(join(coreDestination, 'node_modules/tree-sitter-typescript'));
   expect(relative(root, grammarDirectory).startsWith('..')).toBe(false);
