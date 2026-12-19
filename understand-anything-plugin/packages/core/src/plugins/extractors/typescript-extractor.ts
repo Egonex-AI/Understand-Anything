@@ -1,6 +1,7 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { getStringValue } from "./base-extractor.js";
+import { getStringValue, traverse } from "./base-extractor.js";
+import JSON5 from "json5";
 import { collectValueFunctions, extractValueFunctions } from "./typescript-values.js";
 
 /**
@@ -127,6 +128,22 @@ export class TypeScriptExtractor implements LanguageExtractor {
         exportedNames,
       );
     }
+
+    traverse(rootNode, (node) => {
+      if (node.type !== "call_expression") return;
+      const callee = node.childForFieldName("function");
+      const isRequire = callee?.type === "identifier" && callee.text === "require";
+      const isDynamic = callee?.type === "import";
+      if (!isRequire && !isDynamic) return;
+      const argument = node.childForFieldName("arguments")?.namedChildren.find(child => child.type !== "comment");
+      if (argument?.type !== "string") return;
+      imports.push({
+        source: JSON5.parse(argument.text),
+        specifiers: [],
+        lineNumber: node.startPosition.row + 1,
+        ...(isRequire ? { isRequire: true } : { isDynamic: true }),
+      });
+    });
 
     return { functions, classes, imports, exports };
   }

@@ -1197,7 +1197,7 @@ function resolveWorkspaceImport(specifier, ctx, isRequire = false) {
  * targets are anchored at THAT tsconfig's directory, matching the way the
  * TypeScript compiler resolves nested project configs.
  */
-export function resolveTsJsImport(rawImport, file, ctx, isRequire = false) {
+export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDynamic = false) {
   if (!rawImport || typeof rawImport !== 'string') return null;
   const src = rawImport.trim();
   if (!src) return null;
@@ -1255,8 +1255,8 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false) {
   // Workspace monorepo packages: a bare specifier is not external when the
   // root manifest declares it as a workspace member. Consult the workspace
   // index before giving up; non-workspace bare specifiers still return null.
-  const commonJsTs = /[.]cts$/i.test(file.path)
-    || (/[.]tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs');
+  const commonJsTs = (!isDynamic && /[.]cts$/i.test(file.path))
+    || (/[.][cm]?tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs');
   const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire || commonJsTs);
   if (workspaceResolved) return workspaceResolved;
 
@@ -1294,43 +1294,10 @@ function applyTsAlias(target, wildcard) {
   return target.slice(0, starIdx) + wildcard + target.slice(starIdx + 1);
 }
 
-/**
- * Tree-sitter's TS/JS extractor only records ES module `import` declarations.
- * CommonJS `require('./foo')` is treated as a generic call expression and
- * never enters `analysis.imports`, which would silently drop edges in
- * Node-style codebases. Patch coverage with a focused regex pass on the file
- * content — we only want literal string arguments, so the regex is narrow.
- *
- * Limitations (intentional):
- *   - Computed requires (`require(name)`) are external/dynamic — skipped.
- *   - Template-literal requires are unresolved.
- *   - String concatenation in the argument is unresolved.
- */
-const REQUIRE_LITERAL_RE = /\brequire\(\s*(['"])([^'"`\n]+?)\1\s*\)/g;
-
-/**
- * Strip JS/TS line and block comments before running text-pattern matchers.
- * Replaces with spaces (preserving offsets isn't critical here, but keeping
- * roughly the same length avoids surprising the matcher with collapsed
- * whitespace). Does not attempt to honor string contents — that's fine for
- * the narrow patterns we run (`require('...')`, etc.) because the same
- * comment-or-not heuristic applies uniformly to all matched literals.
- */
 function stripJsLikeComments(content) {
   return content
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '');
-}
-
-function extractRequireSources(content) {
-  const sources = [];
-  let m;
-  const stripped = stripJsLikeComments(content);
-  REQUIRE_LITERAL_RE.lastIndex = 0;
-  while ((m = REQUIRE_LITERAL_RE.exec(stripped)) !== null) {
-    sources.push(m[2]);
-  }
-  return sources;
 }
 
 /**
@@ -2358,7 +2325,7 @@ function resolveImport(imp, file, ctx) {
   const lang = file.language;
   const src = imp.source;
   if (TS_JS_LANGS.has(lang)) {
-    const out = resolveTsJsImport(src, file, ctx, imp.isRequire === true);
+    const out = resolveTsJsImport(src, file, ctx, imp.isRequire === true, imp.isDynamic === true);
     return out ? [out] : [];
   }
   if (lang === 'python') {
@@ -2397,15 +2364,7 @@ function resolveImport(imp, file, ctx) {
   return [];
 }
 
-/**
- * Collect extra raw import sources that tree-sitter doesn't capture. Today
- * this is CommonJS require() literals for JS/TS files. Returns an array of
- * import-source strings to be passed through resolveImport().
- */
 function extractExtraImportSources(file, content) {
-  if (TS_JS_LANGS.has(file.language)) {
-    return extractRequireSources(content);
-  }
   if (file.language === 'kotlin') {
     return extractKotlinSources(content);
   }

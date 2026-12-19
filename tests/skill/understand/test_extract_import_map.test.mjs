@@ -369,6 +369,99 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     ]);
   });
 
+  it.each(['js', 'ts', 'cjs', 'mjs', 'cts', 'mts'])('resolves executable literals without scanning string contents in %s', extension => {
+    const importer = `src/main.${extension}`;
+    const sources = {
+      [importer]: String.raw`const url = "https://example.com"; require('./real');
+const marker = "/*"; require(/* module */ './other');
+const docs = "require('./fake')";
+const pattern = /require\('.\/fake'\)/;
+const template = "import('./fake')";
+loader.require('./fake');
+loader.import('./fake');
+import(/* chunk */ './l\u0061zy', { with: { type: 'json' } });
+require(name);
+import('./' + name);`,
+      'src/real.ts': 'export {};',
+      'src/other.ts': 'export {};',
+      'src/lazy.ts': 'export {};',
+      'src/fake.ts': 'export {};',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: Object.keys(sources).map(path => ({ path, language: /\.(?:c|m)?js$/.test(path) ? 'javascript' : 'typescript', fileCategory: 'code' })),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap[importer]).toEqual(['src/lazy.ts', 'src/other.ts', 'src/real.ts']);
+  });
+
+  it('resolves dynamic import() calls in value and type positions', () => {
+    projectRoot = setupTree({
+      'src/main.ts': [
+        "import { local } from './local';",
+        "export const load = () => import('./lazy');",
+        "export type Shape = import('./types').Shape;",
+        "export let q: typeof import('./query');",
+        'export const all = [local];',
+        "// import('./commented') is not a dependency",
+      ].join('\n'),
+      'src/local.ts': 'export const local = 1;',
+      'src/lazy.ts': 'export default 1;',
+      'src/types.ts': 'export type Shape = {};',
+      'src/query.ts': 'export type Query = {};',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'src/main.ts',
+        'src/local.ts',
+        'src/lazy.ts',
+        'src/types.ts',
+        'src/query.ts',
+      ].map(path => ({
+        path,
+        language: 'typescript',
+        fileCategory: 'code',
+      })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual([
+      'src/lazy.ts',
+      'src/local.ts',
+      'src/query.ts',
+      'src/types.ts',
+    ]);
+  });
+
+  it('ignores import() text inside strings and template literals', () => {
+    projectRoot = setupTree({
+      'src/main.ts': [
+        'export const example = "import(\'./lazy\')";',
+        'export const template = `import(\'./lazy\')`;',
+        'export const docs = "call import(\'./lazy\') to load it";',
+      ].join('\n'),
+      // A dynamic import inside `${...}` is code again and remains an edge.
+      'src/interp.ts': 'export const load = () => `${import(\'./lazy\')}`;',
+      'src/lazy.ts': 'export default 1;',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: ['src/main.ts', 'src/interp.ts', 'src/lazy.ts'].map(path => ({
+        path,
+        language: 'typescript',
+        fileCategory: 'code',
+      })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual([]);
+    expect(result.output.importMap['src/interp.ts']).toEqual(['src/lazy.ts']);
+  });
+
   it('resolves per-package tsconfig paths in a monorepo without cross-package leakage', () => {
     // Two pnpm-workspace packages, each carrying its own tsconfig with its
     // own `paths`. The resolver MUST dispatch per-importer to the nearest
@@ -867,6 +960,28 @@ describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () =
     expect(r.status, r.stderr).toBe(0);
     expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/src/cjs.ts']);
     expect(r.output.importMap['esm/index.ts']).toEqual(['packages/shared/src/esm.ts']);
+  });
+
+  it('selects workspace export conditions for static, dynamic and require imports', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'tsconfig.json': '{"compilerOptions":{"module":"nodenext"}}',
+      'compiled/tsconfig.json': '{"compilerOptions":{"module":"commonjs"}}',
+      'packages/shared/package.json': '{"name":"shared","exports":{"import":"./esm.ts","require":"./cjs.ts"}}',
+      'packages/shared/esm.ts': 'export const value = 1;',
+      'packages/shared/cjs.ts': 'export const value = 2;',
+      'src/dynamic.cts': "const loaded = import('shared');",
+      'src/dynamic.cjs': "const loaded = import('shared');",
+      'src/static.cts': "import { value } from 'shared';",
+      'src/mixed.cjs': "const loaded = import('shared'); const sync = require('shared');",
+      'compiled/dynamic.ts': "const loaded = import('shared');",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/dynamic.cts']).toEqual(['packages/shared/esm.ts']);
+    expect(result.output.importMap['src/dynamic.cjs']).toEqual(['packages/shared/esm.ts']);
+    expect(result.output.importMap['src/static.cts']).toEqual(['packages/shared/cjs.ts']);
+    expect(result.output.importMap['src/mixed.cjs']).toEqual(['packages/shared/cjs.ts', 'packages/shared/esm.ts']);
+    expect(result.output.importMap['compiled/dynamic.ts']).toEqual(['packages/shared/cjs.ts']);
   });
 
   it('uses a runtime default before a nested type-only workspace target', () => {
