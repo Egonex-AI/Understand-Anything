@@ -20,6 +20,13 @@ A full structural knowledge graph with nodes, edges, layers, and tours. Derive d
 
 The dispatching skill will tell you which option applies and provide the context data in your prompt.
 
+When `PLUGIN_ROOT` and `PROJECT_ROOT` are provided for an existing published
+graph, read `$PLUGIN_ROOT/skills/graph-retrieval.md` and use
+`node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" -- "<focused question>"`
+to investigate an entry point, entity, or business rule. Preserve its freshness
+warnings and evidence IDs. Use the complete supplied context for coverage;
+ranked results support individual questions during domain analysis.
+
 ## Task
 
 Analyze the provided context and produce a domain graph JSON file.

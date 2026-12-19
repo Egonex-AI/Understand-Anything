@@ -369,6 +369,18 @@ export class Greeter {
       expect(empty.structure?.functions).toEqual([]);
     });
 
+    it.each([
+      ["an arrow chain", "export const make =\n    (a: string) =>\n    (b: string) => {\n        return a + b;\n    };\n", [1, 5]],
+      ["a function expression", "export const make =\n    function (a: string) {\n        return a;\n    };\n", [1, 4]],
+    ])("keeps file scope when %s starts on the line after `=`", (_name, code, lineRange) => {
+      const result = plugin.analyzeFileStrict("test.ts", code);
+      expect(result.status).toBe("succeeded");
+      expect(result.symbolEvidence?.functions).toEqual([
+        { name: "make", scope: { kind: "file" }, lineRange },
+      ]);
+      expect(result.symbolEvidence?.coverage.gaps).toEqual([]);
+    });
+
     it("uses the same extractor and preserves evidence of unextracted members", () => {
       const code = "class A { run() {} callback = () => {}; }";
       const strict = plugin.analyzeFileStrict("test.ts", code);
@@ -376,6 +388,37 @@ export class Greeter {
       expect(strict.structure).toEqual(plugin.analyzeFile("test.ts", code));
       expect(strict.structure?.classes[0].methods).toEqual(["run"]);
       expect(strict.symbolEvidence?.coverage.gaps).toContainEqual(expect.objectContaining({ scope: { kind: "class", name: "A" }, name: "callback" }));
+    });
+
+    it("binds a multiline exported arrow to its direct declarator's file scope", () => {
+      const code = "export const keep =\n  (value: number): number => value;\n";
+      const strict = plugin.analyzeFileStrict("test.ts", code);
+      expect(strict.status).toBe("succeeded");
+      const structural = strict.structure?.functions.find(fn => fn.name === "keep");
+      expect(structural?.lineRange).toEqual([1, 2]);
+      expect(strict.symbolEvidence?.functions).toContainEqual({
+        name: "keep", scope: { kind: "file" }, lineRange: [1, 2],
+      });
+      expect(strict.symbolEvidence?.coverage.gaps.some(gap => gap.name === "keep")).toBe(false);
+    });
+
+    it.each(["const", "export const", "var"])("matches multiline expressions in a %s declaration", prefix => {
+      const strict = plugin.analyzeFileStrict("test.ts", `${prefix} first =\n  () => 1,\n  second =\n  function () { return 2; };`);
+      expect(strict.status).toBe("succeeded");
+      expect(strict.symbolEvidence?.functions).toEqual([
+        { name: "first", scope: { kind: "file" }, lineRange: [1, 4] },
+        { name: "second", scope: { kind: "file" }, lineRange: [1, 4] },
+      ]);
+      expect(strict.symbolEvidence?.coverage.gaps).toEqual([]);
+    });
+
+    it("retains scoped evidence for same-line duplicate declarations", () => {
+      const strict = plugin.analyzeFileStrict("test.js", "function f() {} function f() {}");
+      expect(strict.status).toBe("succeeded");
+      expect(strict.symbolEvidence?.functions.filter(fn => fn.name === "f")).toEqual([
+        { name: "f", scope: { kind: "file" }, lineRange: [1, 1] },
+        { name: "f", scope: { kind: "file" }, lineRange: [1, 1] },
+      ]);
     });
 
     it.each(["test.js", "test.jsx", "test.ts", "test.tsx"])("exposes unresolved computed and escaped names in %s", (filePath) => {
