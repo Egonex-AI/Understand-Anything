@@ -1,7 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
+import { initializeBlockGrammars } from "../plugins/parsers/block-grammars.js";
+
+beforeAll(initializeBlockGrammars);
 import { MarkdownParser } from "../plugins/parsers/markdown-parser.js";
 import { YAMLConfigParser } from "../plugins/parsers/yaml-parser.js";
-import { JSONConfigParser, stripJsoncSyntax } from "../plugins/parsers/json-parser.js";
+import { JSONConfigParser } from "../plugins/parsers/json-parser.js";
 import { TOMLParser } from "../plugins/parsers/toml-parser.js";
 import { EnvParser } from "../plugins/parsers/env-parser.js";
 import { DockerfileParser } from "../plugins/parsers/dockerfile-parser.js";
@@ -149,10 +152,9 @@ describe("JSONConfigParser", () => {
     expect(refs).toHaveLength(0);
   });
 
-  it("handles invalid JSON gracefully", () => {
+  it("rejects invalid JSON with its source filename", () => {
     const content = "not json at all";
-    const result = parser.analyzeFile("broken.json", content);
-    expect(result.sections).toHaveLength(0);
+    expect(() => parser.analyzeFile("broken.json", content)).toThrow(/broken.json: .* at offset/);
   });
 
   it("declares json plus the JSON-flavored special formats as supported languages", () => {
@@ -180,33 +182,43 @@ describe("JSONConfigParser", () => {
     const result = parser.analyzeFile("config.jsonc", content);
     expect(result.sections!.map((s) => s.name)).toEqual(["url", "note"]);
   });
-});
 
-describe("stripJsoncSyntax", () => {
-  it("strips line comments", () => {
-    expect(stripJsoncSyntax('{"a": 1} // tail')).toBe('{"a": 1} ');
+  it("uses top-level keys to calculate non-inverted section ranges", () => {
+    const content = [
+      "{",
+      '  "description": "mentions target",',
+      '  /* "target" before the nested key */',
+      '  "nested": {',
+      '    "target": 1',
+      "  },",
+      '  "\\u0074arget": 2,',
+      '  "last": { "target": 3 }',
+      "}",
+    ].join("\n") + "\n";
+
+    const result = parser.analyzeFile("config.jsonc", content);
+    expect(result.sections).toEqual([
+      { name: "description", level: 1, lineRange: [2, 2] },
+      { name: "nested", level: 1, lineRange: [4, 6] },
+      { name: "target", level: 1, lineRange: [7, 7] },
+      { name: "last", level: 1, lineRange: [8, 8] },
+    ]);
   });
 
-  it("strips block comments", () => {
-    expect(stripJsoncSyntax('{/* x */ "a": 1}')).toBe('{ "a": 1}');
+  it("keeps valid ranges for minified JSON", () => {
+    const result = parser.analyzeFile("minified.json", '{"a":1,"b":{"c":2},"d":[3,4]}');
+    expect(result.sections!.map((section) => section.lineRange)).toEqual([
+      [1, 1],
+      [1, 1],
+      [1, 1],
+    ]);
   });
 
-  it("strips trailing commas before } and ]", () => {
-    expect(stripJsoncSyntax('{"a": 1,}')).toBe('{"a": 1}');
-    expect(stripJsoncSyntax('[1, 2,]')).toBe('[1, 2]');
-  });
-
-  it("does not strip // inside strings", () => {
-    expect(stripJsoncSyntax('{"u": "http://x"}')).toBe('{"u": "http://x"}');
-  });
-
-  it("handles escaped quotes inside strings", () => {
-    expect(stripJsoncSyntax('{"q": "say \\"hi\\""}')).toBe('{"q": "say \\"hi\\""}');
-  });
-
-  it("leaves plain JSON unchanged", () => {
-    const plain = '{"a": 1, "b": [2, 3]}';
-    expect(stripJsoncSyntax(plain)).toBe(plain);
+  it("handles JSONC with CR line endings", () => {
+    const result = parser.analyzeFile("config.jsonc", '{\r// comment\r"a": 1\r}');
+    expect(result.sections).toEqual([
+      { name: "a", level: 1, lineRange: [3, 3] },
+    ]);
   });
 });
 
@@ -353,6 +365,53 @@ type Mutation {
     const result = parser.analyzeFile("schema.graphql", content);
     expect(result.definitions!.some(d => d.name === "Role" && d.kind === "enum")).toBe(true);
   });
+
+  it("does not let a scalar inherit a following type's fields or line range", () => {
+    // Arrange — a custom scalar declared above an object type (a ubiquitous
+    // pattern, e.g. `scalar DateTime`). scalar has no brace body of its own.
+    const content = `scalar DateTime
+
+type User {
+  id: ID!
+  name: String!
+}`;
+
+    // Act
+    const result = parser.analyzeFile("schema.graphql", content);
+
+    // Assert — the scalar is body-less: no stolen fields, single-line range.
+    const scalar = result.definitions!.find(d => d.name === "DateTime");
+    expect(scalar).toMatchObject({ kind: "scalar", lineRange: [1, 1] });
+    expect(scalar!.fields).toEqual([]);
+
+    // The following type keeps its own fields and range.
+    const user = result.definitions!.find(d => d.name === "User");
+    expect(user).toMatchObject({ kind: "type", lineRange: [3, 6] });
+    expect(user!.fields).toEqual(["id", "name"]);
+  });
+
+  it("does not let a union inherit a following type's fields or line range", () => {
+    // Arrange — a union declared above an object type. union has no brace body.
+    const content = `union SearchResult = User | Post
+
+type Post {
+  id: ID!
+  title: String!
+}`;
+
+    // Act
+    const result = parser.analyzeFile("schema.graphql", content);
+
+    // Assert — the union is body-less: no stolen fields, single-line range.
+    const union = result.definitions!.find(d => d.name === "SearchResult");
+    expect(union).toMatchObject({ kind: "union", lineRange: [1, 1] });
+    expect(union!.fields).toEqual([]);
+
+    // The following type is unaffected.
+    const post = result.definitions!.find(d => d.name === "Post");
+    expect(post).toMatchObject({ kind: "type", lineRange: [3, 6] });
+    expect(post!.fields).toEqual(["id", "title"]);
+  });
 });
 
 describe("ProtobufParser", () => {
@@ -492,6 +551,244 @@ describe("SQLParser edge cases", () => {
     expect(result.definitions).toBeDefined();
     expect(result.definitions!.some(d => d.name === "active" && d.kind === "view")).toBe(true);
   });
+
+  it("keeps the schema in schema-qualified names", () => {
+    const content = `CREATE TABLE public.users (id INT, name TEXT);
+CREATE VIEW reporting.active AS SELECT 1;
+CREATE INDEX public.idx_name ON public.users (name);`;
+    const defs = parser.analyzeFile("schema.sql", content).definitions!;
+    expect(defs.map(d => [d.kind, d.name])).toEqual([
+      ["table", "public.users"],
+      ["view", "reporting.active"],
+      ["index", "public.idx_name"],
+    ]);
+    expect(defs[0].fields).toEqual(["id", "name"]);
+  });
+
+  it("strips every quoting style from qualified names", () => {
+    const content = `CREATE TABLE "public"."users" (id INT);
+CREATE TABLE \`shop\`.\`items\` (id INT);
+CREATE TABLE [dbo].[Order Lines] (id INT);`;
+    const names = parser.analyzeFile("schema.sql", content).definitions!.map(d => d.name);
+    expect(names).toEqual(["public.users", "shop.items", "dbo.Order Lines"]);
+  });
+
+  it.each([
+    ["CREATE PROCEDURE get_user() BEGIN SELECT 1; END;", "procedure", "get_user"],
+    ["CREATE PROC dbo.GetUser AS SELECT 1;", "procedure", "dbo.GetUser"],
+    ["CREATE OR ALTER PROCEDURE [dbo].[GetUser] AS SELECT 1;", "procedure", "dbo.GetUser"],
+    ["CREATE OR REPLACE PROCEDURE app.sync() LANGUAGE plpgsql AS $$ BEGIN END; $$;", "procedure", "app.sync"],
+    ["CREATE DEFINER=`root`@`localhost` PROCEDURE `shop`.`refund`() BEGIN END;", "procedure", "shop.refund"],
+    ["CREATE PROCEDURE IF NOT EXISTS cleanup() BEGIN END;", "procedure", "cleanup"],
+    ["CREATE FUNCTION add_one(a INT) RETURNS INT RETURN a + 1;", "function", "add_one"],
+    ["CREATE OR REPLACE FUNCTION public.touch() RETURNS trigger AS $$ BEGIN END; $$ LANGUAGE plpgsql;", "function", "public.touch"],
+    ["CREATE TRIGGER audit AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION touch();", "trigger", "audit"],
+    ["CREATE OR REPLACE TRIGGER app.audit BEFORE UPDATE ON app.users FOR EACH ROW BEGIN END;", "trigger", "app.audit"],
+    ["CREATE CONSTRAINT TRIGGER chk AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION f();", "trigger", "chk"],
+    ["CREATE TEMP TRIGGER IF NOT EXISTS t1 AFTER DELETE ON users BEGIN SELECT 1; END;", "trigger", "t1"],
+  ])("extracts %s", (content, kind, name) => {
+    const defs = parser.analyzeFile("routines.sql", content).definitions!;
+    expect(defs.filter(d => d.kind === kind).map(d => d.name)).toEqual([name]);
+  });
+
+  it("spans routine bodies up to the next top-level statement", () => {
+    const content = `CREATE PROCEDURE a()
+BEGIN
+  SELECT 1;
+END;
+
+CREATE TRIGGER b AFTER INSERT ON users
+FOR EACH ROW
+BEGIN
+  SELECT 2;
+END;
+`;
+    const defs = parser.analyzeFile("routines.sql", content).definitions!;
+    expect(defs.map(d => [d.name, d.lineRange])).toEqual([
+      ["a", [1, 4]],
+      ["b", [6, 10]],
+    ]);
+  });
+
+  it("stops at a DELIMITER or GO line", () => {
+    const content = `DELIMITER //
+CREATE PROCEDURE a()
+BEGIN
+  SELECT 1;
+END//
+DELIMITER ;
+CREATE PROCEDURE b() AS SELECT 2
+GO
+SELECT 3;`;
+    const defs = parser.analyzeFile("routines.sql", content).definitions!;
+    expect(defs.map(d => [d.name, d.lineRange])).toEqual([
+      ["a", [2, 5]],
+      ["b", [7, 7]],
+    ]);
+  });
+
+  const summarize = (content: string) =>
+    parser.analyzeFile("x.sql", content).definitions!.map(d => `${d.kind}:${d.name}@${d.lineRange.join("-")}`);
+
+  it("ignores definitions inside comments", () => {
+    const content = `-- CREATE TABLE old1 (id INT);
+/* CREATE TRIGGER old2 AFTER INSERT ON t
+   CREATE PROCEDURE old3() BEGIN END; */
+# CREATE VIEW old4 AS SELECT 1;
+CREATE TABLE real (id INT);`;
+    expect(summarize(content)).toEqual(["table:real@5-5"]);
+  });
+
+  it("ignores definitions inside string literals", () => {
+    const content = `INSERT INTO log VALUES ('CREATE TABLE fake1 (id INT);');
+INSERT INTO log VALUES ('it''s CREATE TABLE fake2 (id INT);');
+INSERT INTO log VALUES ('it\\'s CREATE TABLE fake3 (id INT);');
+INSERT INTO log VALUES ('-- not a comment');
+CREATE TABLE real (id INT);`;
+    expect(summarize(content)).toEqual(["table:real@5-5"]);
+  });
+
+  it("does not read comment markers inside quoted identifiers", () => {
+    expect(summarize('CREATE TABLE "a--b" (id INT);\nCREATE TABLE c (id INT);').map(s => s.split("@")[0]))
+      .toEqual(["table:a--b", "table:c"]);
+  });
+
+  it("ignores comments and strings when listing columns", () => {
+    const content = `CREATE TABLE t (
+  id INT, -- first, primary
+  /* legacy, unused */
+  note TEXT DEFAULT 'a, b);',
+  age INT
+);`;
+    expect(parser.analyzeFile("x.sql", content).definitions![0]).toMatchObject({
+      fields: ["id", "note", "age"],
+      lineRange: [1, 6],
+    });
+  });
+
+  it("excludes statements inside a routine body", () => {
+    const content = `CREATE PROCEDURE a()
+BEGIN
+  CREATE TABLE inner_table (id INT);
+  CREATE INDEX inner_idx ON inner_table (id);
+CREATE VIEW unindented AS SELECT 1;
+END;
+CREATE TABLE after_routine (id INT);`;
+    expect(summarize(content)).toEqual(["table:after_routine@7-7", "procedure:a@1-6"]);
+  });
+
+  it("treats dollar-quoted and single-quoted bodies as part of the routine", () => {
+    const content = `CREATE FUNCTION a() RETURNS void AS $body$
+BEGIN
+  CREATE TABLE inner1 (id INT);
+END;
+$body$ LANGUAGE plpgsql;
+CREATE FUNCTION b() RETURNS void AS '
+  CREATE TABLE inner2 (id INT);
+' LANGUAGE sql;
+CREATE TABLE after_routines (id INT);`;
+    expect(summarize(content)).toEqual([
+      "table:after_routines@9-9",
+      "function:a@1-5",
+      "function:b@6-8",
+    ]);
+  });
+
+  it("handles a MySQL DELIMITER $$ script", () => {
+    const content = `DELIMITER $$
+CREATE PROCEDURE a()
+BEGIN
+  CREATE TEMPORARY TABLE x (id INT);
+  CREATE TABLE y (id INT);
+END$$
+CREATE TRIGGER b BEFORE INSERT ON t FOR EACH ROW
+BEGIN
+  SET NEW.a = 1;
+END$$
+DELIMITER ;
+CREATE TABLE after_routines (id INT);`;
+    expect(summarize(content)).toEqual([
+      "table:after_routines@12-12",
+      "procedure:a@2-6",
+      "trigger:b@7-10",
+    ]);
+  });
+
+  it("handles T-SQL batches, transactions and TRY/CATCH", () => {
+    const content = `CREATE PROC a AS
+  SELECT 1;
+  SELECT 2;
+GO
+CREATE PROC b AS
+BEGIN
+  BEGIN TRY
+    BEGIN TRANSACTION;
+    CREATE TABLE inner_table (id INT);
+    COMMIT;
+  END TRY
+  BEGIN CATCH
+    ROLLBACK;
+  END CATCH
+END
+GO
+CREATE TABLE after_routines (id INT);
+GO`;
+    expect(summarize(content)).toEqual([
+      "table:after_routines@17-17",
+      "procedure:a@1-3",
+      "procedure:b@5-15",
+    ]);
+  });
+
+  it("does not end a routine at nested block keywords", () => {
+    const content = `CREATE PROCEDURE a()
+BEGIN
+  IF x THEN
+    SELECT CASE WHEN y THEN 1 ELSE 2 END;
+  END IF;
+  CASE z WHEN 1 THEN SELECT 1; END CASE;
+  my_loop: LOOP
+    LEAVE my_loop;
+  END LOOP;
+  BEGIN
+    SELECT 1;
+  END;
+END;
+SELECT 2;`;
+    expect(summarize(content)).toEqual(["procedure:a@1-13"]);
+  });
+
+  it("does not end a routine at keywords in comments or strings", () => {
+    const content = `CREATE PROCEDURE a()
+BEGIN
+  -- END;
+  SELECT 'END;';
+END;`;
+    expect(summarize(content)).toEqual(["procedure:a@1-5"]);
+  });
+
+  it("keeps an Oracle declaration section inside the routine", () => {
+    const content = `CREATE OR REPLACE PROCEDURE a AS
+  v_count INT;
+  v_name VARCHAR2(10);
+BEGIN
+  SELECT 1;
+END;
+/
+CREATE TABLE after_routine (id INT);`;
+    expect(summarize(content)).toEqual(["table:after_routine@8-8", "procedure:a@1-6"]);
+  });
+
+  it("ends a block-less routine at its first semicolon", () => {
+    const content = `CREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW SET NEW.b = 1;
+CREATE TABLE after_routine (id INT);`;
+    expect(summarize(content)).toEqual(["table:after_routine@2-2", "trigger:a@1-1"]);
+  });
+
+  it("handles CRLF line endings", () => {
+    const content = "CREATE PROC a AS\r\n  SELECT 1;\r\nGO\r\n-- CREATE TABLE old (id INT);\r\nCREATE TABLE b (id INT);\r\n";
+    expect(summarize(content)).toEqual(["table:b@5-5", "procedure:a@1-2"]);
+  });
 });
 
 describe("GraphQLParser edge cases", () => {
@@ -519,6 +816,20 @@ describe("MakefileParser edge cases", () => {
     expect(targetNames).not.toContain(".PHONY");
     expect(targetNames).toContain("build");
     expect(targetNames).toContain("test");
+  });
+
+  it("does not report a variable whose value contains a colon as a target", () => {
+    const content = [
+      "SRC = main.c util.c",
+      "OBJ = $(SRC:.c=.o)",
+      "URL = https://example.com/releases",
+      "export PATH = /usr/local/bin:$(PATH)",
+      "",
+      "build: $(OBJ)",
+      "\t$(CC) -o app $(OBJ)",
+    ].join("\n");
+    const result = parser.analyzeFile("Makefile", content);
+    expect(result.steps!.map(s => s.name)).toEqual(["build"]);
   });
 });
 
@@ -609,9 +920,18 @@ describe("EnvParser edge cases", () => {
 });
 
 describe("registerAllParsers", () => {
-  it("registers all 12 parsers with a PluginRegistry", () => {
+  it.each(["openapi", "swagger"])("routes %s documents by file format", async name => {
     const registry = new PluginRegistry();
-    registerAllParsers(registry);
+    await registerAllParsers(registry);
+    expect(registry.getPluginForFile(`${name}.yaml`)?.name).toBe("yaml-config-parser");
+    expect(registry.analyzeFile(`${name}.yaml`, "openapi: 3.1.0\npaths: {}\n")?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
+    expect(registry.getPluginForFile(`${name}.json`)?.name).toBe("json-config-parser");
+    expect(registry.analyzeFile(`${name}.json`, '{"openapi":"3.1.0","paths":{}}')?.sections?.map(s => s.name)).toEqual(["openapi", "paths"]);
+  });
+
+  it("registers all 12 parsers with a PluginRegistry", async () => {
+    const registry = new PluginRegistry();
+    await registerAllParsers(registry);
     expect(registry.getPlugins()).toHaveLength(12);
     expect(registry.getSupportedLanguages()).toContain("markdown");
     expect(registry.getSupportedLanguages()).toContain("yaml");
@@ -625,5 +945,131 @@ describe("registerAllParsers", () => {
     expect(registry.getSupportedLanguages()).toContain("terraform");
     expect(registry.getSupportedLanguages()).toContain("makefile");
     expect(registry.getSupportedLanguages()).toContain("shell");
+  });
+});
+
+describe("brace matching ignores strings and comments", () => {
+  it("terraform: a closing brace in a string does not end the block", () => {
+    const content = `resource "aws_ssm_parameter" "example" {
+  name  = "/app/config"
+  value = "suffix-}-marker"
+  type  = "String"
+}`;
+    const result = new TerraformParser().analyzeFile("main.tf", content);
+    expect(result.resources![0]).toMatchObject({ name: "aws_ssm_parameter.example" });
+    expect(result.resources![0].lineRange).toEqual([1, 5]);
+  });
+
+  it("terraform: a closing brace in a comment does not end the block", () => {
+    const content = `variable "example" {
+  # a brace in a comment: }
+  type    = string
+  default = "x"
+}`;
+    const result = new TerraformParser().analyzeFile("main.tf", content);
+    const def = result.definitions!.find(d => d.name === "example");
+    expect(def!.lineRange).toEqual([1, 5]);
+  });
+
+  it("protobuf: a closing brace in a comment keeps all fields", () => {
+    const content = `message Outer {
+  // a closing brace in a comment: }
+  string note = 1;
+  int32 after_comment = 2;
+}`;
+    const result = new ProtobufParser().analyzeFile("a.proto", content);
+    const msg = result.definitions!.find(d => d.name === "Outer");
+    expect(msg!.lineRange).toEqual([1, 5]);
+    expect(msg!.fields).toEqual(["note", "after_comment"]);
+  });
+
+  it("protobuf: a closing brace in a field option keeps later fields", () => {
+    const content = `message Outer {
+  string tmpl = 1 [(validate.rules).string.pattern = "^[a-z]}$"];
+  int32 after_literal = 2;
+}`;
+    const result = new ProtobufParser().analyzeFile("a.proto", content);
+    const msg = result.definitions!.find(d => d.name === "Outer");
+    expect(msg!.fields).toEqual(["tmpl", "after_literal"]);
+  });
+
+  it("graphql: a closing brace in a default value keeps all fields", () => {
+    const content = `input Config {
+  key: String = "a}b"
+  count: Int
+}`;
+    const result = new GraphQLParser().analyzeFile("schema.graphql", content);
+    const def = result.definitions!.find(d => d.name === "Config");
+    expect(def!.lineRange).toEqual([1, 4]);
+    expect(def!.fields).toEqual(["key", "count"]);
+  });
+
+  it("graphql: a nested brace does not truncate the line range", () => {
+    const content = `type Wrapper {
+  nested: Config @constraint(pattern: "{2,4}")
+  tail: Int
+}`;
+    const result = new GraphQLParser().analyzeFile("schema.graphql", content);
+    const def = result.definitions!.find(d => d.name === "Wrapper");
+    expect(def!.lineRange).toEqual([1, 4]);
+  });
+
+  it("graphql: a scalar without a body stays on its own line", () => {
+    const content = `scalar DateTime
+
+type User {
+  id: ID!
+}`;
+    const result = new GraphQLParser().analyzeFile("schema.graphql", content);
+    const scalar = result.definitions!.find(d => d.name === "DateTime");
+    expect(scalar!.lineRange).toEqual([1, 1]);
+  });
+
+  it("shell: a closing brace in a string does not end the function", () => {
+    const content = `#!/usr/bin/env bash
+render() {
+  echo "closing brace: }"
+  echo "still inside the function"
+}`;
+    const result = new ShellParser().analyzeFile("x.sh", content);
+    const fn = result.functions!.find(f => f.name === "render");
+    expect(fn!.lineRange).toEqual([2, 5]);
+  });
+
+  it("shell: a closing brace in a comment does not end the function", () => {
+    const content = `setup() {
+  # trailing brace in a comment: }
+  echo hi
+}`;
+    const result = new ShellParser().analyzeFile("x.sh", content);
+    const fn = result.functions!.find(f => f.name === "setup");
+    expect(fn!.lineRange).toEqual([1, 4]);
+  });
+
+  it("shell: escaped quotes do not swallow the rest of the file", () => {
+    const content = `first() {
+  echo "an escaped quote \\" and a brace }"
+}
+
+second() {
+  echo hi
+}`;
+    const result = new ShellParser().analyzeFile("x.sh", content);
+    expect(result.functions!.find(f => f.name === "first")!.lineRange).toEqual([1, 3]);
+    expect(result.functions!.find(f => f.name === "second")!.lineRange).toEqual([5, 7]);
+  });
+
+  it("shell: a backslash-continued string keeps later line numbers aligned", () => {
+    const content = `first() {
+  echo "continued \\
+line with a brace }"
+}
+
+second() {
+  echo hi
+}`;
+    const result = new ShellParser().analyzeFile("x.sh", content);
+    expect(result.functions!.find(f => f.name === "first")!.lineRange).toEqual([1, 4]);
+    expect(result.functions!.find(f => f.name === "second")!.lineRange).toEqual([6, 8]);
   });
 });

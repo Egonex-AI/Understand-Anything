@@ -15,8 +15,11 @@ import PersonaSelector from "./components/PersonaSelector";
 import ProjectOverview from "./components/ProjectOverview";
 import FileExplorer from "./components/FileExplorer";
 import WarningBanner from "./components/WarningBanner";
+import AnalysisBanner from "./components/AnalysisBanner";
 import StalenessBanner from "./components/StalenessBanner";
 import TokenGate from "./components/TokenGate";
+import CloudBar from "./components/CloudBar";
+import { CLOUD, CLOUD_TOKEN, cloudDataUrl } from "./cloud";
 import MobileLayout from "./components/MobileLayout";
 import { useIsMobile } from "./hooks/useIsMobile";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
@@ -50,11 +53,14 @@ function shouldShowOnboarding(): boolean {
   if (typeof window === "undefined") return false;
   const params = new URLSearchParams(window.location.search);
   if (params.get("onboard") === "force") return true;
+  // Embeds (the homepage hero) open straight onto the graph.
+  if (params.get("onboard") === "off") return false;
   return window.localStorage.getItem(ONBOARDING_DISMISSED_KEY) !== "1";
 }
 
 /** Resolve data file URL — in demo mode, use env var URLs; otherwise use local paths with token. */
 function dataUrl(fileName: string, token: string | null): string {
+  if (CLOUD) return cloudDataUrl(CLOUD, fileName);
   if (DEMO_MODE) {
     const envMap: Record<string, string | undefined> = {
       "knowledge-graph.json": import.meta.env.VITE_GRAPH_URL,
@@ -78,6 +84,7 @@ function dataUrl(fileName: string, token: string | null): string {
  * If found in the URL, persist to sessionStorage and strip the param from the address bar.
  */
 function resolveInitialToken(): string | null {
+  if (CLOUD) return CLOUD_TOKEN;
   if (DEMO_MODE) return "__demo__";
   const params = new URLSearchParams(window.location.search);
   const urlToken = params.get("token");
@@ -101,6 +108,11 @@ function App() {
     sessionStorage.setItem(SESSION_TOKEN_KEY, token);
     setAccessToken(token);
   }, []);
+
+  // Cloud mode: the hosting server handles access control
+  if (CLOUD) {
+    return <Dashboard accessToken={CLOUD_TOKEN} />;
+  }
 
   // In demo mode, skip token gate entirely
   if (DEMO_MODE) {
@@ -195,6 +207,7 @@ function Dashboard({ accessToken }: { accessToken: string }) {
 
   useEffect(() => {
     if (
+      CLOUD ||
       !shouldRequestFreshness(
         DEMO_MODE,
         import.meta.env.VITE_STALENESS_URL,
@@ -266,6 +279,7 @@ function Dashboard({ accessToken }: { accessToken: string }) {
           graphIssues={graphIssues}
           graphFreshness={graphFreshness}
         />
+        {CLOUD && <CloudBar cloud={CLOUD} />}
       </ThemeProvider>
     </I18nProvider>
   );
@@ -678,6 +692,7 @@ function DashboardContent({
 
       {/* Graph freshness warning banner */}
       {!loadError && <StalenessBanner freshness={graphFreshness} />}
+      {!loadError && <AnalysisBanner analysis={graph?.analysis} />}
 
       {/* Validation warning banner */}
       {allIssues.length > 0 && !loadError && (

@@ -67,3 +67,11 @@ It combines `scan-manifest.json` + `analysis-batch-*.json`, runs `mergeDesignGra
    ```
 2. Report a summary: project name, counts by node type, edges by type, layers, tour steps, and the path `$UA_DIR/knowledge-graph.json`.
 3. Auto-launch the dashboard by invoking the `/understand-dashboard` skill.
+4. For follow-up questions about screens, components, instances, or design
+   tokens, read `$PLUGIN_ROOT/skills/graph-retrieval.md` and run
+   `node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" -- "<question>"`.
+   The structural selection loads this `kind: "design"` graph and indexes
+   Figma node/type metadata, token kinds/values, component keys, and prototype
+   targets. Use `--mode explain -- "<node-id>"` to inspect a component's
+   relationships, or `--mode onboard` for the page/layer tour. Query the saved
+   graph after publication; analysis and merge retain the full manifest.
