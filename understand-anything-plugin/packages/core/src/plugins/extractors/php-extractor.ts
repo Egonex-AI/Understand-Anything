@@ -1,6 +1,6 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { findChild, findChildren } from "./base-extractor.js";
+import { findChild, findChildren, traverse } from "./base-extractor.js";
 
 /**
  * Extract parameter names from a PHP `formal_parameters` node.
@@ -126,6 +126,7 @@ const INCLUDE_NODE_TYPES = new Set([
  */
 function extractStringLiteral(node: TreeSitterNode): string | null {
   if (node.type !== "string" && node.type !== "encapsed_string") return null;
+  if (node.namedChildren.some(child => child.type !== "string_content" && child.type !== "string_value")) return null;
   // Walk children to gather contiguous string_content / string_value pieces.
   let value = "";
   let sawContent = false;
@@ -151,11 +152,13 @@ function extractStringLiteral(node: TreeSitterNode): string | null {
  *   (the magic constant is preserved as `__DIR__` in the resolved string so the
  *    consumer can resolve it relative to the current file)
  *
- * Returns the resolved path string when statically determinable, otherwise the
- * raw text of the argument expression (so the edge is still emitted, but with
- * a non-resolvable source). Returns null if the expression has no usable form.
+ * Returns the resolved path string when statically determinable, otherwise null.
  */
 function resolveIncludePath(argNode: TreeSitterNode): string | null {
+  if (argNode.type === "parenthesized_expression") {
+    const inner = argNode.namedChildren.find(child => child.type !== "comment");
+    return inner ? resolveIncludePath(inner) : null;
+  }
   // Direct string literal: `include 'config.php';`
   const direct = extractStringLiteral(argNode);
   if (direct !== null) return direct;
@@ -177,13 +180,10 @@ function resolveIncludePath(argNode: TreeSitterNode): string | null {
 
   // Magic constants like __DIR__ / __FILE__ surface as bare `name` nodes.
   // Preserve them verbatim so callers can resolve relative to the current file.
-  if (argNode.type === "name") {
+  if (argNode.type === "name" && ["__DIR__", "__FILE__"].includes(argNode.text)) {
     return argNode.text;
   }
-
-  // Unresolvable (variable, function call, etc.) — return raw text so the
-  // edge is still recorded but flagged as non-resolvable downstream.
-  return argNode.text;
+  return null;
 }
 
 /**
@@ -220,6 +220,9 @@ export class PhpExtractor implements LanguageExtractor {
     // `program` include `php_tag`, `namespace_definition`, `namespace_use_declaration`,
     // `class_declaration`, `function_definition`, etc.
     this.walkStatements(rootNode, functions, classes, imports, exports);
+    traverse(rootNode, node => {
+      if (INCLUDE_NODE_TYPES.has(node.type)) this.extractIncludeRequire(node, imports);
+    });
 
     return { functions, classes, imports, exports };
   }
@@ -269,17 +272,6 @@ export class PhpExtractor implements LanguageExtractor {
           this.extractUseDeclaration(node, imports);
           break;
 
-        case "expression_statement": {
-          // `include 'foo.php';` and friends parse as an expression_statement
-          // wrapping an include_expression / include_once_expression /
-          // require_expression / require_once_expression node.
-          const inner = node.child(0);
-          if (inner && INCLUDE_NODE_TYPES.has(inner.type)) {
-            this.extractIncludeRequire(inner, imports);
-          }
-          break;
-        }
-
         case "namespace_definition": {
           // Block-scoped namespaces (`namespace Foo { ... }`) nest declarations
           // inside a compound_statement body. Declarative namespaces (`namespace Foo;`)
@@ -318,7 +310,7 @@ export class PhpExtractor implements LanguageExtractor {
           ? functionStack[functionStack.length - 1]
           : FILE_SCOPE_CALLER;
 
-      if (node.type === "function_call_expression") {
+      if (caller && node.type === "function_call_expression") {
         // Standalone function call: baz($x), strtoupper($x), error_log($msg)
         const nameNode = findChild(node, "name");
         if (nameNode) {
@@ -328,7 +320,7 @@ export class PhpExtractor implements LanguageExtractor {
             lineNumber: node.startPosition.row + 1,
           });
         }
-      } else if (node.type === "member_call_expression") {
+      } else if (caller && node.type === "member_call_expression") {
         // Instance method call: $this->fetchFromDb($id)
         const nameNode = findChild(node, "name");
         if (nameNode) {
@@ -344,7 +336,7 @@ export class PhpExtractor implements LanguageExtractor {
             lineNumber: node.startPosition.row + 1,
           });
         }
-      } else if (node.type === "scoped_call_expression") {
+      } else if (caller && node.type === "scoped_call_expression") {
         // Static method call: Bar::staticMethod()
         // Children: [name("Bar"), ::, name("staticMethod"), arguments]
         // Both scope and method are `name` nodes, so we pick child[0] for scope
@@ -587,7 +579,7 @@ export class PhpExtractor implements LanguageExtractor {
     let arg: TreeSitterNode | null = null;
     for (let i = 0; i < node.childCount; i++) {
       const child = node.child(i);
-      if (child && child.isNamed) {
+      if (child && child.isNamed && child.type !== "comment") {
         arg = child;
         break;
       }
@@ -601,6 +593,7 @@ export class PhpExtractor implements LanguageExtractor {
       source,
       specifiers: [],
       lineNumber: node.startPosition.row + 1,
+      isInclude: true,
     });
   }
 }

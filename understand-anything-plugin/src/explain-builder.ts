@@ -4,6 +4,7 @@ import type {
   GraphEdge,
   Layer,
 } from "@understand-anything/core";
+import { GraphIndex } from "@understand-anything/core/graph-index";
 
 export interface ExplainContext {
   projectName: string;
@@ -13,6 +14,7 @@ export interface ExplainContext {
   connectedNodes: GraphNode[];
   relevantEdges: GraphEdge[];
   layer: Layer | null;
+  candidates: GraphNode[];
 }
 
 /**
@@ -22,25 +24,31 @@ export interface ExplainContext {
 export function buildExplainContext(
   graph: KnowledgeGraph,
   path: string,
+  index = new GraphIndex(graph),
 ): ExplainContext {
-  const { nodes, edges, layers } = graph;
-
-  let targetNode: GraphNode | null = null;
+  index.assertGraph(graph);
+  let targetNode: GraphNode | null = index.nodes.get(path) ?? null;
 
   // Check for path:function format (e.g. "src/auth.ts:login")
   const colonIdx = path.lastIndexOf(":");
-  if (colonIdx > 0 && !path.includes("://")) {
+  if (!targetNode && colonIdx > 0 && !path.includes("://")) {
     const filePath = path.slice(0, colonIdx);
     const funcName = path.slice(colonIdx + 1);
-    targetNode =
-      nodes.find(
-        (n) => n.filePath === filePath && n.name === funcName,
-      ) ?? null;
+    const symbols = (index.files.get(filePath) ?? []).filter((node) => node.name === funcName);
+    if (symbols.length === 1) targetNode = symbols[0];
   }
 
   // Fall back to file path match
   if (!targetNode) {
-    targetNode = nodes.find((n) => n.filePath === path) ?? null;
+    const atPath = index.files.get(path) ?? [];
+    const fileTypes = new Set(["file", "config", "document", "service", "pipeline", "table", "schema", "resource", "endpoint", "article", "source"]);
+    const files = atPath.filter((node) => fileTypes.has(node.type));
+    targetNode = files.length === 1 ? files[0] : atPath.length === 1 ? atPath[0] : null;
+  }
+
+  if (!targetNode) {
+    const named = index.names.get(path) ?? [];
+    if (named.length === 1) targetNode = named[0];
   }
 
   if (!targetNode) {
@@ -52,18 +60,15 @@ export function buildExplainContext(
       connectedNodes: [],
       relevantEdges: [],
       layer: null,
+      candidates: index.searchEngine.search(path, { limit: 10 })
+        .map((result) => index.nodes.get(result.nodeId)!),
     };
   }
 
   // Find child nodes (contained by this node via "contains" edges)
-  const childNodes = nodes.filter((n) =>
-    edges.some(
-      (e) =>
-        e.source === targetNode!.id &&
-        e.target === n.id &&
-        e.type === "contains",
-    ),
-  );
+  const childNodes = index.selectNodes(index.incidentEdges([targetNode.id])
+    .filter((edge) => edge.source === targetNode!.id && ["contains", "contains_flow", "flow_step"].includes(edge.type))
+    .map((edge) => edge.target));
 
   const allRelatedIds = new Set([
     targetNode.id,
@@ -74,7 +79,7 @@ export function buildExplainContext(
   const connectedIds = new Set<string>();
   const relevantEdges: GraphEdge[] = [];
 
-  for (const edge of edges) {
+  for (const edge of index.incidentEdges(allRelatedIds)) {
     if (allRelatedIds.has(edge.source) || allRelatedIds.has(edge.target)) {
       relevantEdges.push(edge);
       if (allRelatedIds.has(edge.source) && !allRelatedIds.has(edge.target)) {
@@ -86,10 +91,8 @@ export function buildExplainContext(
     }
   }
 
-  const connectedNodes = nodes.filter((n) => connectedIds.has(n.id));
-
-  const layer =
-    layers.find((l) => l.nodeIds.includes(targetNode!.id)) ?? null;
+  const connectedNodes = index.selectNodes(connectedIds);
+  const layer = index.layersFor([targetNode.id])[0] ?? null;
 
   return {
     projectName: graph.project.name,
@@ -99,6 +102,7 @@ export function buildExplainContext(
     connectedNodes,
     relevantEdges,
     layer,
+    candidates: [],
   };
 }
 
@@ -110,7 +114,11 @@ export function formatExplainPrompt(ctx: ExplainContext): string {
     return [
       `# Component Not Found`,
       ``,
-      `The path "${ctx.path}" was not found in the knowledge graph for ${ctx.projectName}.`,
+      `No unique component matches "${ctx.path}" in the knowledge graph for ${ctx.projectName}.`,
+      ...(ctx.candidates.length ? [
+        "", "## Ranked candidates", "Use an exact node ID or file:function target to inspect a candidate:",
+        ...ctx.candidates.map((node) => `- \`${node.id}\` — ${node.name}${node.filePath ? ` (${node.filePath})` : ""}: ${node.summary}`),
+      ] : []),
       ``,
       `Possible reasons:`,
       `- The file hasn't been analyzed yet — try running /understand first`,
@@ -123,6 +131,7 @@ export function formatExplainPrompt(ctx: ExplainContext): string {
   const lines: string[] = [];
 
   lines.push(`# Deep Dive: ${targetNode.name}`);
+  lines.push(`**ID:** \`${targetNode.id}\``);
   lines.push("");
   lines.push(
     `**Type:** ${targetNode.type} | **Complexity:** ${targetNode.complexity}`,
@@ -136,6 +145,13 @@ export function formatExplainPrompt(ctx: ExplainContext): string {
   lines.push("");
   lines.push(`**Summary:** ${targetNode.summary}`);
   lines.push("");
+  for (const [label, metadata] of [
+    ["Domain metadata", targetNode.domainMeta],
+    ["Knowledge metadata", targetNode.knowledgeMeta],
+    ["Design metadata", targetNode.figmaMeta],
+  ] as const) {
+    if (metadata) lines.push(`**${label}:** ${JSON.stringify(metadata)}`, "");
+  }
 
   if (layer) {
     lines.push(`## Architectural Layer: ${layer.name}`);
@@ -172,7 +188,8 @@ export function formatExplainPrompt(ctx: ExplainContext): string {
       const src = nodeMap.get(edge.source)?.name ?? edge.source;
       const tgt = nodeMap.get(edge.target)?.name ?? edge.target;
       const desc = edge.description ? ` — ${edge.description}` : "";
-      lines.push(`- ${src} --[${edge.type}]--> ${tgt}${desc}`);
+      const arrow = edge.direction === "backward" ? "←" : edge.direction === "bidirectional" ? "↔" : "→";
+      lines.push(`- ${src} ${arrow} ${tgt} (${edge.type})${desc}`);
     }
     lines.push("");
   }

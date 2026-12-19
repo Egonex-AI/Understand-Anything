@@ -10,6 +10,9 @@ import NodeInfo from "./NodeInfo";
 import ProjectOverview from "./ProjectOverview";
 import FileExplorer from "./FileExplorer";
 import WarningBanner from "./WarningBanner";
+import AnalysisBanner from "./AnalysisBanner";
+import StalenessBanner from "./StalenessBanner";
+import type { DashboardFreshnessReport } from "../freshness";
 import MobileBottomNav from "./MobileBottomNav";
 import type { MobileTab } from "./MobileBottomNav";
 import MobileDrawer from "./MobileDrawer";
@@ -25,6 +28,7 @@ interface Props {
   setShowKeyboardHelp: (value: boolean) => void;
   loadError: string | null;
   allIssues: GraphIssue[];
+  graphFreshness: DashboardFreshnessReport | null;
   shortcuts: import("../hooks/useKeyboardShortcuts").KeyboardShortcut[];
 }
 
@@ -34,6 +38,7 @@ export default function MobileLayout({
   setShowKeyboardHelp,
   loadError,
   allIssues,
+  graphFreshness,
   shortcuts,
 }: Props) {
   const graph = useDashboardStore((s) => s.graph);
@@ -130,6 +135,10 @@ export default function MobileLayout({
 
       {/* Search (collapsible) */}
       {searchOpen && <SearchBar />}
+
+      {/* Graph freshness warning */}
+      {!loadError && <StalenessBanner freshness={graphFreshness} />}
+      {!loadError && <AnalysisBanner analysis={graph?.analysis} />}
 
       {/* Validation warnings */}
       {allIssues.length > 0 && !loadError && <WarningBanner issues={allIssues} />}

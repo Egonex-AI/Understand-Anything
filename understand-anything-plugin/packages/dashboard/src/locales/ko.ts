@@ -1,6 +1,14 @@
 export const ko = {
+  analysis: {
+    partial: "분석이 일부 완료되었습니다",
+    coverage: "파일 {completed}/{expected}개 완료",
+    retry: "/understand를 다시 실행하여 미완료 파일과 단계를 재시도하세요. 완료된 결과는 계속 사용할 수 있습니다.",
+    stages: { "file-analysis": "파일 분석", structure: "구조 추출", "call-graph": "호출 관계", architecture: "아키텍처", tour: "가이드 투어", review: "검토" },
+  },
   common: {
     loading: "프로젝트 로딩 중...",
+    computingGraphLayout: "그래프 레이아웃을 계산하는 중...",
+    forceLayoutFallback: "포스 레이아웃을 사용할 수 없어 대체 그리드를 표시합니다.",
     noGraphLoaded: "지식 그래프가 로드되지 않음",
     selectNode: "노드를 선택하여 상세 정보 확인",
     back: "뒤로",
@@ -179,6 +187,13 @@ export const ko = {
     closeExpanded: "확장된 코드 뷰어 닫기",
     closeViewer: "코드 뷰어 닫기",
     sourceUnavailable: "소스 사용 불가",
+    rendered: "렌더링",
+    source: "소스",
+    lesson: "해설",
+    tourStep: "투어",
+    overviewOnly: "이 파일에는 개요만 있고 구간별 해설이 없습니다.",
+    showLesson: "레슨 보기",
+    hideLesson: "레슨 숨기기",
   },
   customNode: {
     tested: "테스트됨",
@@ -216,8 +231,6 @@ export const ko = {
   },
   search: {
     placeholder: "노드 이름, 요약, 태그로 검색...",
-    fuzzy: "퍼지",
-    semantic: "시맨틱",
     result: "결과",
   },
   export: {
@@ -281,17 +294,17 @@ edgeLabels: {
       },
       {
         title: "상단의 세 가지 뷰",
-        body: "Overview는 전체 모습(포스 디렉티드), Learn은 미리 정의된 학습 경로, Deep Dive는 타입 / 복잡도 통계를 보여줍니다. 각 뷰는 서로 다른 질문에 답합니다.",
+        body: "개요는 아키텍처 전체 모습을, 학습은 가이드 학습이 포함된 전체 대시보드를, 심층은 채팅과 함께 코드에 집중한 화면을 보여줍니다. 각 뷰는 서로 다른 질문에 답합니다.",
         hint: "전환하기 전에 무엇을 묻고 싶은지 정하세요",
       },
       {
         title: "검색 + 노드 클릭",
-        body: "상단 검색창은 노드 이름 / summary / 태그를 퍼지 매칭합니다. 노드를 클릭하면 오른쪽 패널에 summary, 이웃 목록, Open Article 버튼이 나타납니다.",
+        body: "상단 검색창은 노드 이름 / 요약 / 태그를 퍼지 매칭합니다. 노드를 클릭하면 오른쪽 패널에 요약, 파일, 연결이 표시됩니다.",
         hint: "검색은 노드를 중앙 정렬·강조하고, 클릭은 인접 엣지를 강조합니다",
       },
       {
         title: "Layer 전환 + Project Tour",
-        body: "상단 All 옆의 layer 탭은 index.md를 기반으로 한 카테고리만 표시합니다. 오른쪽의 Project Tour는 편집자가 설정한 순서대로 안내합니다.",
+        body: "그래프의 각 카드는 프로젝트의 레이어입니다. 클릭하면 그 안의 파일을 볼 수 있고 Esc로 돌아갑니다. 오른쪽의 프로젝트 투어는 프로젝트를 단계별로 안내합니다.",
         hint: "노드가 너무 빽빽하면 Layer, 시작점이 없으면 Tour를 사용하세요",
       },
       {
@@ -300,6 +313,20 @@ edgeLabels: {
         hint: "필요할 때 펼쳐 보면 됩니다. 한 번에 다 외울 필요는 없습니다",
       },
     ],
+  },
+  cloud: {
+    sourceNotUploaded: "소스 코드는 Understand Anything Cloud에 업로드되지 않습니다. 저장소에서 파일을 확인하세요.",
+    viewSource: "저장소에서 소스 보기",
+    madeWith: "Understand Anything으로 제작",
+    teamNotes: "팀 메모",
+    notePlaceholder: "이 부분에 대해 팀이 알고 있는 내용을 추가하세요",
+    addNote: "메모 추가",
+    saveNote: "저장",
+    cancelNote: "취소",
+    editNote: "편집",
+    deleteNote: "삭제",
+    notesPublic: "공개 맵의 메모는 링크가 있는 누구나 볼 수 있습니다.",
+    noteFailed: "메모를 저장하지 못했습니다. 다시 시도하세요.",
   },
 };
 

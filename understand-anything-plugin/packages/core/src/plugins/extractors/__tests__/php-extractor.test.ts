@@ -385,18 +385,15 @@ include 'config.php';
       parser.delete();
     });
 
-    it("records non-resolvable include path as raw text (#367)", () => {
-      // Variable path — not statically determinable. We still emit the edge so
-      // the dependency isn't silently lost; downstream code can flag it.
+    it("does not infer static paths from variables or interpolated strings", () => {
       const { tree, parser, root } = parse(`<?php
 $path = 'dynamic.php';
 include $path;
+include "lib/$path.php";
 `);
       const result = extractor.extractStructure(root);
 
-      // We expect at least one import entry pointing at the variable text.
-      const sources = result.imports.map((i) => i.source);
-      expect(sources).toContain("$path");
+      expect(result.imports).toEqual([]);
 
       tree.delete();
       parser.delete();

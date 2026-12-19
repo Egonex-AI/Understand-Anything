@@ -1,55 +1,50 @@
 ---
 name: understand-onboard
 description: Use when you need to generate an onboarding guide for new team members joining a project
+argument-hint: "[optional focus or role]"
 ---
 
 # /understand-onboard
 
-Generate a comprehensive onboarding guide from the project's knowledge graph.
+Generate an onboarding guide using the complete architecture and tour, then
+retrieve evidence for the reader's focus.
 
-## Graph Structure Reference
+1. **Resolve the project and plugin roots.** Replace `<SKILL_DIR>` with this
+   skill's platform-reported directory. Resolve symlinks before moving up.
 
-The knowledge graph JSON has this structure:
-- `project` — {name, description, languages, frameworks, analyzedAt, gitCommitHash}
-- `nodes[]` — each has {id, type, name, filePath?, summary, tags[], complexity, languageNotes?}
-  - Code node types: file, function, class, module, concept
-  - Non-code node types: config, document, service, table, endpoint, pipeline, schema, resource
-  - Domain/knowledge node types: domain, flow, step, article, entity, topic, claim, source
-  - IDs use the node type as prefix, e.g. `file:path`, `function:path:name`, `config:path`, `article:path`
-- `edges[]` — each has {source, target, type, direction, weight}
-  - Key types: imports, contains, calls, depends_on, configures, documents, deploys, triggers, contains_flow, flow_step, related, cites
-- `layers[]` — each has {id, name, description, nodeIds[]}
-- `tour[]` — each has {order, title, description, nodeIds[]}
+   ```bash
+   PROJECT_ROOT=$(pwd -P)
+   PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-${DEVIN_PLUGIN_ROOT:-}}"
+   if [ -f "$PLUGIN_ROOT/understand-anything-plugin/scripts/query-graph.mjs" ]; then
+     PLUGIN_ROOT="$PLUGIN_ROOT/understand-anything-plugin"
+   fi
+   if [ ! -f "$PLUGIN_ROOT/scripts/query-graph.mjs" ]; then
+     PLUGIN_ROOT=$(cd -P "<SKILL_DIR>" && cd ../.. && pwd -P)
+   fi
+   ```
 
-## How to Read Efficiently
+2. **Read `$PLUGIN_ROOT/skills/graph-retrieval.md`.** Follow its build checks,
+   graph selection, freshness warning, and evidence rules. The helper uses
+   `getGraphFreshnessBatch` for committed and working-tree changes; retain its
+   warnings in the guide.
 
-1. Use Grep to search within the JSON for relevant entries BEFORE reading the full file
-2. Only read sections you need — don't dump the entire graph into context
-3. Node names and summaries are the most useful fields for understanding
-4. Edges tell you how components connect — follow imports and calls for dependency chains
+3. **Generate the full guide through the shared helper.**
 
-## Instructions
+   ```bash
+   node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --mode onboard
+   ```
 
-1. Check that `.understand-anything/knowledge-graph.json` exists. If not, tell the user to run `/understand` first.
+   If the user supplied a focus or role, append `--query "$ARGUMENTS"` to include
+   BM25+ ranked context and available source snippets for that focus. Use
+   `--graph domain` for a business-flow guide; wiki and Figma graphs use the
+   default structural graph file. The guide retains all layers and tour steps.
 
-2. **Read project metadata** — use Grep or Read with a line limit to extract the `"project"` section (name, description, languages, frameworks).
+4. **Expand important topics.** Run `--mode search -- "<topic>"` for concepts,
+   dependencies, domain rules, or design tokens, and `--mode explain --
+   "<node-id>"` for a specific component. Read cited files when more evidence is
+   needed. Explain missing coverage and unmapped concepts explicitly.
 
-3. **Read layers** — Grep for `"layers"` to get the full layers array. These define the architecture and will structure the guide.
-
-4. **Read the tour** — Grep for `"tour"` to get the guided walkthrough steps. These provide the recommended learning path.
-
-5. **Read file-level structural nodes only** — use Grep to find nodes with file-level types (`file`, `config`, `document`, `service`, `pipeline`, `table`, `schema`, `resource`, `endpoint`) in the knowledge graph. Skip function-level and class-level nodes to keep the guide high-level. Extract each node's `name`, `filePath`, `summary`, and `complexity`.
-
-6. **Identify complexity hotspots** — from the file-level nodes, find those with the highest `complexity` values. These are areas new developers should approach carefully.
-
-7. **Generate the onboarding guide** with these sections:
-   - **Project Overview**: name, languages, frameworks, description (from project metadata)
-   - **Architecture Layers**: each layer's name, description, and key files (from layers + file nodes)
-   - **Key Concepts**: important patterns and design decisions (from node summaries and tags)
-   - **Guided Tour**: step-by-step walkthrough (from the tour section)
-   - **File Map**: what each key file does (from file-level nodes, organized by layer)
-   - **Complexity Hotspots**: areas to approach carefully (from complexity values)
-
-8. Format as clean markdown
-9. Offer to save the guide to `docs/ONBOARDING.md` in the project
-10. Suggest the user commit it to the repo for the team
+5. **Write the guide.** Include project overview, architecture, key concepts,
+   guided tour, component/file map, and complexity hotspots. Use source
+   locations and graph relationships to explain the recommended learning order.
+   If requested, save it to `docs/UA_ONBOARDING.md`.

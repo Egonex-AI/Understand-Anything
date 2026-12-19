@@ -1,143 +1,60 @@
 ---
 const youTubeId = 'VmIUXVlt7_I';
 const youTubeUrl = `https://www.youtube.com/watch?v=${youTubeId}`;
-const embedUrl = `https://www.youtube.com/embed/${youTubeId}?si=IB3cjpjbq9wis5D7`;
+const embedUrl = `https://www.youtube-nocookie.com/embed/${youTubeId}`;
 ---
 
-<section class="community-video">
-  <span class="community-video-label reveal">Community</span>
-  <h2 class="community-video-heading reveal">
-    A walkthrough from the
-    <span style="display:inline;background:linear-gradient(135deg,#b8865c,#d4a574);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;">community</span>
-  </h2>
-  <p class="community-video-desc reveal">
-    A community-made video tour by
-    <a class="community-video-credit" href={youTubeUrl} target="_blank" rel="noopener noreferrer">Better Stack</a>.
-  </p>
-  <div class="community-video-frame reveal reveal-delay-1">
-    <div class="community-video-titlebar">
-      <span class="dot red"></span>
-      <span class="dot yellow"></span>
-      <span class="dot green"></span>
-      <span class="community-video-titlebar-text">YouTube · Better Stack</span>
+<section class="section community" id="community">
+  <div class="container">
+    <div class="section-head">
+      <span class="label reveal">Community</span>
+      <h2 class="reveal reveal-d1">A walkthrough from the community.</h2>
+      <p class="reveal reveal-d2">A video tour of Understand Anything by Better Stack.</p>
     </div>
-    <div class="community-video-iframe-wrap">
-      <iframe
-        src={embedUrl}
-        title="Community video by Better Stack — Understand Anything walkthrough"
-        class="community-video-iframe"
-        loading="lazy"
-        frameborder="0"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        referrerpolicy="strict-origin-when-cross-origin"
-        allowfullscreen
-      ></iframe>
+    <div class="window video reveal">
+      <div class="frame">
+        <iframe
+          src={embedUrl}
+          title="Understand Anything walkthrough by Better Stack"
+          loading="lazy"
+          allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          referrerpolicy="strict-origin-when-cross-origin"
+          allowfullscreen
+        ></iframe>
+      </div>
     </div>
+    <p class="src reveal"><a href={youTubeUrl} target="_blank" rel="noopener noreferrer">YouTube · Better Stack ↗</a></p>
   </div>
 </section>
 
 <style>
-  .community-video {
-    padding: 6rem 2rem 4rem;
-    max-width: 1100px;
+  .video {
+    max-width: 920px;
     margin: 0 auto;
-    text-align: center;
   }
 
-  .community-video-label {
-    display: inline-block;
-    font-family: var(--font-code);
-    font-size: 0.75rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: #d4a574;
-    border: 1px solid rgba(212, 165, 116, 0.3);
-    padding: 0.3rem 1rem;
-    border-radius: 100px;
-    margin-bottom: 1.5rem;
-  }
-
-  .community-video-heading {
-    font-family: var(--font-heading);
-    font-size: clamp(1.75rem, 4.5vw, 3rem);
-    color: var(--text);
-    margin-bottom: 1.5rem;
-    line-height: 1.2;
-  }
-
-  .community-video-desc {
-    font-size: clamp(0.95rem, 1.5vw, 1.05rem);
-    color: var(--text-muted);
-    max-width: 640px;
-    margin: 0 auto 2.5rem;
-    line-height: 1.7;
-  }
-
-  .community-video-credit {
-    color: #d4a574;
-    text-decoration: none;
-    border-bottom: 1px dashed rgba(212, 165, 116, 0.4);
-    transition: border-color 0.2s ease;
-  }
-
-  .community-video-credit:hover {
-    border-bottom-color: #d4a574;
-  }
-
-  .community-video-frame {
-    border-radius: 12px;
-    overflow: hidden;
-    background: var(--surface);
-    border: 1px solid rgba(212, 165, 116, 0.2);
-    box-shadow:
-      0 0 60px rgba(212, 165, 116, 0.08),
-      0 25px 50px rgba(0, 0, 0, 0.45);
-  }
-
-  .community-video-titlebar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 10px 14px;
-    background: rgba(20, 20, 20, 0.8);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .community-video-titlebar-text {
-    flex: 1;
-    text-align: center;
-    font-family: var(--font-code);
-    font-size: 0.75rem;
-    color: var(--text-muted);
-    margin-right: 30px;
-  }
-
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-  }
-
-  .dot.red { background: #ff5f57; }
-  .dot.yellow { background: #ffbd2e; }
-  .dot.green { background: #28c840; }
-
-  .community-video-iframe-wrap {
+  .frame {
     position: relative;
-    width: 100%;
     aspect-ratio: 16 / 9;
-    background: #0a0a0a;
   }
 
-  .community-video-iframe {
+  .frame iframe {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    border: none;
+    border: 0;
   }
 
-  @media (max-width: 768px) {
-    .community-video { padding: 4rem 1rem 3rem; }
+  .src {
+    margin-top: 16px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  .src a:hover {
+    color: var(--accent);
   }
 </style>

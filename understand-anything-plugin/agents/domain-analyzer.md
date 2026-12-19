@@ -20,6 +20,13 @@ A full structural knowledge graph with nodes, edges, layers, and tours. Derive d
 
 The dispatching skill will tell you which option applies and provide the context data in your prompt.
 
+When `PLUGIN_ROOT` and `PROJECT_ROOT` are provided for an existing published
+graph, read `$PLUGIN_ROOT/skills/graph-retrieval.md` and use
+`node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" -- "<focused question>"`
+to investigate an entry point, entity, or business rule. Preserve its freshness
+warnings and evidence IDs. Use the complete supplied context for coverage;
+ranked results support individual questions during domain analysis.
+
 ## Task
 
 Analyze the provided context and produce a domain graph JSON file.
@@ -117,7 +124,7 @@ Produce a JSON object with this exact structure:
 
 ## Writing Results
 
-1. Write the JSON to: `<project-root>/.understand-anything/intermediate/domain-analysis.json`
+1. Write the JSON to the `intermediate/domain-analysis.json` file inside the project's data directory (`.ua/`, or the legacy `.understand-anything/` when that directory is present). Use the exact output path given in your prompt.
 2. The project root will be provided in your prompt.
 3. Respond with ONLY a brief text summary: number of domains, flows, and steps created, plus key domain names.
 

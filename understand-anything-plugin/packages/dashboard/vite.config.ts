@@ -1,10 +1,17 @@
 /// <reference types="vitest" />
-import { defineConfig } from "vite";
+import { defineConfig, type UserConfig } from "vite";
+import { testTimeouts } from "../../vitest.shared";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
+import type { IncomingMessage, ServerResponse } from "http";
+import {
+  getGraphFreshnessBatch,
+  type GraphFreshnessInput,
+  type GraphFreshnessResult,
+} from "../core/src/staleness";
 
 // Generate a one-time token when the server process starts.
 // This token is printed to the terminal and must be in the URL
@@ -12,15 +19,20 @@ import crypto from "crypto";
 const ACCESS_TOKEN = process.env.UNDERSTAND_ACCESS_TOKEN || crypto.randomBytes(16).toString("hex");
 const MAX_SOURCE_FILE_BYTES = 1024 * 1024;
 
+// Legacy directory first — projects analyzed before the `.ua` rename keep
+// their existing `.understand-anything/` data.
+const UA_DIR_CANDIDATES = [".understand-anything", ".ua"];
+
 function graphFileCandidates(fileName: string): string[] {
   const graphDir = process.env.GRAPH_DIR;
-  return [
-    ...(graphDir
-      ? [path.resolve(graphDir, `.understand-anything/${fileName}`)]
-      : []),
-    path.resolve(process.cwd(), `.understand-anything/${fileName}`),
-    path.resolve(process.cwd(), `../../../.understand-anything/${fileName}`),
+  const roots = [
+    ...(graphDir ? [graphDir] : []),
+    process.cwd(),
+    path.resolve(process.cwd(), "../../.."),
   ];
+  return roots.flatMap((root) =>
+    UA_DIR_CANDIDATES.map((dir) => path.resolve(root, dir, fileName)),
+  );
 }
 
 function findGraphFile(fileName: string): string | null {
@@ -176,8 +188,271 @@ function readSourceFile(url: URL) {
   };
 }
 
-export default defineConfig({
+export interface DashboardFreshnessReport {
+  graphs: {
+    knowledge: GraphFreshnessResult;
+    domain?: GraphFreshnessResult;
+  };
+}
+
+function readGraphMetadata(graphFile: string): GraphFreshnessInput {
+  const graph = JSON.parse(fs.readFileSync(graphFile, "utf-8")) as {
+    project?: {
+      gitCommitHash?: unknown;
+      analyzedAt?: unknown;
+    };
+  };
+  return {
+    graphCommitHash:
+      typeof graph.project?.gitCommitHash === "string"
+        ? graph.project.gitCommitHash
+        : undefined,
+    lastAnalyzedAt:
+      typeof graph.project?.analyzedAt === "string"
+        ? graph.project.analyzedAt
+        : undefined,
+  };
+}
+
+export async function readGraphFreshness() {
+  const graphFile = findGraphFile("knowledge-graph.json");
+  if (!graphFile) {
+    return rejectFileRequest("No knowledge graph found. Run /understand first.", 404);
+  }
+
+  const domainGraphFile = path.join(path.dirname(graphFile), "domain-graph.json");
+  let knowledgeInput: GraphFreshnessInput;
+  let domainInput: GraphFreshnessInput | undefined;
+  try {
+    knowledgeInput = readGraphMetadata(graphFile);
+    domainInput = fs.existsSync(domainGraphFile)
+      ? readGraphMetadata(domainGraphFile)
+      : undefined;
+  } catch {
+    return rejectFileRequest("Failed to read graph file", 500);
+  }
+
+  const projectRoot = projectRootFromGraphFile(graphFile);
+  let graphs: DashboardFreshnessReport["graphs"];
+  if (domainInput) {
+    graphs = await getGraphFreshnessBatch(projectRoot, {
+      knowledge: knowledgeInput,
+      domain: domainInput,
+    });
+  } else {
+    const result = await getGraphFreshnessBatch(projectRoot, {
+      knowledge: knowledgeInput,
+    });
+    graphs = { knowledge: result.knowledge };
+  }
+
+  return {
+    statusCode: 200,
+    payload: { graphs } satisfies DashboardFreshnessReport,
+  };
+}
+
+type DashboardDataMiddleware = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  next: () => void,
+) => void;
+
+export function createDashboardDataMiddleware(
+  accessToken: string,
+): DashboardDataMiddleware {
+  return (req, res, next) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1:5173");
+    if (url.pathname !== "/staleness.json") {
+      next();
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+
+    if (url.searchParams.get("token") !== accessToken) {
+      sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
+      return;
+    }
+
+    if (findGraphFile("publication.json")) {
+      sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
+      return;
+    }
+
+    void readGraphFreshness()
+      .then((result) => sendJson(res, result.statusCode, result.payload))
+      .catch(() => {
+        sendJson(res, 500, { error: "Failed to read graph freshness" });
+      });
+  };
+}
+
+/**
+ * All data endpoints except /staleness.json. Exported so the test harness
+ * exercises exactly what the dev server serves (review #6).
+ */
+export function createDataEndpointsMiddleware(
+  accessToken: string,
+): DashboardDataMiddleware {
+  return (req, res, next) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1:5173");
+    const pathname = url.pathname;
+    const isProtectedEndpoint =
+      pathname === "/knowledge-graph.json" ||
+      pathname === "/domain-graph.json" ||
+      pathname === "/diff-overlay.json" ||
+      pathname === "/meta.json" ||
+      pathname === "/config.json" ||
+      pathname === "/code-lessons.json" ||
+      pathname === "/file-content.json";
+
+    if (!isProtectedEndpoint) {
+      next();
+      return;
+    }
+
+    // FIX 3 — require the one-time token on all data endpoints.
+    // Requests without a matching ?token= get a 403.
+    if (url.searchParams.get("token") !== accessToken) {
+      sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
+      return;
+    }
+
+    if (findGraphFile("publication.json")) {
+      sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
+      return;
+    }
+
+    if (pathname === "/file-content.json") {
+      const result = readSourceFile(url);
+      sendJson(res, result.statusCode, result.payload);
+      return;
+    }
+
+    if (pathname === "/config.json") {
+      const configCandidates = graphFileCandidates("config.json");
+      for (const candidate of configCandidates) {
+        if (fs.existsSync(candidate)) {
+          try {
+            const raw = JSON.parse(fs.readFileSync(candidate, "utf-8"));
+            sendJson(res, 200, raw);
+            return;
+          } catch {
+            sendJson(res, 500, { error: "Failed to read config file" });
+            return;
+          }
+        }
+      }
+      sendJson(res, 200, { autoUpdate: false, outputLanguage: "en" });
+      return;
+    }
+
+    if (pathname === "/code-lessons.json") {
+      // Lessons belong to the selected project: resolve beside the graph this
+      // server actually selected (single candidate, matching viewer.mjs).
+      // Walking the fallback roots here served another project's sidecar for
+      // matching file paths when the selected project had no lessons of its
+      // own (review #6).
+      const graphFile = findGraphFile("knowledge-graph.json");
+      const lessonsCandidates = graphFile
+        ? [path.join(path.dirname(graphFile), "code-lessons.json")]
+        : [];
+      for (const candidate of lessonsCandidates) {
+        if (!fs.existsSync(candidate)) continue;
+        try {
+          const raw = fs.readFileSync(candidate, "utf-8");
+          res.setHeader("Content-Type", "application/json");
+          res.end(raw);
+        } catch {
+          sendJson(res, 500, { error: "Failed to read code lessons file" });
+        }
+        return;
+      }
+      // Code lessons are optional — absent file means the dashboard
+      // renders the code viewer without the lesson panel.
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+
+    const fileName =
+      pathname === "/diff-overlay.json"
+        ? "diff-overlay.json"
+        : pathname === "/meta.json"
+        ? "meta.json"
+        : pathname === "/domain-graph.json"
+        ? "domain-graph.json"
+        : "knowledge-graph.json";
+
+    const candidates = graphFileCandidates(fileName);
+
+    for (const candidate of candidates) {
+      if (!fs.existsSync(candidate)) continue;
+
+      // FIX 2 — sanitise absolute file paths before sending the JSON.
+      // Nodes can contain filePath values like /Users/alice/company/src/auth.ts.
+      // We convert those to relative paths (src/auth.ts) so the developer's
+      // home directory and company directory layout are not leaked.
+      try {
+        const raw = JSON.parse(fs.readFileSync(candidate, "utf-8")) as {
+          nodes?: Array<Record<string, unknown>>;
+          [key: string]: unknown;
+        };
+
+        // Derive the project root from the candidate path so we can
+        // make file paths relative to it.
+        const projectRoot = projectRootFromGraphFile(candidate);
+
+        if (Array.isArray(raw.nodes)) {
+          raw.nodes = raw.nodes.map((node) => {
+            if (typeof node.filePath !== "string") return node;
+            const abs = node.filePath;
+            // Only relativise paths that actually sit inside projectRoot.
+            // Leave external or already-relative paths untouched.
+            const rel = abs.startsWith(projectRoot)
+              ? abs.slice(projectRoot.length).replace(/^[\\/]/, "")
+              : path.isAbsolute(abs)
+              ? path.basename(abs) // absolute but outside root — use filename only
+              : abs;              // already relative — keep as-is
+            return { ...node, filePath: rel };
+          });
+        }
+
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(raw));
+      } catch (err) {
+        // If we cannot parse or sanitise the file, refuse to serve it
+        // rather than accidentally leaking raw content.
+        console.error("[understand-anything] Failed to sanitise graph file:", err);
+        res.statusCode = 500;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: "Failed to read graph file" }));
+      }
+      return;
+    }
+
+    // No matching file found on disk.
+    res.statusCode = 404;
+    if (pathname === "/knowledge-graph.json") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ error: "No knowledge graph found. Run /understand first." }));
+    } else {
+      res.end();
+    }
+  };
+}
+
+type DashboardViteConfig = UserConfig & {
+  test: typeof testTimeouts & {
+    environment: "node";
+    include: string[];
+  };
+};
+
+const config: DashboardViteConfig = {
   test: {
+    ...testTimeouts,
     environment: "node",
     include: ["src/**/__tests__/**/*.test.ts"],
   },
@@ -244,119 +519,11 @@ export default defineConfig({
           );
         });
 
-        server.middlewares.use((req, res, next) => {
-          const url = new URL(req.url ?? "/", "http://127.0.0.1:5173");
-          const pathname = url.pathname;
-          const isProtectedEndpoint =
-            pathname === "/knowledge-graph.json" ||
-            pathname === "/domain-graph.json" ||
-            pathname === "/diff-overlay.json" ||
-            pathname === "/meta.json" ||
-            pathname === "/config.json" ||
-            pathname === "/file-content.json";
-
-          if (!isProtectedEndpoint) {
-            next();
-            return;
-          }
-
-          // FIX 3 — require the one-time token on all data endpoints.
-          // Requests without a matching ?token= get a 403.
-          if (url.searchParams.get("token") !== ACCESS_TOKEN) {
-            sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
-            return;
-          }
-
-          if (pathname === "/file-content.json") {
-            const result = readSourceFile(url);
-            sendJson(res, result.statusCode, result.payload);
-            return;
-          }
-
-          if (pathname === "/config.json") {
-            const configCandidates = graphFileCandidates("config.json");
-            for (const candidate of configCandidates) {
-              if (fs.existsSync(candidate)) {
-                try {
-                  const raw = JSON.parse(fs.readFileSync(candidate, "utf-8"));
-                  sendJson(res, 200, raw);
-                  return;
-                } catch {
-                  sendJson(res, 500, { error: "Failed to read config file" });
-                  return;
-                }
-              }
-            }
-            sendJson(res, 200, { autoUpdate: false, outputLanguage: "en" });
-            return;
-          }
-
-          const fileName =
-            pathname === "/diff-overlay.json"
-              ? "diff-overlay.json"
-              : pathname === "/meta.json"
-              ? "meta.json"
-              : pathname === "/domain-graph.json"
-              ? "domain-graph.json"
-              : "knowledge-graph.json";
-
-          const candidates = graphFileCandidates(fileName);
-
-          for (const candidate of candidates) {
-            if (!fs.existsSync(candidate)) continue;
-
-            // FIX 2 — sanitise absolute file paths before sending the JSON.
-            // Nodes can contain filePath values like /Users/alice/company/src/auth.ts.
-            // We convert those to relative paths (src/auth.ts) so the developer's
-            // home directory and company directory layout are not leaked.
-            try {
-              const raw = JSON.parse(fs.readFileSync(candidate, "utf-8")) as {
-                nodes?: Array<Record<string, unknown>>;
-                [key: string]: unknown;
-              };
-
-              // Derive the project root from the candidate path so we can
-              // make file paths relative to it.
-              const projectRoot = projectRootFromGraphFile(candidate);
-
-              if (Array.isArray(raw.nodes)) {
-                raw.nodes = raw.nodes.map((node) => {
-                  if (typeof node.filePath !== "string") return node;
-                  const abs = node.filePath;
-                  // Only relativise paths that actually sit inside projectRoot.
-                  // Leave external or already-relative paths untouched.
-                  const rel = abs.startsWith(projectRoot)
-                    ? abs.slice(projectRoot.length).replace(/^[\\/]/, "")
-                    : path.isAbsolute(abs)
-                    ? path.basename(abs) // absolute but outside root — use filename only
-                    : abs;              // already relative — keep as-is
-                  return { ...node, filePath: rel };
-                });
-              }
-
-              res.setHeader("Content-Type", "application/json");
-              res.end(JSON.stringify(raw));
-            } catch (err) {
-              // If we cannot parse or sanitise the file, refuse to serve it
-              // rather than accidentally leaking raw content.
-              console.error("[understand-anything] Failed to sanitise graph file:", err);
-              res.statusCode = 500;
-              res.setHeader("Content-Type", "application/json");
-              res.end(JSON.stringify({ error: "Failed to read graph file" }));
-            }
-            return;
-          }
-
-          // No matching file found on disk.
-          res.statusCode = 404;
-          if (pathname === "/knowledge-graph.json") {
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: "No knowledge graph found. Run /understand first." }));
-          } else {
-            res.end();
-          }
-        });
+        server.middlewares.use(createDashboardDataMiddleware(ACCESS_TOKEN));
+        server.middlewares.use(createDataEndpointsMiddleware(ACCESS_TOKEN));
       },
     },
   ],
-});
+};
+
+export default defineConfig(config);

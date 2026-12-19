@@ -294,6 +294,161 @@ function main() {
     });
   });
 
+  describe("analyzeFileFull", () => {
+    const code = `
+import { helper } from "./helper";
+
+export function greet(name: string): string {
+  return formatMessage("Hello " + name);
+}
+
+function formatMessage(msg: string): string {
+  return msg.trim();
+}
+
+export class Greeter {
+  greet(name: string): string {
+    return greet(name);
+  }
+}
+`;
+
+    it("produces exactly the same output as analyzeFile + extractCallGraph", () => {
+      const separate = {
+        structure: plugin.analyzeFile("test.ts", code),
+        callGraph: plugin.extractCallGraph!("test.ts", code),
+      };
+      const full = plugin.analyzeFileFull("test.ts", code);
+
+      expect(full).toEqual(separate);
+      // Guard against vacuous equality — both sides must be non-trivial
+      expect(full.structure.functions.length).toBeGreaterThan(0);
+      expect(full.structure.classes.length).toBeGreaterThan(0);
+      expect(full.structure.imports.length).toBeGreaterThan(0);
+      expect(full.callGraph.length).toBeGreaterThan(0);
+    });
+
+    it("is stable across repeated calls (cached parser reuse)", () => {
+      const first = plugin.analyzeFileFull("test.ts", code);
+      const second = plugin.analyzeFileFull("test.ts", code);
+      expect(second).toEqual(first);
+    });
+
+    it("returns empty results for unsupported extensions", () => {
+      const full = plugin.analyzeFileFull("styles.xyz", "body { color: red; }");
+      expect(full.structure).toEqual({
+        functions: [],
+        classes: [],
+        imports: [],
+        exports: [],
+      });
+      expect(full.callGraph).toEqual([]);
+    });
+
+    it("returns fresh arrays per call — mutating one result cannot leak into the next", () => {
+      const first = plugin.analyzeFileFull("styles.xyz", "whatever");
+      first.structure.functions.push({
+        name: "injected",
+        lineRange: [1, 1],
+        params: [],
+      });
+      first.callGraph.push({ caller: "a", callee: "b", lineNumber: 1 });
+
+      const second = plugin.analyzeFileFull("styles.xyz", "whatever");
+      expect(second.structure.functions).toEqual([]);
+      expect(second.callGraph).toEqual([]);
+    });
+  });
+
+  describe("analyzeFileStrict", () => {
+    it("distinguishes unsupported syntax and parse errors from valid empty files", () => {
+      expect(plugin.analyzeFileStrict("test.xyz", "function f() {}").status).toBe("unsupported");
+      expect(plugin.analyzeFileStrict("test.ts", "class Broken {").status).toBe("failed");
+      const empty = plugin.analyzeFileStrict("test.ts", "// intentionally empty\n");
+      expect(empty.status).toBe("succeeded");
+      expect(empty.structure?.functions).toEqual([]);
+    });
+
+    it.each([
+      ["an arrow chain", "export const make =\n    (a: string) =>\n    (b: string) => {\n        return a + b;\n    };\n", [1, 5]],
+      ["a function expression", "export const make =\n    function (a: string) {\n        return a;\n    };\n", [1, 4]],
+    ])("keeps file scope when %s starts on the line after `=`", (_name, code, lineRange) => {
+      const result = plugin.analyzeFileStrict("test.ts", code);
+      expect(result.status).toBe("succeeded");
+      expect(result.symbolEvidence?.functions).toEqual([
+        { name: "make", scope: { kind: "file" }, lineRange },
+      ]);
+      expect(result.symbolEvidence?.coverage.gaps).toEqual([]);
+    });
+
+    it("uses the same extractor and preserves evidence of unextracted members", () => {
+      const code = "class A { run() {} callback = () => {}; }";
+      const strict = plugin.analyzeFileStrict("test.ts", code);
+      expect(strict.status).toBe("succeeded");
+      expect(strict.structure).toEqual(plugin.analyzeFile("test.ts", code));
+      expect(strict.structure?.classes[0].methods).toEqual(["run"]);
+      expect(strict.symbolEvidence?.coverage.gaps).toContainEqual(expect.objectContaining({ scope: { kind: "class", name: "A" }, name: "callback" }));
+    });
+
+    it("binds a multiline exported arrow to its direct declarator's file scope", () => {
+      const code = "export const keep =\n  (value: number): number => value;\n";
+      const strict = plugin.analyzeFileStrict("test.ts", code);
+      expect(strict.status).toBe("succeeded");
+      const structural = strict.structure?.functions.find(fn => fn.name === "keep");
+      expect(structural?.lineRange).toEqual([1, 2]);
+      expect(strict.symbolEvidence?.functions).toContainEqual({
+        name: "keep", scope: { kind: "file" }, lineRange: [1, 2],
+      });
+      expect(strict.symbolEvidence?.coverage.gaps.some(gap => gap.name === "keep")).toBe(false);
+    });
+
+    it.each(["const", "export const", "var"])("matches multiline expressions in a %s declaration", prefix => {
+      const strict = plugin.analyzeFileStrict("test.ts", `${prefix} first =\n  () => 1,\n  second =\n  function () { return 2; };`);
+      expect(strict.status).toBe("succeeded");
+      expect(strict.symbolEvidence?.functions).toEqual([
+        { name: "first", scope: { kind: "file" }, lineRange: [1, 4] },
+        { name: "second", scope: { kind: "file" }, lineRange: [1, 4] },
+      ]);
+      expect(strict.symbolEvidence?.coverage.gaps).toEqual([]);
+    });
+
+    it("retains scoped evidence for same-line duplicate declarations", () => {
+      const strict = plugin.analyzeFileStrict("test.js", "function f() {} function f() {}");
+      expect(strict.status).toBe("succeeded");
+      expect(strict.symbolEvidence?.functions.filter(fn => fn.name === "f")).toEqual([
+        { name: "f", scope: { kind: "file" }, lineRange: [1, 1] },
+        { name: "f", scope: { kind: "file" }, lineRange: [1, 1] },
+      ]);
+    });
+
+    it.each(["test.js", "test.jsx", "test.ts", "test.tsx"])("exposes unresolved computed and escaped names in %s", (filePath) => {
+      for (const code of [
+        'class A { ["r" + "un"]() {} keep() {} }',
+        String.raw`class A { r\u0075n() {} keep() {} }`,
+        String.raw`class A { "r\u0075n"() {} keep() {} }`,
+        'class A { keep() {} }; A.prototype["r" + "un"] = function() {};',
+        'class A { keep() {} }; A.prototype[key] ||= function() {};',
+        'class A { keep() {} }; ({method: A.prototype[key]} = obj);',
+        String.raw`class A { keep() {} }; A.prototype.r\u0075n = function() {};`,
+        'class A { keep() {} }; Object.defineProperty(A.prototype, "r" + "un", { value() {} });',
+        'class A { keep() {} }; Reflect.defineProperty(A.prototype, "r" + "un", { value() {} });',
+        'const define = Object.defineProperty; define(A.prototype, key, { value() {} });',
+        'const { defineProperty: define } = Object; define(A.prototype, key, { value() {} });',
+        'Object["define" + "Property"](A.prototype, key, { value() {} });',
+        'Reflect.set(A.prototype, "r" + "un", function() {});',
+        'Object.assign(A.prototype, descriptors);',
+      ]) {
+        const result = plugin.analyzeFileStrict(filePath, code);
+        expect(result.status).toBe("succeeded");
+        expect([...(result.symbolEvidence?.effects ?? []), ...(result.symbolEvidence?.coverage.gaps ?? [])].length).toBeGreaterThan(0);
+      }
+      expect(plugin.analyzeFileStrict(filePath, String.raw`function keep(r\u0075n) { return r\u0075n; }`)
+        .symbolEvidence?.effects).toEqual([]);
+      expect(plugin.analyzeFileStrict(filePath, 'class A { keep() { return this["x" + "y"]; } }')
+        .symbolEvidence?.effects).toEqual([]);
+    });
+  });
+
   describe("plugin metadata", () => {
     it("should have correct name", () => {
       expect(plugin.name).toBe("tree-sitter");

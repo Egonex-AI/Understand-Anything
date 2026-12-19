@@ -39,7 +39,7 @@ Thank you for your interest in contributing to Understand Anything! This documen
 4. **Run Tests**
    ```bash
    pnpm --filter @understand-anything/core test
-   pnpm --filter @understand-anything/skill test
+   pnpm test
    ```
 
 5. **Start Dashboard (Optional)**
@@ -70,7 +70,7 @@ git checkout -b docs/update-readme     # For documentation
 ```bash
 # Run all tests
 pnpm --filter @understand-anything/core test
-pnpm --filter @understand-anything/skill test
+pnpm test
 
 # Run linter
 pnpm lint
@@ -110,6 +110,13 @@ Then open a Pull Request on GitHub with:
 
 ## 🧪 Testing Guidelines
 
+### Large Repository Benchmarks
+
+Use the [large monorepo benchmark](docs/benchmarks/large-monorepo.md) to collect
+reproducible scale, timing, and memory reports from projects that are too large
+for CI fixtures. The guide includes a pinned TensorFlow example and explains
+which deterministic stages are measured.
+
 ### Writing Tests
 
 - Use Vitest for testing
@@ -138,15 +145,19 @@ describe('MyFeature', () => {
 ### Running Tests
 
 ```bash
-# Run all tests
+# Run skill and dashboard tests from the repository root
 pnpm test
 
-# Run tests for specific package
+# Run core package tests (excluded from the root suite)
 pnpm --filter @understand-anything/core test
 
 # Run tests in watch mode
 pnpm --filter @understand-anything/core test --watch
 ```
+
+Run both commands for the complete test coverage used by CI. The root Vitest config covers `tests/skill/`, plugin source, and dashboard tests; it excludes the core package. The skill package's own `test` script only prints a reminder to run `pnpm test` from the repository root.
+
+All Vitest entry points share a 30-second timeout for test cases and lifecycle hooks through `understand-anything-plugin/vitest.shared.ts`. Tests inherit these defaults; benchmark cases that need additional time declare a longer timeout explicitly.
 
 ## 📚 Code Style Guidelines
 
@@ -236,7 +247,7 @@ When requesting features:
 Before submitting a PR, ensure:
 
 - [ ] Code follows the project's style guidelines
-- [ ] All tests pass (`pnpm test`)
+- [ ] Core tests and root skill/dashboard tests pass (`pnpm --filter @understand-anything/core test` and `pnpm test`)
 - [ ] New code has test coverage
 - [ ] Documentation is updated (if needed)
 - [ ] Commit messages follow convention
