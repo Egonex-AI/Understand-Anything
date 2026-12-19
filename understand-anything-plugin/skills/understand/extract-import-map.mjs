@@ -44,6 +44,9 @@ import { dirname, resolve, join, posix, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
+import { ResolutionCache } from '../../scripts/lib/resolution-cache.mjs';
+import { createHash } from 'node:crypto';
 
 /**
  * Read a list of files concurrently while preserving result order. Failures
@@ -87,7 +90,7 @@ try {
   core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
 }
 
-const { TreeSitterPlugin, PluginRegistry, builtinLanguageConfigs, registerAllParsers } = core;
+const { parseJsoncObject } = core;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -197,91 +200,11 @@ function dirOf(p) {
 // ---------------------------------------------------------------------------
 
 /**
- * Parse a single tsconfig.json file content and return
- * `{ baseUrl: string, paths: Map<string, string[]> }` or `null` if both the
- * comment-stripped and raw parses fail. Centralizes the "JSONC-then-raw"
- * fallback so callers can iterate many tsconfigs without duplicating the
- * try/catch ladder.
- *
- * Returning `null` (rather than throwing) lets the caller emit a Warning:
- * with the exact tsconfig path that failed; bubbling the error would
- * conceal which file was at fault when many tsconfigs are loaded.
+ * Parse tsconfig through the shared JSONC parser. Invalid input stops
+ * extraction with the configuration filename and parse-error offset.
  */
-function normalizeJsonc(raw) {
-  let withoutComments = '';
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    const next = raw[i + 1];
-    if (inString) {
-      withoutComments += ch;
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      withoutComments += ch;
-      continue;
-    }
-    if (ch === '/' && next === '/') {
-      while (i < raw.length && raw[i] !== '\n') i++;
-      if (i < raw.length) withoutComments += '\n';
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) {
-        if (raw[i] === '\n') withoutComments += '\n';
-        i++;
-      }
-      i++;
-      continue;
-    }
-    withoutComments += ch;
-  }
-
-  let normalized = '';
-  inString = false;
-  escaped = false;
-  for (let i = 0; i < withoutComments.length; i++) {
-    const ch = withoutComments[i];
-    if (inString) {
-      normalized += ch;
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      normalized += ch;
-      continue;
-    }
-    if (ch === ',') {
-      let nextIndex = i + 1;
-      while (/\s/.test(withoutComments[nextIndex] ?? '')) nextIndex++;
-      if (withoutComments[nextIndex] === '}' || withoutComments[nextIndex] === ']') continue;
-    }
-    normalized += ch;
-  }
-  return normalized.replace(/^\uFEFF/, '');
-}
-
-function parseTsConfigText(raw) {
-  const normalized = normalizeJsonc(raw);
-  let parsed;
-  try {
-    parsed = JSON.parse(normalized);
-  } catch {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
+function parseTsConfigText(raw, filename) {
+  const parsed = parseJsoncObject(raw, filename);
   const compilerOptions = parsed?.compilerOptions ?? {};
   const baseUrl = compilerOptions.baseUrl ?? '.';
   const paths = new Map();
@@ -312,15 +235,8 @@ function parseTsConfigText(raw) {
  * redefine them. Per-importer walk-up is the only correct behavior.
  *
  * Returns an empty map if no tsconfigs are found — many JS-only projects
- * have none, and relative imports still resolve without one. On parse
- * failure for a specific tsconfig, emits a Warning: pointing at the bad
- * file and skips it (the rest of the project keeps working).
- *
- * Parse strategy (per-file, in parseTsConfigText):
- *   1. Try the comment-stripped text (handles JSONC-style tsconfigs).
- *   2. If that fails, retry the ORIGINAL raw text — recovers the case
- *      where the stripper damaged a string literal containing `//`.
- *   3. If both fail, warn and skip — that tsconfig contributes no aliases.
+ * have none, and relative imports still resolve without one. Malformed
+ * tsconfigs stop extraction before an incomplete import map is written.
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
@@ -349,20 +265,7 @@ async function loadTsConfigs(projectRoot, files) {
       );
       continue;
     }
-    const parsed = parseTsConfigText(raw);
-    if (!parsed) {
-      failures.push({
-        path: p,
-        stage: 'resolver-config-parse',
-        message: 'invalid tsconfig.json',
-      });
-      warnings.push(
-        `Warning: extract-import-map: tsconfig.json at ${join(projectRoot, p)} failed ` +
-        `to parse — path aliases from this config will not be applied ` +
-        `— relative imports unaffected\n`,
-      );
-      continue;
-    }
+    const parsed = parseTsConfigText(raw, p);
     out.set(dirOf(p), parsed);
   }
   return { configs: out, warnings, failures };
@@ -979,21 +882,32 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
     if (tailSegments.length === 0) {
       if (!Array.isArray(specifiers) || specifiers.length === 0) return [];
       const base = baseParts.join('/');
+      const pkgInit = base ? `${base}/__init__.py` : '__init__.py';
       const matches = [];
       for (const spec of specifiers) {
-        // Wildcard `*` and qualified specifiers (`Foo.bar`) skip; the
-        // surface name is what tree-sitter records for `from . import x`.
-        if (!spec || spec === '*' || spec.includes('.')) continue;
+        // Qualified specifiers (`Foo.bar`) skip; the surface name is what
+        // tree-sitter records for `from . import x`.
+        if (!spec || spec.includes('.')) continue;
+        const usePkgInit =
+          ctx.fileSet.has(pkgInit) && pkgInit !== toPosix(file.path) && !matches.includes(pkgInit);
+        // `from . import *` binds the package's own names from `__init__.py`.
+        if (spec === '*') {
+          if (usePkgInit) matches.push(pkgInit);
+          continue;
+        }
         const subFile = base ? `${base}/${spec}.py` : `${spec}.py`;
         const subInit = base ? `${base}/${spec}/__init__.py` : `${spec}/__init__.py`;
         if (ctx.fileSet.has(subFile)) matches.push(subFile);
         else if (ctx.fileSet.has(subInit)) matches.push(subInit);
+        // Not a submodule, so the name is defined in (or re-exported by)
+        // the package itself: `from . import NAME` binds from `__init__.py`.
+        else if (usePkgInit) matches.push(pkgInit);
       }
-      return matches;
+      return matches.filter((target) => target !== importerPath);
     }
 
     const moduleParts = baseParts.concat(tailSegments);
-    return resolvePythonProbe(moduleParts, specifiers, ctx);
+    return resolvePythonProbe(moduleParts, specifiers, ctx).filter((target) => target !== importerPath);
   }
 
   // Absolute import. Walk up from the importer's directory and try every
@@ -1034,15 +948,8 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
       continue;
     }
     const candidateModule = rootParts.concat(tailSegments);
-    // A module is never its own import target. `import pkg.mod` from
-    // `pkg/mod.py` reaches itself whenever an enclosing namespace directory
-    // is a candidate root; the real target is the stdlib / third-party module
-    // of that name. Filtering here (rather than at the call site) keeps the
-    // walk going, so a shallower root can still match.
-    const matches = resolvePythonProbe(candidateModule, specifiers, ctx).filter(
-      (m) => m !== importerPath,
-    );
-    if (matches.length > 0) return matches;
+    const matches = resolvePythonProbe(candidateModule, specifiers, ctx);
+    if (matches.length > 0) return matches.filter((target) => target !== importerPath);
   }
   return [];
 }
@@ -2011,33 +1918,19 @@ async function main() {
     return;
   }
 
-  // Create tree-sitter plugin with all configs that have WASM grammars.
-  //
-  // WHY graceful init: the most likely real-world failure mode is the WASM
-  // loader failing to locate or fetch the grammar binaries (cache eviction,
-  // restricted sandboxes, transient FS issues). When that happens, we still
-  // want the script to complete — producing an empty importMap for every
-  // code file — rather than crashing the whole project-scanner pipeline.
-  // The structural graph will lose import edges, but all OTHER analysis
-  // (file inventory, exports inferred from filenames, etc.) keeps working.
-  let registry = null;
-  let treeSitterReady = false;
+  const runtime = new AnalysisRuntime(projectRoot);
+  const resolverVersion = createHash('sha256')
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update(readFileSync(new URL('../../scripts/lib/resolution-cache.mjs', import.meta.url))).digest('hex');
+  const resolutionCache = new ResolutionCache(projectRoot, resolverVersion);
   const failures = [];
+  let treeSitterReady = true;
   try {
-    const tsConfigs = builtinLanguageConfigs.filter(c => c.treeSitter);
-    const tsPlugin = new TreeSitterPlugin(tsConfigs);
-    await tsPlugin.init();
-    registry = new PluginRegistry();
-    registry.register(tsPlugin);
-    registerAllParsers(registry);
-    treeSitterReady = true;
+    await runtime.prepare(analysisFiles.filter((file) => file.fileCategory === 'code'));
   } catch (err) {
+    treeSitterReady = false;
     failures.push({ path: null, stage: 'tree-sitter-init', message: err.message });
-    process.stderr.write(
-      `Warning: extract-import-map: tree-sitter init failed ` +
-      `(${err.message}) — all importMap entries will be empty — ` +
-      `structural graph will have no import edges\n`,
-    );
+    process.stderr.write(`Warning: extract-import-map: tree-sitter init failed (${err.message}) — structural graph will have no import edges\n`);
   }
 
   // Build resolution context (cached configs). The loader pass for the
@@ -2059,9 +1952,6 @@ async function main() {
       continue;
     }
 
-    // Tree-sitter init failed earlier — produce empty importMap entries for
-    // every code file and skip the analysis path. The one-time warning was
-    // already emitted at startup.
     if (!treeSitterReady) {
       importMap[path] = [];
       continue;
@@ -2086,45 +1976,49 @@ async function main() {
     // Analyze + resolve
     let resolved;
     try {
-      const resolvedSet = new Set();
+      resolved = await resolutionCache.resolve(file, content, ctx, runtime.revision(file), async (ctx) => {
+        const resolvedSet = new Set();
 
-      // Ruby is the only language whose tree-sitter import field doesn't
-      // preserve the require vs require_relative discriminator, so the
-      // resolver needs the regex-parsed shape directly. All other tree-sitter
-      // languages get analyzed once and dispatched normally.
-      if (file.language === 'ruby') {
-        for (const imp of parseRubyImports(content)) {
-          for (const out of resolveRubyImport(imp, file, ctx)) {
-            if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+        // Ruby is the only language whose tree-sitter import field doesn't
+        // preserve the require vs require_relative discriminator, so the
+        // resolver needs the regex-parsed shape directly. All other tree-sitter
+        // languages get analyzed once and dispatched normally.
+        if (file.language === 'ruby') {
+          for (const imp of parseRubyImports(content)) {
+            for (const out of resolveRubyImport(imp, file, ctx)) {
+              if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
+            }
           }
-        }
-      } else {
-        const analysis = registry.analyzeFile(file.path, content);
-        const imports = analysis?.imports ?? [];
-        for (const imp of imports) {
-          const outs = resolveImport(imp, file, ctx);
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
+        } else {
+          const { analysis } = await runtime.analyze(file, content, (failure) => {
+            throw new Error(failure.message);
+          });
+          const imports = analysis?.imports ?? [];
+          for (const imp of imports) {
+            const outs = resolveImport(imp, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
+            }
+          }
+          // Supplemental pass for sources tree-sitter doesn't capture (e.g.
+          // CJS require() calls, Kotlin imports). Dedup via the same set.
+          for (const extra of extractExtraImportSources(file, content)) {
+            const outs = resolveImport({ source: extra, specifiers: [] }, file, ctx);
+            for (const out of outs) {
+              if (out && ctx.fileSet.has(out)) {
+                resolvedSet.add(out);
+              }
             }
           }
         }
-        // Supplemental pass for sources tree-sitter doesn't capture (e.g.
-        // CJS require() calls, Kotlin imports). Dedup via the same set.
-        for (const extra of extractExtraImportSources(file, content)) {
-          const outs = resolveImport({ source: extra, specifiers: [] }, file, ctx);
-          for (const out of outs) {
-            if (out && ctx.fileSet.has(out)) {
-              resolvedSet.add(out);
-            }
-          }
-        }
-      }
-      resolved = [...resolvedSet].sort((a, b) =>
-        file.language === 'scala'
-          ? compareScalaPackageMembers(a, b)
-          : comparePaths(a, b),
-      );
+        return [...resolvedSet].sort((a, b) =>
+          file.language === 'scala'
+            ? compareScalaPackageMembers(a, b)
+            : comparePaths(a, b),
+        );
+      });
     } catch (err) {
       failures.push({ path, stage: 'file-analyze', message: err.message });
       process.stderr.write(
@@ -2163,6 +2057,7 @@ async function main() {
     `extract-import-map: filesScanned=${analysisFiles.length} ` +
     `filesWithImports=${filesWithImports} totalEdges=${totalEdges}\n`,
   );
+  process.stderr.write(`analysis-cache: ${JSON.stringify(runtime.stats)} resolution-cache: ${JSON.stringify(resolutionCache.stats)}\n`);
 }
 
 // ---------------------------------------------------------------------------

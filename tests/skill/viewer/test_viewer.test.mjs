@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,7 +103,7 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
   beforeAll(async () => {
     root = setupProject(".ua");
     viewer = await startViewer(root);
-  }, 15_000);
+  });
 
   afterAll(() => {
     viewer?.proc.kill();
@@ -128,6 +129,45 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
     const graph = await res.json();
     expect(graph.nodes).toHaveLength(1);
     expect(graph.nodes[0].filePath).toBe("src/a.ts");
+  });
+
+  it("blocks graph, metadata and freshness reads until publication recovery completes", async () => {
+    const journal = join(root, ".ua", "publication.json");
+    writeFileSync(journal, "{}");
+    try {
+      for (const endpoint of ["knowledge-graph.json", "meta.json", "staleness.json"]) {
+        const response = await fetch(`${base()}/${endpoint}?token=${viewer.token}`);
+        expect(response.status).toBe(503);
+        expect((await response.json()).error).toContain("publication is incomplete");
+      }
+    } finally {
+      rmSync(journal);
+    }
+    expect((await fetch(`${base()}/knowledge-graph.json?token=${viewer.token}`)).status).toBe(200);
+  });
+
+  it("serves durable partial status on reload and reflects completed recovery", async () => {
+    const graph = fixtureGraph(git(root, "rev-parse", "HEAD"));
+    const path = join(root, ".ua", "knowledge-graph.json");
+    graph.analysis = {
+      version: 1, runId: "viewer-run", status: "partial",
+      expectedFiles: ["src/a.ts", "secret.txt"], completedFiles: ["src/a.ts"],
+      failures: [{ stage: "file-analysis", filePath: "secret.txt", message: "Agent timed out" }],
+    };
+    writeFileSync(path, JSON.stringify(graph));
+    for (let request = 0; request < 2; request++) {
+      const response = await fetch(`${base()}/knowledge-graph.json?token=${viewer.token}`);
+      expect(response.status).toBe(200);
+      expect((await response.json()).analysis).toEqual(graph.analysis);
+    }
+    graph.analysis.completedFiles = graph.analysis.expectedFiles;
+    graph.analysis.status = "complete";
+    graph.analysis.failures = [];
+    graph.nodes.push({ ...graph.nodes[0], id: "file:secret.txt", filePath: "secret.txt", name: "secret.txt" });
+    writeFileSync(path, JSON.stringify(graph));
+    const response = await fetch(`${base()}/knowledge-graph.json?token=${viewer.token}`);
+    expect((await response.json()).analysis.status).toBe("complete");
+    writeFileSync(path, JSON.stringify(fixtureGraph(git(root, "rev-parse", "HEAD"))));
   });
 
   it("serves a protected no-store freshness report", async () => {
@@ -178,6 +218,37 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
     expect([403, 404]).toContain(res.status);
   });
 
+  it("serves code lessons from the data directory", async () => {
+    // Absent file → 404; the dashboard renders the viewer without lessons.
+    const missing = await fetch(`${base()}/code-lessons.json?token=${viewer.token}`);
+    expect(missing.status).toBe(404);
+
+    const lessons = {
+      version: 1,
+      generatedAt: "2026-10-22T00:00:00.000Z",
+      files: {
+        "src/a.ts": {
+          overview: "Entry fixture.",
+          sections: [
+            { title: "The export", lineRange: [1, 1], explanation: "Declares a.", tourOrder: 1 },
+          ],
+        },
+      },
+    };
+    writeFileSync(join(root, ".ua", "code-lessons.json"), JSON.stringify(lessons));
+
+    const denied = await fetch(`${base()}/code-lessons.json`);
+    expect(denied.status).toBe(403);
+
+    const res = await fetch(`${base()}/code-lessons.json?token=${viewer.token}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.files["src/a.ts"].overview).toBe("Entry fixture.");
+    expect(body.files["src/a.ts"].sections[0].lineRange).toEqual([1, 1]);
+
+    rmSync(join(root, ".ua", "code-lessons.json"));
+  });
+
   it("falls back to legacy .understand-anything/ projects", async () => {
     const legacyRoot = setupProject(".understand-anything");
     const legacyViewer = await startViewer(legacyRoot);
@@ -191,5 +262,52 @@ describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer", () => {
       legacyViewer.proc.kill();
       rmSync(legacyRoot, { recursive: true, force: true });
     }
-  }, 15_000);
+  });
+});
+
+/** Hold a loopback port; resolves null if something else already holds it. */
+function occupyPort(port) {
+  return new Promise((resolvePromise) => {
+    const server = createServer();
+    server.once("error", () => resolvePromise(null));
+    server.listen(port, "127.0.0.1", () => resolvePromise(server));
+  });
+}
+
+describe.skipIf(!existsSync(VIEWER_DIST))("understand-anything-viewer port fallback", () => {
+  it("announces the dashboard once after skipping busy ports", async () => {
+    const root = setupProject(".ua");
+    // Hold the default port and the next one so the viewer has to retry twice.
+    const blockers = await Promise.all([5173, 5174].map(occupyPort));
+    const proc = spawn(process.execPath, [VIEWER_BIN, root, "--no-open"], {
+      env: { ...process.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    try {
+      const out = await new Promise((resolvePromise, rejectPromise) => {
+        let text = "";
+        const timer = setTimeout(() => {
+          rejectPromise(new Error(`viewer did not start.\n${text}`));
+        }, 10_000);
+        const onData = (chunk) => {
+          text += String(chunk);
+          if (text.includes("Dashboard URL")) {
+            clearTimeout(timer);
+            // Every 'listening' callback fires in the same tick; give the pipe a moment.
+            setTimeout(() => resolvePromise(text), 500);
+          }
+        };
+        proc.stdout.on("data", onData);
+        proc.stderr.on("data", onData);
+      });
+      expect(out.match(/Dashboard URL/g)).toHaveLength(1);
+      const ports = [...out.matchAll(/127\.0\.0\.1:(\d+)\//g)].map((m) => Number(m[1]));
+      expect(ports).toHaveLength(1);
+      expect(ports[0]).toBeGreaterThan(5174);
+    } finally {
+      proc.kill();
+      for (const blocker of blockers) blocker?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { AnalysisReportSchema } from "./analysis-report.js";
+export { AnalysisReportSchema, AnalysisFailureSchema } from "./analysis-report.js";
 
 // Edge types (38 values across 9 categories)
 export const EdgeTypeSchema = z.enum([
@@ -448,11 +450,17 @@ export const GraphEdgeSchema = z.object({
   weight: z.number().min(0).max(1),
 });
 
+export const ContainerLabelSchema = z.object({
+  name: z.string().min(1),
+  nodeIds: z.array(z.string()),
+});
+
 export const LayerSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string(),
   nodeIds: z.array(z.string()),
+  containerLabels: z.array(ContainerLabelSchema).catch([]).optional(),
 });
 
 export const TourStepSchema = z.object({
@@ -480,6 +488,7 @@ export const KnowledgeGraphSchema = z.object({
   edges: z.array(GraphEdgeSchema),
   layers: z.array(LayerSchema),
   tour: z.array(TourStepSchema),
+  analysis: AnalysisReportSchema.optional(),
 });
 
 export interface GraphIssue {
@@ -578,6 +587,20 @@ export function validateGraph(data: unknown): ValidationResult {
   // Tier 2: Auto-fix defaults and coercion
   const { data: fixed, issues } = autoFixGraph(normalized);
 
+  const kindResult = KnowledgeGraphSchema.shape.kind.safeParse(fixed.kind);
+  if (!kindResult.success) {
+    const fatal = 'Invalid graph kind: expected codebase, knowledge, or design';
+    issues.push({ level: 'fatal', category: 'invalid-kind', message: fatal, path: 'kind' });
+    return { success: false, issues, fatal, errors: buildErrors(issues, fatal) };
+  }
+
+  const analysisResult = KnowledgeGraphSchema.shape.analysis.safeParse(fixed.analysis);
+  if (!analysisResult.success) {
+    const fatal = `Invalid analysis report: ${analysisResult.error.issues[0]?.message}`;
+    issues.push({ level: "fatal", category: "invalid-analysis", message: fatal, path: "analysis" });
+    return { success: false, issues, fatal, errors: buildErrors(issues, fatal) };
+  }
+
   // Tier 4: Fatal — malformed top-level collections
   const requiredCollections = ["nodes", "edges", "layers", "tour"] as const;
   for (const collection of requiredCollections) {
@@ -606,11 +629,20 @@ export function validateGraph(data: unknown): ValidationResult {
 
   // Tier 3: Validate nodes individually, drop broken
   const validNodes: z.infer<typeof GraphNodeSchema>[] = [];
+  const nodeIds = new Set<string>();
   if (Array.isArray(fixed.nodes)) {
     for (let i = 0; i < fixed.nodes.length; i++) {
       const node = fixed.nodes[i] as Record<string, unknown>;
       const result = GraphNodeSchema.safeParse(node);
       if (result.success) {
+        if (nodeIds.has(result.data.id)) {
+          issues.push({
+            level: "dropped", category: "duplicate-node",
+            message: `nodes[${i}]: duplicate node ID "${result.data.id}" — removed`, path: `nodes[${i}]`,
+          });
+          continue;
+        }
+        nodeIds.add(result.data.id);
         validNodes.push(result.data);
       } else {
         const name = node?.name || node?.id || `index ${i}`;
@@ -635,7 +667,6 @@ export function validateGraph(data: unknown): ValidationResult {
   }
 
   // Tier 3: Validate edges + referential integrity
-  const nodeIds = new Set(validNodes.map((n) => n.id));
   const validEdges: z.infer<typeof GraphEdgeSchema>[] = [];
   if (Array.isArray(fixed.edges)) {
     for (let i = 0; i < fixed.edges.length; i++) {
@@ -672,7 +703,16 @@ export function validateGraph(data: unknown): ValidationResult {
     }
   }
 
-  // Validate layers (drop broken, filter dangling nodeIds)
+  const filterReferences = (ids: string[], path: string) => ids.filter((id, index) => {
+    if (nodeIds.has(id)) return true;
+    issues.push({
+      level: "dropped", category: "invalid-reference",
+      message: `${path}[${index}]: node "${id}" does not exist — removed`, path: `${path}[${index}]`,
+    });
+    return false;
+  });
+
+  // Validate layers (drop broken, report dangling nodeIds)
   const validLayers: z.infer<typeof LayerSchema>[] = [];
   if (Array.isArray(fixed.layers)) {
     for (let i = 0; i < (fixed.layers as unknown[]).length; i++) {
@@ -680,7 +720,15 @@ export function validateGraph(data: unknown): ValidationResult {
       if (result.success) {
         validLayers.push({
           ...result.data,
-          nodeIds: result.data.nodeIds.filter((id) => nodeIds.has(id)),
+          nodeIds: filterReferences(result.data.nodeIds, `layers[${i}].nodeIds`),
+          ...(result.data.containerLabels && {
+            containerLabels: result.data.containerLabels
+              .map((l, labelIndex) => ({
+                name: l.name,
+                nodeIds: filterReferences(l.nodeIds, `layers[${i}].containerLabels[${labelIndex}].nodeIds`),
+              }))
+              .filter((l) => l.nodeIds.length > 0),
+          }),
         });
       } else {
         issues.push({
@@ -701,7 +749,7 @@ export function validateGraph(data: unknown): ValidationResult {
       if (result.success) {
         validTour.push({
           ...result.data,
-          nodeIds: result.data.nodeIds.filter((id) => nodeIds.has(id)),
+          nodeIds: filterReferences(result.data.nodeIds, `tour[${i}].nodeIds`),
         });
       } else {
         issues.push({
@@ -716,6 +764,8 @@ export function validateGraph(data: unknown): ValidationResult {
 
   const graph = {
     version: typeof fixed.version === "string" ? fixed.version : "1.0.0",
+    ...(kindResult.data !== undefined ? { kind: kindResult.data } : {}),
+    ...(analysisResult.data !== undefined ? { analysis: analysisResult.data } : {}),
     project: projectResult.data,
     nodes: validNodes,
     edges: validEdges,
