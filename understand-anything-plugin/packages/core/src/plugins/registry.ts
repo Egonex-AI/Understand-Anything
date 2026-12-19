@@ -43,7 +43,12 @@ export class PluginRegistry {
   getPluginForFile(filePath: string): AnalyzerPlugin | null {
     const langConfig = this.languageRegistry.getForFile(filePath);
     if (!langConfig) return null;
-    return this.getPluginForLanguage(langConfig.id);
+    // 同一语言标签可以包含不同文件格式，按照格式选择解析器。
+    for (let index = this.plugins.length - 1; index >= 0; index--) {
+      const plugin = this.plugins[index];
+      if (plugin.languages.includes(langConfig.id) && (plugin.supportsFile?.(filePath) ?? true)) return plugin;
+    }
+    return null;
   }
 
   /**

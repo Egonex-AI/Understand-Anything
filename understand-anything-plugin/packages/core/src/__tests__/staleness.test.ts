@@ -1,19 +1,60 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, it, expect } from "vitest";
 import type { KnowledgeGraph, GraphNode, GraphEdge } from "../types.js";
-
-vi.mock("child_process", () => ({
-  execFileSync: vi.fn(),
-}));
-
-// Import after mocking
-import { execFileSync } from "child_process";
 import {
   getChangedFiles,
   isStale,
   mergeGraphUpdate,
 } from "../staleness.js";
 
-const mockedExecFileSync = vi.mocked(execFileSync);
+const fixturesRoot = fileURLToPath(
+  new URL("../../../../../.private/staleness-tests/", import.meta.url),
+);
+const repositories: string[] = [];
+
+function git(projectDir: string, ...args: string[]): string {
+  return execFileSync(
+    "git",
+    [
+      "-c", "user.name=Staleness Tests",
+      "-c", "user.email=staleness-tests@example.invalid",
+      "-c", "commit.gpgSign=false",
+      "-c", "tag.gpgSign=false",
+      "-c", `core.hooksPath=${join(fixturesRoot, "empty-hooks")}`,
+      ...args,
+    ],
+    { cwd: projectDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  ).trim();
+}
+
+function createRepository(): { projectDir: string; baseline: string } {
+  const templateDir = join(fixturesRoot, "empty-template");
+  mkdirSync(templateDir, { recursive: true });
+  mkdirSync(join(fixturesRoot, "empty-hooks"), { recursive: true });
+  const projectDir = mkdtempSync(join(fixturesRoot, "repo-"));
+  repositories.push(projectDir);
+  git(projectDir, "init", "--template", templateDir);
+  writeFileSync(join(projectDir, "first.txt"), "first baseline\n");
+  writeFileSync(join(projectDir, "second.txt"), "second baseline\n");
+  git(projectDir, "add", "--force", "--", "first.txt", "second.txt");
+  git(projectDir, "commit", "-m", "baseline");
+  const baseline = git(projectDir, "rev-parse", "HEAD");
+  git(projectDir, "tag", "-a", "baseline-tag", "-m", "baseline");
+  writeFileSync(join(projectDir, "first.txt"), "first change\n");
+  writeFileSync(join(projectDir, "second.txt"), "second change\n");
+  git(projectDir, "add", "--", "first.txt", "second.txt");
+  git(projectDir, "commit", "-m", "change");
+  return { projectDir, baseline };
+}
+
+afterEach(() => {
+  for (const projectDir of repositories.splice(0)) {
+    rmSync(projectDir, { recursive: true, force: true });
+  }
+});
 
 const makeNode = (
   overrides: Partial<GraphNode> & { id: string; name: string },
@@ -53,61 +94,56 @@ function makeGraph(overrides?: Partial<KnowledgeGraph>): KnowledgeGraph {
   };
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
-
 describe("getChangedFiles", () => {
   it("returns changed file list from git diff", () => {
-    mockedExecFileSync.mockReturnValue("src/index.ts\nsrc/utils.ts\n");
-
-    const result = getChangedFiles("/project", "abc123");
-
-    expect(result).toEqual(["src/index.ts", "src/utils.ts"]);
-    expect(mockedExecFileSync).toHaveBeenCalledWith(
-      "git",
-      ["diff", "abc123..HEAD", "--name-only"],
-      { cwd: "/project", encoding: "utf-8" },
-    );
+    const { projectDir, baseline } = createRepository();
+    expect(getChangedFiles(projectDir, baseline)).toEqual(["first.txt", "second.txt"]);
   });
 
   it("returns empty array when no changes", () => {
-    mockedExecFileSync.mockReturnValue("");
-
-    const result = getChangedFiles("/project", "abc123");
-
-    expect(result).toEqual([]);
+    const { projectDir } = createRepository();
+    expect(getChangedFiles(projectDir, "HEAD")).toEqual([]);
   });
 
-  it("returns empty array on git error", () => {
-    mockedExecFileSync.mockImplementation(() => {
-      throw new Error("fatal: bad revision");
-    });
+  it.each(["HEAD~1", "baseline-tag"])("resolves the commit revision %s", (revision) => {
+    const { projectDir } = createRepository();
+    expect(getChangedFiles(projectDir, revision)).toEqual(["first.txt", "second.txt"]);
+  });
 
-    const result = getChangedFiles("/project", "abc123");
+  it.each(["missing-commit", "--not-a-revision", "HEAD^{tree}"])(
+    "rejects the invalid commit revision %s",
+    (revision) => {
+      const { projectDir } = createRepository();
+      expect(getChangedFiles(projectDir, revision)).toEqual([]);
+    },
+  );
 
-    expect(result).toEqual([]);
+  it("separates revisions from a filename matching the revision range", () => {
+    const { projectDir, baseline } = createRepository();
+    const rangeName = `${baseline}..HEAD`;
+    writeFileSync(join(projectDir, rangeName), "range filename\n");
+    git(projectDir, "add", "--force", "--", rangeName);
+    git(projectDir, "commit", "-m", "add range filename");
+    expect(getChangedFiles(projectDir, baseline)).toEqual([
+      rangeName,
+      "first.txt",
+      "second.txt",
+    ]);
   });
 });
 
 describe("isStale", () => {
   it("returns stale when files have changed", () => {
-    mockedExecFileSync.mockReturnValue("src/index.ts\n");
-
-    const result = isStale("/project", "abc123");
-
-    expect(result).toEqual({
+    const { projectDir, baseline } = createRepository();
+    expect(isStale(projectDir, baseline)).toEqual({
       stale: true,
-      changedFiles: ["src/index.ts"],
+      changedFiles: ["first.txt", "second.txt"],
     });
   });
 
   it("returns not stale when no files changed", () => {
-    mockedExecFileSync.mockReturnValue("");
-
-    const result = isStale("/project", "abc123");
-
-    expect(result).toEqual({
+    const { projectDir } = createRepository();
+    expect(isStale(projectDir, "HEAD")).toEqual({
       stale: false,
       changedFiles: [],
     });
