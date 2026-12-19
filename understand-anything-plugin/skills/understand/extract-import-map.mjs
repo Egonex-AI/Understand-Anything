@@ -40,7 +40,7 @@
  */
 
 import { createRequire } from 'node:module';
-import { dirname, resolve, join, posix, isAbsolute } from 'node:path';
+import { dirname, resolve, join, isAbsolute, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -92,6 +92,8 @@ try {
 }
 
 const { parseJsoncObject } = core;
+const coreRequire = createRequire(resolve(pluginRoot, 'packages/core/package.json'));
+const typescript = coreRequire('typescript');
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -200,30 +202,40 @@ function dirOf(p) {
 // same config 1000 times).
 // ---------------------------------------------------------------------------
 
-/**
- * Parse tsconfig through the shared JSONC parser. Invalid input stops
- * extraction with the configuration filename and parse-error offset.
- */
-function parseTsConfigText(raw, filename) {
-  const parsed = parseJsoncObject(raw, filename);
-  const compilerOptions = parsed?.compilerOptions ?? {};
-  const baseUrl = compilerOptions.baseUrl ?? '.';
-  const paths = new Map();
-  if (compilerOptions.paths && typeof compilerOptions.paths === 'object') {
-    for (const [alias, targets] of Object.entries(compilerOptions.paths)) {
-      if (Array.isArray(targets)) {
-        paths.set(alias, targets);
-      }
-    }
-  }
-  return { baseUrl, paths };
+function parseTsConfigText(raw, filename, cache) {
+  parseJsoncObject(raw, filename);
+  const fail = diagnostic => {
+    throw new Error(`${filename}: ${typescript.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`);
+  };
+  const parsed = typescript.getParsedCommandLineOfConfigFile(filename, {}, {
+    ...typescript.sys,
+    readFile(path) {
+      const text = typescript.sys.readFile(path);
+      if (text !== undefined) parseJsoncObject(text, path);
+      return text;
+    },
+    onUnRecoverableConfigFileDiagnostic: fail,
+  }, cache);
+  const error = parsed.errors.find(diagnostic => ![18002, 18003].includes(diagnostic.code));
+  if (error) fail(error);
+  const options = parsed.options;
+  return {
+    paths: new Map(Object.entries(options.paths ?? {})),
+    pathsBase: options.baseUrl ?? options.pathsBasePath ?? dirname(filename),
+    baseUrl: options.baseUrl,
+    moduleKind: typescript.ModuleKind[options.module]?.toLowerCase() ?? null,
+  };
 }
 
 /**
  * Load every `tsconfig.json` discovered in the input file list and parse
- * each. Returns `Map<dirPath, { baseUrl, paths }>` keyed by the
- * project-relative POSIX directory containing the tsconfig (empty string
- * for a root-level tsconfig.json).
+ * each, following its relative `extends` chain. Returns
+ * `Map<dirPath, { paths, pathsBase }>` keyed by the project-relative POSIX
+ * directory containing the tsconfig (empty string for a root-level
+ * tsconfig.json). `pathsBase` is the project-relative POSIX directory that
+ * `paths` targets resolve against; it may point above the project root when
+ * the aliases come from a base config outside it (scanning one package of a
+ * monorepo whose aliases live in the repo-root `tsconfig.base.json`).
  *
  * `paths` keys keep their trailing `*` wildcards intact (e.g. `"@/*"`); the
  * resolver matches them by prefix. Values are arrays because tsconfig
@@ -242,6 +254,7 @@ function parseTsConfigText(raw, filename) {
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
+  const cache = new Map();
   const warnings = [];
   const failures = [];
   // Collect the candidate paths in the original file order before reading,
@@ -270,7 +283,7 @@ async function loadTsConfigs(projectRoot, files) {
       );
       continue;
     }
-    const parsed = parseTsConfigText(raw, p);
+    const parsed = parseTsConfigText(raw, resolve(projectRoot, p), cache);
     out.set(dirOf(p), parsed);
   }
   return { configs: out, warnings, failures };
@@ -485,9 +498,9 @@ function findNearestConfigDir(startDir, configMap) {
 /**
  * Resolution context shared across all per-file resolver calls. Holds:
  *  - fileSet: Set<string> of every input file's posix path
- *  - tsConfigs: Map<dir, { baseUrl, paths }> from every tsconfig.json in
- *    `files[]`. Per-import resolution walks up from the importer to the
- *    nearest enclosing tsconfig.
+ *  - tsConfigs: Map<dir, { paths, pathsBase }> from every tsconfig.json in
+ *    `files[]`, with `extends` chains applied. Per-import resolution walks
+ *    up from the importer to the nearest enclosing tsconfig.
  *  - goModules: Map<dir, moduleName> from every go.mod in `files[]`.
  *  - phpAutoloads: Map<dir, autoloadMap> from every composer.json in
  *    `files[]`. Resolved paths are anchored at the composer's directory.
@@ -498,6 +511,7 @@ function findNearestConfigDir(startDir, configMap) {
  * Build once; pass everywhere.
  */
 async function buildResolutionContext(projectRoot, files) {
+  projectRoot = realpathSync.native(projectRoot);
   const fileSet = new Set(files.map(f => toPosix(f.path)));
 
   // These config-loader passes are independent and each does its own
@@ -674,40 +688,32 @@ export function resolveTsJsImport(rawImport, file, ctx) {
   }
 
   // tsconfig path aliases. Walk up from the importer to find the nearest
-  // tsconfig.json; resolve targets relative to THAT tsconfig's directory.
+  // tsconfig.json; its effective `paths` (own or inherited via `extends`)
+  // resolve against `pathsBase`, the directory TypeScript anchors them to.
   // Without the walk-up, a root tsconfig would either swallow aliases that
   // belong to a sub-package or fail to apply sub-package-defined aliases.
   const tsConfigDir = findNearestConfigDir(importerDir, ctx.tsConfigs);
   if (tsConfigDir !== undefined) {
     const tsConfig = ctx.tsConfigs.get(tsConfigDir);
-    const { baseUrl, paths } = tsConfig;
+    const { paths, pathsBase } = tsConfig;
     if (paths && paths.size > 0) {
-      for (const [alias, targets] of paths) {
+      const aliases = [...paths].filter(([alias]) => matchTsAlias(alias, src) !== null)
+        .sort(([first], [second]) => Number(second === src) - Number(first === src)
+          || second.indexOf('*') - first.indexOf('*'));
+      for (const [alias, targets] of aliases.slice(0, 1)) {
         const aliasMatch = matchTsAlias(alias, src);
         if (aliasMatch === null) continue;
         for (const target of targets) {
           const mapped = applyTsAlias(target, aliasMatch);
-          // baseUrl is tsconfig-dir-relative; '.', './', '' all mean the
-          // tsconfig's own directory. We anchor at tsConfigDir so a nested
-          // tsconfig's `baseUrl: '.'` maps to its package, not project root.
-          const normalizedBase = baseUrl === '.' || baseUrl === ''
-            ? ''
-            : toPosix(baseUrl);
-          const relativeToConfig = normalizedBase
-            ? posix.join(normalizedBase, mapped)
-            : mapped;
-          // posix.normalize strips a leading "./" left over when both
-          // tsConfigDir and normalizedBase are empty (root tsconfig with
-          // `"@/*": ["./*"]`, the create-next-app default). Without this the
-          // candidate stays as "./foo" while ctx.fileSet stores "foo", and
-          // probeWithExtensions silently drops every cross-module edge.
-          const candidate = posix.normalize(
-            tsConfigDir
-              ? posix.join(tsConfigDir, relativeToConfig)
-              : relativeToConfig,
+          // Resolve through absolute paths: `pathsBase` may sit above the
+          // project root (aliases inherited from a monorepo-root base config
+          // while scanning one package) and its targets may point back into
+          // the project. Normalizing also drops a leading "./" (#214).
+          const candidate = toPosix(
+            relative(ctx.projectRoot, resolve(ctx.projectRoot, pathsBase, mapped)),
           );
           // Defensive: tsconfig targets shouldn't escape the project root.
-          if (candidate.startsWith('..')) continue;
+          if (!candidate || candidate.startsWith('..') || isAbsolute(candidate)) continue;
           const probed = probeWithExtensions(candidate, ctx.fileSet);
           if (probed) return probed;
         }

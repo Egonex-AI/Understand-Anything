@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -62,6 +62,18 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each(['export { value } from', 'export * from', 'export * as api from', 'import { value } from'])('decodes escaped module paths in %s', statement => {
+    const source = {
+      'client.ts': `${statement} './\\u0068\\u{0065}lper.js';`,
+      'helper.js': 'export const value = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.ts']).toEqual(['helper.js']);
+  });
+
   it.each(['import', 'require'])('decodes Unicode code point escapes in literal %s calls', callee => {
     const source = {
       'client.ts': `${callee}('./\\u{0068}elper.cjs');`,
@@ -660,69 +672,287 @@ import('./' + name);`,
     expect(result.output.importMap['src/app.ts']).toContain('lib/thing.ts');
   });
 
-  // ── jsconfig.json path aliases ──────────────────────────────────────────
-  //
-  // `create-next-app` writes jsconfig.json (not tsconfig.json) when you
-  // decline TypeScript, carrying the identical `compilerOptions.paths`.
-  // Matching only the literal filename "tsconfig.json" meant every alias in a
-  // JS-only Next.js project resolved to nothing, so the graph lost all of its
-  // app→lib import edges.
-
-  it('resolves jsconfig.json paths aliases in a JS-only project', () => {
+  it('resolves re-export sources of barrel files', () => {
     projectRoot = setupTree({
-      'jsconfig.json': JSON.stringify({
-        compilerOptions: {
-          baseUrl: '.',
-          paths: { '@/*': ['./*'] },
-        },
-      }),
-      'app/page.js': `import { x } from '@/lib/thing.js';\nconst _ = x;\n`,
-      'lib/thing.js': `export const x = 1;\n`,
+      'src/index.ts':
+        `export * from './2024.01.01.init.migration';\n` +
+        `export * as math from './math';\n` +
+        `export { greet } from './greet';\n`,
+      'src/2024.01.01.init.migration.ts': `export class Init {}\n`,
+      'src/math.ts': `export const add = (a: number, b: number) => a + b;\n`,
+      'src/greet.ts': `export const greet = () => 'hi';\n`,
     });
 
     const result = runScript(projectRoot, {
       projectRoot,
       files: [
-        { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
-        { path: 'app/page.js', language: 'javascript', fileCategory: 'code' },
-        { path: 'lib/thing.js', language: 'javascript', fileCategory: 'code' },
+        { path: 'src/index.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/2024.01.01.init.migration.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/math.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/greet.ts', language: 'typescript', fileCategory: 'code' },
       ],
     });
 
     expect(result.status).toBe(0);
-    expect(result.output.importMap['app/page.js']).toContain('lib/thing.js');
+    expect(result.output.importMap['src/index.ts']).toEqual([
+      'src/2024.01.01.init.migration.ts',
+      'src/greet.ts',
+      'src/math.ts',
+    ]);
   });
 
-  it('prefers tsconfig.json over jsconfig.json when a directory holds both', () => {
-    // A vestigial jsconfig alongside a real tsconfig must not win, whichever
-    // order the parallel reads happen to complete in. Only the tsconfig alias
-    // (@ts/*) resolves; the jsconfig-only alias (@js/*) does not.
+  it('applies paths inherited through tsconfig extends (Nx-style base config)', () => {
+    // Nx keeps every alias in a root tsconfig.base.json; package tsconfigs
+    // only `extends` it. Inherited targets anchor at the base config's dir.
     projectRoot = setupTree({
+      'tsconfig.base.json': JSON.stringify({
+        compilerOptions: {
+          paths: { '@acme/ui/*': ['./libs/ui/src/lib/*/index.ts'] },
+        },
+      }),
+      'apps/web/tsconfig.json': JSON.stringify({
+        extends: '../../tsconfig.base.json',
+        compilerOptions: { jsx: 'react-jsx' },
+      }),
+      'apps/web/src/page.tsx': `import { Button } from '@acme/ui/button';\nexport const Page = Button;\n`,
+      'libs/ui/src/lib/button/index.ts': `export const Button = 1;\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'tsconfig.base.json', language: 'json', fileCategory: 'config' },
+        { path: 'apps/web/tsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'apps/web/src/page.tsx', language: 'typescript', fileCategory: 'code' },
+        { path: 'libs/ui/src/lib/button/index.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['apps/web/src/page.tsx']).toEqual([
+      'libs/ui/src/lib/button/index.ts',
+    ]);
+  });
+
+  it('lets a child tsconfig replace inherited paths and honours an inherited baseUrl', () => {
+    projectRoot = setupTree({
+      'tsconfig.base.json': JSON.stringify({
+        compilerOptions: { baseUrl: 'src', paths: { '@old/*': ['old/*'] } },
+      }),
       'tsconfig.json': JSON.stringify({
-        compilerOptions: { paths: { '@ts/*': ['./lib/*'] } },
+        extends: './tsconfig.base',
+        compilerOptions: { paths: { '@new/*': ['new/*'] } },
       }),
-      'jsconfig.json': JSON.stringify({
-        compilerOptions: { paths: { '@js/*': ['./lib/*'] } },
-      }),
-      'src/app.ts': `import { x } from '@ts/thing';\nimport { y } from '@js/other';\nconst _ = x + y;\n`,
-      'lib/thing.ts': `export const x = 1;\n`,
-      'lib/other.ts': `export const y = 2;\n`,
+      'src/app.ts': `import { a } from '@new/a';\nimport { b } from '@old/b';\nexport const c = a + b;\n`,
+      'src/new/a.ts': `export const a = 1;\n`,
+      'src/old/b.ts': `export const b = 2;\n`,
     });
 
     const result = runScript(projectRoot, {
       projectRoot,
       files: [
         { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
-        { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
         { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
-        { path: 'lib/thing.ts', language: 'typescript', fileCategory: 'code' },
-        { path: 'lib/other.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/new/a.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/old/b.ts', language: 'typescript', fileCategory: 'code' },
       ],
     });
 
     expect(result.status).toBe(0);
-    expect(result.output.importMap['src/app.ts']).toContain('lib/thing.ts');
-    expect(result.output.importMap['src/app.ts']).not.toContain('lib/other.ts');
+    // Child `paths` replace the base's wholesale; targets resolve against the
+    // base's `baseUrl` ("src", anchored at the base config's directory).
+    expect(result.output.importMap['src/app.ts']).toEqual(['src/new/a.ts']);
+  });
+
+  it('resolves inherited aliases from a base config above the scanned package', () => {
+    // Scanning one package of a monorepo: the alias base lives outside the
+    // project root but its targets point back into the package.
+    const repoRoot = setupTree({
+      'tsconfig.base.json': JSON.stringify({
+        compilerOptions: {
+          paths: {
+            '@acme/ui/*': ['./packages/ui/src/*'],
+            '@acme/other': ['./packages/other/src/index.ts'],
+          },
+        },
+      }),
+      'packages/ui/tsconfig.json': JSON.stringify({ extends: '../../tsconfig.base.json' }),
+      'packages/ui/src/app.ts':
+        `import { x } from '@acme/ui/x';\nimport { o } from '@acme/other';\nexport const y = x + o;\n`,
+      'packages/ui/src/x.ts': `export const x = 1;\n`,
+      'packages/other/src/index.ts': `export const o = 2;\n`,
+    });
+    projectRoot = repoRoot;
+    const packageRoot = join(repoRoot, 'packages/ui');
+
+    const result = runScript(packageRoot, {
+      projectRoot: packageRoot,
+      files: [
+        { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/x.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // The sibling package is outside the project root and stays external.
+    expect(result.output.importMap['src/app.ts']).toEqual(['src/x.ts']);
+  });
+
+  it('resolves package and array extends with declaration-relative aliases', () => {
+    const sources = {
+      'node_modules/@shared/config/package.json': JSON.stringify({ name: '@shared/config', tsconfig: 'base.json' }),
+      'node_modules/@shared/config/base.json': JSON.stringify({ compilerOptions: { paths: { '@pkg/*': ['../../../shared/*'] } } }),
+      'config/aliases.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../wrong/*'], '@/deep/*': ['../deep/*'], '@/exact': ['../exact.ts'] } } }),
+      'tsconfig.json': JSON.stringify({ extends: ['@shared/config', './config/aliases.json'] }),
+      'src/main.ts': "import '@/deep/value'; import '@/exact'; import '@pkg/value';",
+      'wrong/deep/value.ts': 'export {};',
+      'wrong/exact.ts': 'export {};',
+      'deep/value.ts': 'export {};',
+      'exact.ts': 'export {};',
+      'shared/value.ts': 'export {};',
+    };
+    projectRoot = setupTree(sources);
+    const input = { projectRoot, files: Object.keys(sources).filter(path => !path.startsWith('node_modules/')).map(path => ({ path, language: path.endsWith('.ts') ? 'typescript' : 'json', fileCategory: path.endsWith('.ts') ? 'code' : 'config' })) };
+    const result = runScript(projectRoot, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual(['deep/value.ts', 'exact.ts']);
+    writeFileSync(join(projectRoot, 'tsconfig.json'), JSON.stringify({ extends: '@shared/config' }));
+    const inherited = runScript(projectRoot, input);
+    expect(inherited.status, inherited.stderr).toBe(0);
+    expect(inherited.output.importMap['src/main.ts']).toEqual(['shared/value.ts']);
+  });
+
+  it('resolves package-inherited aliases through a filesystem alias for the project root', () => {
+    projectRoot = setupTree({
+      'project/node_modules/@shared/config/package.json': JSON.stringify({ name: '@shared/config', tsconfig: 'base.json' }),
+      'project/node_modules/@shared/config/base.json': JSON.stringify({ compilerOptions: { paths: { '@pkg/*': ['../../../shared/*'] } } }),
+      'project/tsconfig.json': JSON.stringify({ extends: '@shared/config' }),
+      'project/src/main.ts': "import '@pkg/value';",
+      'project/shared/value.ts': 'export {};',
+    });
+    const alias = join(projectRoot, 'alias');
+    symlinkSync(join(projectRoot, 'project'), alias, 'junction');
+    const result = runScript(alias, { projectRoot: alias, files: [
+      { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'src/main.ts', language: 'typescript', fileCategory: 'code' },
+      { path: 'shared/value.ts', language: 'typescript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual(['shared/value.ts']);
+  });
+
+  it('rejects malformed inherited configuration', () => {
+    projectRoot = setupTree({
+      'tsconfig.json': JSON.stringify({ extends: './base.json' }),
+      'base.json': '{"compilerOptions": {"paths":',
+      'src/main.ts': 'export {};',
+    });
+    const result = runScript(projectRoot, { projectRoot, files: [
+      { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'src/main.ts', language: 'typescript', fileCategory: 'code' },
+    ] });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toBeNull();
+  });
+
+  it('rejects missing extends targets before publishing an import map', () => {
+    projectRoot = setupTree({
+      'tsconfig.json': JSON.stringify({
+        extends: './missing.json',
+        compilerOptions: { paths: { '@/*': ['src/*'] } },
+      }),
+      'src/app.ts': `import { a } from '@/a';\nexport const b = a;\n`,
+      'src/a.ts': `export const a = 1;\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/a.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('missing.json');
+    expect(result.output).toBeNull();
+  });
+
+  it('rejects cyclic extends before publishing an import map', () => {
+    projectRoot = setupTree({
+      'tsconfig.json': JSON.stringify({ extends: './tsconfig.base.json' }),
+      'tsconfig.base.json': JSON.stringify({
+        extends: './tsconfig.json',
+        compilerOptions: { paths: { '@/*': ['src/*'] } },
+      }),
+      'src/app.ts': `import { a } from '@/a';\nexport const b = a;\n`,
+      'src/a.ts': `export const a = 1;\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+        { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
+        { path: 'src/a.ts', language: 'typescript', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/[Cc]ircular/);
+    expect(result.output).toBeNull();
+  });
+
+  it.each(['jsconfig.json', 'tsconfig.json'])('resolves declaration-relative inherited aliases in %s', configName => {
+    projectRoot = setupTree({
+      'config/base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../lib/*'] } } }),
+      [configName]: JSON.stringify({ extends: './config/base.json' }),
+      'app/page.js': "import { value } from '@/thing.js'; export { value };",
+      'lib/thing.js': 'export const value = 1;',
+    });
+    const result = runScript(projectRoot, { projectRoot, files: [
+      { path: configName, language: 'json', fileCategory: 'config' },
+      { path: 'app/page.js', language: 'javascript', fileCategory: 'code' },
+      { path: 'lib/thing.js', language: 'javascript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/page.js']).toEqual(['lib/thing.js']);
+  });
+
+  it('resolves jsconfig.json paths aliases in a JS-only project', () => {
+    projectRoot = setupTree({
+      'jsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'] } } }),
+      'app/page.js': "import { value } from '@/lib/thing.js'; export { value };",
+      'lib/thing.js': 'export const value = 1;',
+    });
+    const result = runScript(projectRoot, { projectRoot, files: [
+      { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'app/page.js', language: 'javascript', fileCategory: 'code' },
+      { path: 'lib/thing.js', language: 'javascript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/page.js']).toContain('lib/thing.js');
+  });
+
+  it('prefers tsconfig.json over jsconfig.json when a directory holds both', () => {
+    projectRoot = setupTree({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@ts/*': ['./lib/*'] } } }),
+      'jsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@js/*': ['./lib/*'] } } }),
+      'src/app.ts': "import { value } from '@ts/thing'; import { other } from '@js/other'; export { value, other };",
+      'lib/thing.ts': 'export const value = 1;',
+      'lib/other.ts': 'export const other = 2;',
+    });
+    const result = runScript(projectRoot, { projectRoot, files: [
+      { path: 'tsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'jsconfig.json', language: 'json', fileCategory: 'config' },
+      { path: 'src/app.ts', language: 'typescript', fileCategory: 'code' },
+      { path: 'lib/thing.ts', language: 'typescript', fileCategory: 'code' },
+      { path: 'lib/other.ts', language: 'typescript', fileCategory: 'code' },
+    ] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/app.ts']).toEqual(['lib/thing.ts']);
   });
 
   // ── #294: NodeNext / ESM TypeScript `.js → .ts` rewrite ────────────────
