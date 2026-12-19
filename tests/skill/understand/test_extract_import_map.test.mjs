@@ -62,6 +62,30 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each(['import', 'require'])('decodes Unicode code point escapes in literal %s calls', callee => {
+    const source = {
+      'client.ts': `${callee}('./\\u{0068}elper.cjs');`,
+      'helper.cjs': 'module.exports = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.ts']).toEqual(['helper.cjs']);
+  });
+
+  it.each(['import helper', 'export import helper'])('resolves %s = require()', declaration => {
+    const source = {
+      'client.cts': `${declaration} = require('./\\u0068elper.cjs');`,
+      'helper.cjs': 'module.exports = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.cts']).toEqual(['helper.cjs']);
+  });
+
   it.each([false, true])('selects tsconfig before parsing a superseded jsconfig (reverse=%s)', (reverse) => {
     const source = {
       'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
@@ -381,6 +405,99 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
       'shared/utils.js',
       'src/config.js',
     ]);
+  });
+
+  it.each(['js', 'ts', 'cjs', 'mjs', 'cts', 'mts'])('resolves executable literals without scanning string contents in %s', extension => {
+    const importer = `src/main.${extension}`;
+    const sources = {
+      [importer]: String.raw`const url = "https://example.com"; require('./real');
+const marker = "/*"; require(/* module */ './other');
+const docs = "require('./fake')";
+const pattern = /require\('.\/fake'\)/;
+const template = "import('./fake')";
+loader.require('./fake');
+loader.import('./fake');
+import(/* chunk */ './l\u0061zy', { with: { type: 'json' } });
+require(name);
+import('./' + name);`,
+      'src/real.ts': 'export {};',
+      'src/other.ts': 'export {};',
+      'src/lazy.ts': 'export {};',
+      'src/fake.ts': 'export {};',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: Object.keys(sources).map(path => ({ path, language: /\.(?:c|m)?js$/.test(path) ? 'javascript' : 'typescript', fileCategory: 'code' })),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap[importer]).toEqual(['src/lazy.ts', 'src/other.ts', 'src/real.ts']);
+  });
+
+  it('resolves dynamic import() calls in value and type positions', () => {
+    projectRoot = setupTree({
+      'src/main.ts': [
+        "import { local } from './local';",
+        "export const load = () => import('./lazy');",
+        "export type Shape = import('./types').Shape;",
+        "export let q: typeof import('./query');",
+        'export const all = [local];',
+        "// import('./commented') is not a dependency",
+      ].join('\n'),
+      'src/local.ts': 'export const local = 1;',
+      'src/lazy.ts': 'export default 1;',
+      'src/types.ts': 'export type Shape = {};',
+      'src/query.ts': 'export type Query = {};',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'src/main.ts',
+        'src/local.ts',
+        'src/lazy.ts',
+        'src/types.ts',
+        'src/query.ts',
+      ].map(path => ({
+        path,
+        language: 'typescript',
+        fileCategory: 'code',
+      })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual([
+      'src/lazy.ts',
+      'src/local.ts',
+      'src/query.ts',
+      'src/types.ts',
+    ]);
+  });
+
+  it('ignores import() text inside strings and template literals', () => {
+    projectRoot = setupTree({
+      'src/main.ts': [
+        'export const example = "import(\'./lazy\')";',
+        'export const template = `import(\'./lazy\')`;',
+        'export const docs = "call import(\'./lazy\') to load it";',
+      ].join('\n'),
+      // A dynamic import inside `${...}` is code again and remains an edge.
+      'src/interp.ts': 'export const load = () => `${import(\'./lazy\')}`;',
+      'src/lazy.ts': 'export default 1;',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: ['src/main.ts', 'src/interp.ts', 'src/lazy.ts'].map(path => ({
+        path,
+        language: 'typescript',
+        fileCategory: 'code',
+      })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual([]);
+    expect(result.output.importMap['src/interp.ts']).toEqual(['src/lazy.ts']);
   });
 
   it('resolves per-package tsconfig paths in a monorepo without cross-package leakage', () => {
