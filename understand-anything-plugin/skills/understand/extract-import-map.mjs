@@ -2417,8 +2417,22 @@ async function loadPhpAutoloads(projectRoot, files) {
  * `<package-dir>/src/Foo/Bar.php` rather than `<projectRoot>/src/...`.
  * This is what Composer's autoloader actually does on disk.
  */
-export function resolvePhpImport(rawImport, file, ctx) {
+export function resolvePhpImport(rawImport, file, ctx, isInclude = false) {
   if (!rawImport || typeof rawImport !== 'string') return [];
+  if (isInclude) {
+    const importer = toPosix(file.path);
+    const importerDir = dirOf(importer);
+    if (rawImport.startsWith('__DIR__/')) {
+      const target = resolveRelative(importerDir, rawImport.slice('__DIR__/'.length));
+      return target !== importer && ctx.fileSet.has(target) ? [target] : [];
+    }
+    if (rawImport.includes('__FILE__') || rawImport.includes('__DIR__') || isAbsolute(rawImport) || /^[a-z][\w+.-]*:/i.test(rawImport)) return [];
+    for (const directory of ['', importerDir]) {
+      const target = resolveRelative(directory, rawImport);
+      if (target && ctx.fileSet.has(target)) return target === importer ? [] : [target];
+    }
+    return [];
+  }
   // Strip leading backslash if present (PHP allows `use \Foo\Bar;`)
   const fqn = rawImport.startsWith('\\') ? rawImport.slice(1) : rawImport;
   if (!fqn) return [];
@@ -2693,7 +2707,7 @@ function resolveImport(imp, file, ctx) {
     return resolveSwiftImport(src, file, ctx);
   }
   if (lang === 'php') {
-    return resolvePhpImport(src, file, ctx);
+    return resolvePhpImport(src, file, ctx, imp.isInclude === true);
   }
   if (lang === 'rust') {
     return resolveRustImport(src, file, ctx);

@@ -66,6 +66,32 @@ describe('extract-structure.mjs — unreadable files vs. files with no parser', 
     }
   });
 
+  it('preserves PHP file caller identities through the extraction CLI', () => {
+    projectRoot = setupTree({ 'index.php': '<?php bootstrap(); function handle() { service(); }' });
+    const run = runScript({ projectRoot, batchFiles: [batchFile('index.php', 'php')], batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.output.results[0].callGraph).toEqual(expect.arrayContaining([
+      expect.objectContaining({ caller: '<file>', callerId: 'file:index.php', callee: 'bootstrap' }),
+      expect.objectContaining({ caller: 'handle', callee: 'service' }),
+    ]));
+  });
+
+  it('keeps PHP closures and arrows outside the file caller', () => {
+    const path = 'index.php';
+    projectRoot = setupTree({ [path]: '<?php\nbootstrap();\n$handler = function () { delayed(); };\n$arrow = fn() => deferred();\nregister(function () { callback(); });\n' });
+    const run = runScript({ projectRoot, batchFiles: [batchFile(path, 'php')], batchImportData: {} });
+    scratchDirs.push(run.scratch);
+    expect(run.status, run.stderr).toBe(0);
+    const calls = run.output.results[0].callGraph;
+    for (const callee of ['bootstrap', 'register']) {
+      expect(calls).toContainEqual(expect.objectContaining({ caller: '<file>', callerId: 'file:index.php', callee }));
+    }
+    expect(calls).toContainEqual(expect.objectContaining({ caller: '$handler', callee: 'delayed' }));
+    expect(calls).toContainEqual(expect.objectContaining({ caller: '$arrow', callee: 'deferred' }));
+    expect(calls.find(call => call.callee === 'callback').caller).not.toBe('<file>');
+  });
+
   it.each([
     ['src/main.ts', 'typescript', "bootstrap();\nrouter.get('/', () => deferred());\nfunction handler() { service(); }"],
     ['src/main.py', 'python', 'bootstrap()\ncallback = lambda: deferred()\ndef handler():\n    service()\n'],

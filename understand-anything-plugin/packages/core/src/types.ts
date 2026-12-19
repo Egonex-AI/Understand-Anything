@@ -283,6 +283,7 @@ export interface StructuralAnalysis {
     kind?: "namespace" | "alias" | "static";
     isRequire?: boolean;
     isDynamic?: boolean;
+    isInclude?: boolean;
     alias?: string;
     isGlobal?: boolean;
     namespace?: string;

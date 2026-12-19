@@ -122,6 +122,19 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     }
   });
 
+  it('resolves PHP includes in nested expressions without treating dynamic paths as imports', () => {
+    const sources = {
+      'public/index.php': `<?php\nrequire_once (__DIR__ . '/../bootstrap.php');\nfunction load() { if (true) { $loaded = include __DIR__ . '/lib/util.php'; } }\ninclude $path;\ninclude "lib/$path.php";\ninclude __DIR__ . '/index.php';`,
+      'bootstrap.php': '<?php function boot() {}',
+      'public/lib/util.php': '<?php function util() {}',
+      'public/lib/$path.php': '<?php function wrong() {}',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(sources).map(path => ({ path, language: 'php', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['public/index.php']).toEqual(['bootstrap.php', 'public/lib/util.php']);
+  });
+
   it('resolves Vue script blocks and external scripts through the registered language', () => {
     const sources = {
       'src/App.vue': `<template><div>hello</div></template>\n<!-- <script>import './fake';</script> -->\n<script lang="ts">\nimport './normal';\n</script>\n<script setup lang="ts">\nimport Child from './Child.vue';\nimport './setup';\n</script>`,
