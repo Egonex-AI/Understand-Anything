@@ -74,6 +74,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // skills/understand/ -> plugin root is two dirs up
 const pluginRoot = resolve(__dirname, '../..');
 const require = createRequire(resolve(pluginRoot, 'package.json'));
+const sax = require('sax');
 
 // ---------------------------------------------------------------------------
 // Resolve @understand-anything/core
@@ -754,43 +755,10 @@ function applyTsAlias(target, wildcard) {
   return target.slice(0, starIdx) + wildcard + target.slice(starIdx + 1);
 }
 
-/**
- * Tree-sitter's TS/JS extractor only records ES module `import` declarations.
- * CommonJS `require('./foo')` is treated as a generic call expression and
- * never enters `analysis.imports`, which would silently drop edges in
- * Node-style codebases. Patch coverage with a focused regex pass on the file
- * content — we only want literal string arguments, so the regex is narrow.
- *
- * Limitations (intentional):
- *   - Computed requires (`require(name)`) are external/dynamic — skipped.
- *   - Template-literal requires are unresolved.
- *   - String concatenation in the argument is unresolved.
- */
-const REQUIRE_LITERAL_RE = /\brequire\(\s*(['"])([^'"`\n]+?)\1\s*\)/g;
-
-/**
- * Strip JS/TS line and block comments before running text-pattern matchers.
- * Replaces with spaces (preserving offsets isn't critical here, but keeping
- * roughly the same length avoids surprising the matcher with collapsed
- * whitespace). Does not attempt to honor string contents — that's fine for
- * the narrow patterns we run (`require('...')`, etc.) because the same
- * comment-or-not heuristic applies uniformly to all matched literals.
- */
 function stripJsLikeComments(content) {
   return content
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '');
-}
-
-function extractRequireSources(content) {
-  const sources = [];
-  let m;
-  const stripped = stripJsLikeComments(content);
-  REQUIRE_LITERAL_RE.lastIndex = 0;
-  while ((m = REQUIRE_LITERAL_RE.exec(stripped)) !== null) {
-    sources.push(m[2]);
-  }
-  return sources;
 }
 
 /**
@@ -861,7 +829,8 @@ function extractKotlinSources(content) {
 export function resolvePythonImport(rawImport, specifiers, file, ctx) {
   if (typeof rawImport !== 'string') return [];
   const src = rawImport;
-  const importerDir = dirOf(toPosix(file.path));
+  const importerPath = toPosix(file.path);
+  const importerDir = dirOf(importerPath);
 
   // Count leading dots; the rest is a dotted module path
   let dots = 0;
@@ -912,22 +881,28 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
         // the package itself: `from . import NAME` binds from `__init__.py`.
         else if (usePkgInit) matches.push(pkgInit);
       }
-      return matches;
+      return matches.filter((target) => target !== importerPath);
     }
 
     const moduleParts = baseParts.concat(tailSegments);
-    return resolvePythonProbe(moduleParts, specifiers, ctx);
+    return resolvePythonProbe(moduleParts, specifiers, ctx).filter((target) => target !== importerPath);
   }
 
   // Absolute import. Walk up from the importer's directory and try every
-  // ancestor as a candidate Python root — the first one where probing
-  // resolves anything wins. This handles the multi-service / multi-package
-  // case where each service's directory acts as its own implicit
+  // ancestor that could be a sys.path root as a candidate — the first one
+  // where probing resolves anything wins. This handles the multi-service /
+  // multi-package case where each service's directory acts as its own implicit
   // sys.path entry (e.g. `import demo_pb2_grpc` from
   // `src/emailservice/email_server.py` should resolve to
   // `src/emailservice/demo_pb2_grpc.py`, NOT fail because the file isn't
   // at `<projectRoot>/demo_pb2_grpc.py`).
   //
+  // Two candidate roots are ruled out below, because Python's import system
+  // does not treat them as sys.path entries: a directory carrying an
+  // `__init__.py` is a package (only its parent goes on sys.path), and the
+  // importing file is never the target of its own import. Both rules narrow
+  // the walk without changing the multi-service case above, whose service
+  // directories carry no `__init__.py`.
   // Importer-scope precedence (deepest ancestor first) means that when
   // the same module name exists in multiple services, each service's
   // file shadows the others — no cross-service edges.
@@ -940,9 +915,29 @@ export function resolvePythonImport(rawImport, specifiers, file, ctx) {
   const importerParts = importerDir ? importerDir.split('/').filter(Boolean) : [];
   for (let i = importerParts.length; i >= 0; i--) {
     const rootParts = importerParts.slice(0, i);
+    // A directory holding an `__init__.py` is a PACKAGE, and Python puts a
+    // package's PARENT on sys.path — never the package itself. Offering one
+    // as a root makes any stdlib or third-party module whose name collides
+    // with a module inside the package (`logging`, `types`, `json`, `email`,
+    // `queue`, ...) resolve to the in-tree file, and lets a module resolve to
+    // itself. Its parent is still a candidate on the next iteration, so the
+    // real `from app.logging import ...` edge is unaffected.
+    if (rootParts.length > 0 && ctx.fileSet.has(`${rootParts.join('/')}/__init__.py`)) {
+      continue;
+    }
     const candidateModule = rootParts.concat(tailSegments);
     const matches = resolvePythonProbe(candidateModule, specifiers, ctx);
-    if (matches.length > 0) return matches;
+    if (matches.length > 0) return matches.filter(target => target !== importerPath);
+
+    // PEP 517 / setuptools src-layout: probe `<ancestor>/src` as a sibling
+    // Python root unless that `src/` directory is itself a Python package
+    // (`src/__init__.py` present).
+    const srcParts = rootParts.concat('src');
+    const srcInit = `${srcParts.join('/')}/__init__.py`;
+    if (!ctx.fileSet.has(srcInit)) {
+      const srcMatches = resolvePythonProbe(srcParts.concat(tailSegments), specifiers, ctx);
+      if (srcMatches.length > 0) return srcMatches.filter(target => target !== importerPath);
+    }
   }
   return [];
 }
@@ -971,23 +966,17 @@ function resolvePythonProbe(moduleParts, specifiers, ctx) {
   }
   if (ctx.fileSet.has(packageInit)) {
     matches.push(packageInit);
-    // Package match: probe each specifier as a submodule
-    if (Array.isArray(specifiers)) {
-      for (const spec of specifiers) {
-        // Wildcard `*` and qualified specifiers (`Foo.bar`) skip; the
-        // surface name is what tree-sitter records for `from pkg import x`.
-        if (!spec || spec === '*' || spec.includes('.')) continue;
-        const subFile = `${base}/${spec}.py`;
-        const subInit = `${base}/${spec}/__init__.py`;
-        if (ctx.fileSet.has(subFile)) matches.push(subFile);
-        else if (ctx.fileSet.has(subInit)) matches.push(subInit);
-      }
-    }
-    return matches;
   }
-
-  // No match — external package.
-  return [];
+  if (Array.isArray(specifiers)) {
+    for (const spec of specifiers) {
+      if (!spec || spec === '*' || spec.includes('.')) continue;
+      const subFile = `${base}/${spec}.py`;
+      const subInit = `${base}/${spec}/__init__.py`;
+      if (ctx.fileSet.has(subFile)) matches.push(subFile);
+      else if (ctx.fileSet.has(subInit)) matches.push(subInit);
+    }
+  }
+  return matches;
 }
 
 // ---------------------------------------------------------------------------
@@ -1237,7 +1226,17 @@ function resolveDottedFqn(fqn, ext, suffixIndex) {
 // ---------------------------------------------------------------------------
 
 export function resolveJavaImport(rawImport, _file, ctx) {
-  return resolveDottedFqn(rawImport, '.java', ctx.javaIndex);
+  const direct = resolveDottedFqn(rawImport, '.java', ctx.javaIndex);
+  if (direct.length > 0 || typeof rawImport !== 'string') return direct;
+  // `import static a.b.C.member` and nested-type imports like
+  // `a.b.Outer.Inner` name a member or nested type, not a file. Probe the
+  // enclosing top-level classes by dropping trailing dotted segments.
+  const segments = rawImport.replace(/\.\*$/, '').split('.');
+  for (let end = segments.length - 1; end > 0; end--) {
+    const matches = resolveDottedFqn(segments.slice(0, end).join('.'), '.java', ctx.javaIndex);
+    if (matches.length > 0) return matches;
+  }
+  return [];
 }
 
 // ---------------------------------------------------------------------------
@@ -1333,14 +1332,275 @@ function compareScalaPackageMembers(a, b) {
 // ---------------------------------------------------------------------------
 // C# resolver
 //
-// C# `using Foo.Bar;` declarations are typically NAMESPACES, not files, and
-// the C# convention is namespace = directory (loose). Tree-sitter's C#
-// extractor captures these as imports with the dotted source. We probe the
-// dotted path against the .cs index the same way Java/Kotlin do.
+// C# `using Foo.Bar;` declarations are namespaces, not file references.
+// We therefore do not convert namespace imports into file edges. C# file
+// dependencies are produced from declared type evidence collected in the
+// two-pass C# prepass below.
 // ---------------------------------------------------------------------------
 
-export function resolveCSharpImport(rawImport, _file, ctx) {
-  return resolveDottedFqn(rawImport, '.cs', ctx.csIndex);
+export function resolveCSharpImport(_rawImport, _file, _ctx) {
+  return [];
+}
+
+function stripCSharpTypeWrappers(typeName) {
+  let out = String(typeName ?? '').trim();
+  if (!out) return '';
+  out = out.replace(/\?+$/g, '').replace(/\[\]$/g, '').trim();
+  const genericStart = out.indexOf('<');
+  if (genericStart !== -1) out = out.slice(0, genericStart).trim();
+  return out;
+}
+
+function isCSharpBuiltInType(typeName) {
+  return new Set([
+    'bool', 'byte', 'sbyte', 'char', 'decimal', 'double', 'float',
+    'int', 'uint', 'long', 'ulong', 'object', 'short', 'ushort',
+    'string', 'void', 'dynamic',
+  ]).has(typeName);
+}
+
+function buildCSharpTypeIndex(analysesByPath) {
+  const fullNameIndex = new Map();
+  const simpleNameIndex = new Map();
+
+  for (const [filePath, analysis] of analysesByPath.entries()) {
+    for (const cls of analysis?.classes ?? []) {
+      if (!cls?.name || typeof cls.name !== 'string') continue;
+      const namespace = typeof cls.namespace === 'string' ? cls.namespace : '';
+      const fullName = typeof cls.fullName === 'string' && cls.fullName
+        ? cls.fullName
+        : namespace ? `${namespace}.${cls.name}` : cls.name;
+      const decl = {
+        name: cls.name,
+        fullName,
+        namespace,
+        kind: cls.kind,
+        filePath,
+        classInfo: cls,
+      };
+      if (!fullNameIndex.has(fullName)) fullNameIndex.set(fullName, []);
+      fullNameIndex.get(fullName).push(decl);
+      if (!simpleNameIndex.has(cls.name)) simpleNameIndex.set(cls.name, []);
+      simpleNameIndex.get(cls.name).push(decl);
+    }
+  }
+
+  return { fullNameIndex, simpleNameIndex };
+}
+
+function isCSharpProjectPath(path) {
+  return /\.csproj$/i.test(path);
+}
+
+function buildCSharpProjectDirs(files) {
+  return [...new Set(files
+    .map(file => toPosix(String(file?.path ?? '')))
+    .filter(isCSharpProjectPath)
+    .map(dirOf))]
+    .sort(comparePaths);
+}
+
+function pathIsInsideDir(path, dir) {
+  return dir === '' || path === dir || path.startsWith(`${dir}/`);
+}
+
+function csharpProjectKeyForPath(filePath, projectDirs) {
+  if (projectDirs.length === 0) return '__implicit_csharp_project__';
+  const matches = projectDirs
+    .filter(dir => pathIsInsideDir(filePath, dir))
+    .sort((a, b) => {
+      const depthDiff = b.split('/').length - a.split('/').length;
+      return depthDiff || comparePaths(a, b);
+    });
+  return matches[0] ?? null;
+}
+
+function csharpVisibleProjects(projectRoot, files) {
+  const projects = new Set(files.map(file => toPosix(file.path)).filter(isCSharpProjectPath));
+  const references = new Map([...projects].map(path => [dirOf(path), new Set([dirOf(path)])]));
+  for (const path of projects) {
+    const parser = sax.parser(true, { xmlns: true });
+    const stack = [];
+    parser.onopentag = tag => {
+      const attributes = Object.fromEntries(Object.values(tag.attributes).map(attribute => [attribute.local, attribute.value]));
+      stack.push({ name: tag.local, attributes, text: '', excluded: stack.at(-1)?.excluded || Boolean(attributes.Condition) });
+    };
+    parser.ontext = text => { if (stack.length) stack.at(-1).text += text; };
+    parser.oncdata = parser.ontext;
+    parser.onclosetag = () => {
+      const entry = stack.pop();
+      if (entry.name === 'ReferenceOutputAssembly' && entry.text.trim().toLowerCase() === 'false' && stack.length) stack.at(-1).excluded = true;
+      if (entry.name !== 'ProjectReference' || entry.excluded || entry.attributes.ReferenceOutputAssembly?.toLowerCase() === 'false') return;
+      const include = entry.attributes.Include;
+      if (!include || /[$*?;]/.test(include)) return;
+      const target = posix.normalize(posix.join(dirOf(path), include.replaceAll('\\', '/')));
+      if (projects.has(target)) references.get(dirOf(path)).add(dirOf(target));
+    };
+    parser.write(readFileSync(join(projectRoot, path), 'utf8')).close();
+  }
+  for (const visible of references.values()) {
+    for (const project of visible) {
+      for (const target of references.get(project) ?? []) visible.add(target);
+    }
+  }
+  return references;
+}
+
+function csharpScopedTypeIndex(index, project, projectDirs, visibleProjects) {
+  const visible = visibleProjects.get(project) ?? new Set([project]);
+  const fullNameIndex = new Map();
+  for (const [name, declarations] of index.fullNameIndex) {
+    const own = declarations.filter(declaration => csharpProjectKeyForPath(declaration.filePath, projectDirs) === project);
+    const ownArities = new Set(own.map(declaration => declaration.classInfo.typeParameters?.length ?? 0));
+    const matches = [...own, ...declarations.filter(declaration => !ownArities.has(declaration.classInfo.typeParameters?.length ?? 0)
+      && visible.has(csharpProjectKeyForPath(declaration.filePath, projectDirs)))];
+    if (matches.length) fullNameIndex.set(name, matches);
+  }
+  return { ...index, fullNameIndex };
+}
+
+function collectCSharpGlobalUsingNamespaces(analysesByPath, projectDirs) {
+  const namespacesByProject = new Map();
+  for (const [filePath, analysis] of analysesByPath.entries()) {
+    const projectKey = csharpProjectKeyForPath(filePath, projectDirs);
+    if (projectKey === null) continue;
+    if (!namespacesByProject.has(projectKey)) namespacesByProject.set(projectKey, new Set());
+    const namespaces = namespacesByProject.get(projectKey);
+    for (const imp of analysis?.imports ?? []) {
+      const kind = imp?.kind ?? 'namespace';
+      if (
+        imp?.isGlobal === true &&
+        kind === 'namespace' &&
+        typeof imp.source === 'string' &&
+        imp.source.length > 0
+      ) {
+        namespaces.add(imp.source);
+      }
+    }
+  }
+  return new Map([...namespacesByProject.entries()]
+    .map(([projectKey, namespaces]) => [projectKey, [...namespaces].sort(comparePaths)]));
+}
+
+async function buildCSharpAnalysisContext(projectRoot, files, runtime) {
+  const analysesByPath = new Map();
+  const failedPaths = new Set();
+  const projectDirs = buildCSharpProjectDirs(files);
+  const csharpFiles = files
+    .filter(file => file.fileCategory === 'code' && file.language === 'csharp')
+    .map(file => {
+      const key = toPosix(file.path);
+      return { key, absPath: join(projectRoot, key) };
+    });
+
+  const reads = await readFilesParallel(csharpFiles);
+  for (const { key, raw, err } of reads) {
+    if (err) throw new Error(`C# prepass could not read ${key}: ${err.message}`);
+    const { analysis } = await runtime.analyze({ path: key, language: 'csharp', fileCategory: 'code' }, raw, failure => {
+      throw new Error(`C# prepass failed for ${key}: ${failure.message}`);
+    });
+    analysesByPath.set(key, analysis);
+  }
+
+  return {
+    analysesByPath,
+    failedPaths,
+    typeIndex: buildCSharpTypeIndex(analysesByPath),
+    projectDirs,
+    visibleProjects: csharpVisibleProjects(projectRoot, files),
+    scopedIndexes: new Map(),
+    globalUsingNamespacesByProject: collectCSharpGlobalUsingNamespaces(analysesByPath, projectDirs),
+  };
+}
+
+function resolveUniqueCSharpType(typeText, namespace, imports, ctx, arity = 0) {
+  const typeName = stripCSharpTypeWrappers(typeText);
+  if (!typeName || isCSharpBuiltInType(typeName)) {
+    return { status: 'unresolved', declaration: null };
+  }
+
+  const candidateGroups = [];
+  const qualify = entry => {
+    const source = stripCSharpTypeWrappers(entry.source).replace(/^global::/, '');
+    if (entry.source.startsWith('global::')) return source;
+    let scope = entry.namespace ?? '';
+    while (scope) {
+      const candidate = `${scope}.${source}`;
+      if ([...ctx.csharp.typeIndex.fullNameIndex.keys()].some(name => name === candidate || name.startsWith(`${candidate}.`))) return candidate;
+      scope = scope.includes('.') ? scope.slice(0, scope.lastIndexOf('.')) : '';
+    }
+    return source;
+  };
+  if (typeName.startsWith('global::')) {
+    candidateGroups.push([typeName.slice('global::'.length)]);
+  } else {
+    let scope = namespace;
+    while (true) {
+      const scopedImports = imports.filter(entry => (entry.namespace ?? '') === scope);
+      const aliases = scopedImports.filter(entry => entry.kind === 'alias' && entry.alias
+        && (typeName === entry.alias || typeName.startsWith(`${entry.alias}.`) || typeName.startsWith(`${entry.alias}::`)));
+      const direct = scope ? `${scope}.${typeName}` : typeName;
+      if (aliases.length && ctx.csharp.typeIndex.fullNameIndex.has(direct)) return { status: 'ambiguous', declaration: null };
+      candidateGroups.push([direct]);
+      if (aliases.length) {
+        candidateGroups.push(aliases.map(entry => qualify(entry) + typeName.slice(entry.alias.length).replace(/^::/, '.')));
+        break;
+      }
+      candidateGroups.push(scopedImports.filter(entry => entry.kind !== 'alias').map(entry => `${qualify(entry)}.${typeName}`));
+      if (!scope) break;
+      scope = scope.includes('.') ? scope.slice(0, scope.lastIndexOf('.')) : '';
+    }
+  }
+  for (const candidates of candidateGroups) {
+    const matches = [...new Set(candidates)].flatMap(candidate => ctx.csharp?.typeIndex.fullNameIndex.get(candidate) ?? [])
+      .filter(declaration => (declaration.classInfo.typeParameters?.length ?? 0) === arity);
+    if (matches.length === 0) continue;
+    const partial = matches.every(declaration => declaration.classInfo.isPartial === true && declaration.fullName === matches[0].fullName
+      && csharpProjectKeyForPath(declaration.filePath, ctx.csharp.projectDirs) === csharpProjectKeyForPath(matches[0].filePath, ctx.csharp.projectDirs));
+    if (matches.length === 1 || partial) return { status: 'resolved', declaration: matches[0], declarations: matches };
+    return { status: 'ambiguous', declaration: null };
+  }
+  return { status: 'unresolved', declaration: null };
+}
+
+function resolveCSharpFileDependencies(file, analysis, ctx) {
+  const resolvedSet = new Set();
+  const sourcePath = toPosix(file.path);
+  const project = csharpProjectKeyForPath(sourcePath, ctx.csharp.projectDirs);
+  if (!ctx.csharp.scopedIndexes.has(project)) {
+    ctx.csharp.scopedIndexes.set(project, csharpScopedTypeIndex(ctx.csharp.typeIndex, project, ctx.csharp.projectDirs, ctx.csharp.visibleProjects));
+  }
+  ctx = { ...ctx, csharp: { ...ctx.csharp, typeIndex: ctx.csharp.scopedIndexes.get(project) } };
+  const imports = [...analysis.imports];
+  for (const [path, other] of ctx.csharp.analysesByPath) {
+    if (path !== sourcePath && project !== null && csharpProjectKeyForPath(path, ctx.csharp.projectDirs) === project) {
+      imports.push(...other.imports.filter(entry => entry.isGlobal));
+    }
+  }
+
+  const resolveReference = (reference) => {
+    const { name: typeText, scope, isAttribute } = reference;
+    if (reference.isStaticReceiver) {
+      const receiver = typeText.split('.')[0];
+      const contains = entry => entry.lineRange[0] <= reference.lineNumber && reference.lineNumber <= entry.lineRange[1];
+      if (analysis.functions.filter(contains).some(entry => entry.localNames?.includes(receiver) || entry.params.includes(receiver))
+        || analysis.classes.filter(contains).some(entry => entry.properties.includes(receiver) || entry.primaryConstructorParams?.some(parameter => parameter.name === receiver))) return;
+    }
+    const visibleImports = imports.filter(entry => !entry.scopeRange || (entry.scopeRange[0] <= reference.lineNumber && reference.lineNumber <= entry.scopeRange[1]));
+    const names = isAttribute ? [typeText, `${typeText}Attribute`] : [typeText];
+    const resolutions = names.map(name => resolveUniqueCSharpType(name, scope, visibleImports, ctx, reference.arity));
+    const resolved = resolutions.filter(result => result.status === 'resolved');
+    if (resolved.length !== 1 || resolutions.some(result => result.status === 'ambiguous')) return;
+    for (const declaration of resolved[0].declarations) {
+      if (declaration.filePath !== sourcePath) resolvedSet.add(declaration.filePath);
+    }
+  };
+  for (const reference of analysis.typeReferences ?? []) resolveReference(reference);
+  for (const entry of imports.filter(entry => entry.kind === 'static')) {
+    resolveReference({ name: entry.source, scope: entry.namespace ?? '', lineNumber: entry.lineNumber, arity: 0 });
+  }
+
+  return [...resolvedSet].sort(comparePaths);
 }
 
 // ---------------------------------------------------------------------------
@@ -1365,6 +1625,22 @@ export function resolveSwiftImport(rawImport, file, ctx) {
   if (!matches) return [];
   const importer = toPosix(file.path);
   return matches.filter(p => p !== importer);
+}
+
+// ---------------------------------------------------------------------------
+// Dart resolver
+//
+// Dart imports are URIs. `dart:` (SDK) and `package:` (pub) URIs carry a
+// scheme and stay unresolved; scheme-less URIs (`foo.dart`,
+// `../widgets/bar.dart`) are relative to the importer's directory.
+// ---------------------------------------------------------------------------
+
+export function resolveDartImport(rawImport, file, _ctx) {
+  if (!rawImport || typeof rawImport !== 'string') return [];
+  const src = rawImport.trim();
+  if (!src || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(src)) return [];
+  const out = resolveRelative(dirOf(toPosix(file.path)), src);
+  return out ? [out] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -1851,21 +2127,16 @@ function resolveImport(imp, file, ctx) {
   if (lang === 'c' || lang === 'cpp') {
     return resolveCppImport(src, file, ctx);
   }
+  if (lang === 'dart') {
+    return resolveDartImport(src, file, ctx);
+  }
   // Ruby is handled via a dedicated pathway because its tree-sitter
   // extractor flattens require vs require_relative into a single field,
   // losing the discriminator the resolver needs.
   return [];
 }
 
-/**
- * Collect extra raw import sources that tree-sitter doesn't capture. Today
- * this is CommonJS require() literals for JS/TS files. Returns an array of
- * import-source strings to be passed through resolveImport().
- */
 function extractExtraImportSources(file, content) {
-  if (TS_JS_LANGS.has(file.language)) {
-    return extractRequireSources(content);
-  }
   if (file.language === 'kotlin') {
     return extractKotlinSources(content);
   }
@@ -1931,7 +2202,17 @@ async function main() {
   // `buildResolutionContext`.
   const ctx = await buildResolutionContext(projectRoot, files);
   failures.push(...ctx.failures);
-
+  if (treeSitterReady) {
+    ctx.csharp = await buildCSharpAnalysisContext(projectRoot, files, runtime);
+  } else {
+    ctx.csharp = {
+      analysesByPath: new Map(),
+      failedPaths: new Set(),
+      typeIndex: { fullNameIndex: new Map(), simpleNameIndex: new Map() },
+      projectDirs: buildCSharpProjectDirs(files),
+      globalUsingNamespacesByProject: new Map(),
+    };
+  }
   const importMap = {};
   let filesWithImports = 0;
   let totalEdges = 0;
@@ -1947,6 +2228,25 @@ async function main() {
 
     if (!treeSitterReady) {
       importMap[path] = [];
+      continue;
+    }
+
+    if (file.language === 'csharp') {
+      if (ctx.csharp.failedPaths.has(path)) {
+        importMap[path] = [];
+        continue;
+      }
+      const analysis = ctx.csharp.analysesByPath.get(path);
+      if (!analysis) {
+        importMap[path] = [];
+        continue;
+      }
+      const resolved = resolveCSharpFileDependencies(file, analysis, ctx);
+      importMap[path] = resolved;
+      if (resolved.length > 0) {
+        filesWithImports += 1;
+        totalEdges += resolved.length;
+      }
       continue;
     }
 
@@ -2029,15 +2329,16 @@ async function main() {
     }
   }
 
+  const stats = {
+    filesScanned: analysisFiles.length,
+    filesWithImports,
+    totalEdges,
+  };
+
   const output = {
     scriptCompleted: true,
-    stats: {
-      filesScanned: analysisFiles.length,
-      filesWithImports,
-      totalEdges,
-    },
-    failures,
-    importMap,
+    stats,
+    failures,    importMap,
   };
 
   writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');

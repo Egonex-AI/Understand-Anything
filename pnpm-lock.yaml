@@ -47,6 +47,9 @@ importers:
       graphology-communities-louvain:
         specifier: ^2.0.2
         version: 2.0.2(graphology-types@0.24.8)
+      sax:
+        specifier: ^1.5.0
+        version: 1.5.0
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -78,6 +81,9 @@ importers:
       ignore:
         specifier: ^7.0.5
         version: 7.0.5
+      json5:
+        specifier: ^2.2.3
+        version: 2.2.3
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1

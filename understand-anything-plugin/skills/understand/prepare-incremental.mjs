@@ -101,6 +101,8 @@ function isGeneratedArtifact(path) {
 function isImportResolverConfig(path) {
   const name = path.split('/').at(-1);
   return /\.jsonc?$/.test(name)
+    || name.endsWith('.cs')
+    || name.endsWith('.csproj')
     || name === 'go.mod'
     || name === 'composer.json'
     || name === 'Package.swift';

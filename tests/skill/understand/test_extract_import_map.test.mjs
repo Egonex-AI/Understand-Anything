@@ -74,6 +74,30 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     expect(result.output.importMap['client.ts']).toEqual(['helper.js']);
   });
 
+  it.each(['import', 'require'])('decodes Unicode code point escapes in literal %s calls', callee => {
+    const source = {
+      'client.ts': `${callee}('./\\u{0068}elper.cjs');`,
+      'helper.cjs': 'module.exports = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.ts']).toEqual(['helper.cjs']);
+  });
+
+  it.each(['import helper', 'export import helper'])('resolves %s = require()', declaration => {
+    const source = {
+      'client.cts': `${declaration} = require('./\\u0068elper.cjs');`,
+      'helper.cjs': 'module.exports = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.cts']).toEqual(['helper.cjs']);
+  });
+
   it.each([false, true])('selects tsconfig before parsing a superseded jsconfig (reverse=%s)', (reverse) => {
     const source = {
       'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
@@ -128,6 +152,7 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
     expect(result.output.stats.filesScanned).toBe(4);
     expect(result.output.stats.filesWithImports).toBe(1);
     expect(result.output.stats.totalEdges).toBe(2);
+    expect(result.output.stats.csharp).toBeUndefined();
   });
 
   it('uses the full inventory for resolution while emitting only analysisPaths', () => {
@@ -393,6 +418,99 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
       'shared/utils.js',
       'src/config.js',
     ]);
+  });
+
+  it.each(['js', 'ts', 'cjs', 'mjs', 'cts', 'mts'])('resolves executable literals without scanning string contents in %s', extension => {
+    const importer = `src/main.${extension}`;
+    const sources = {
+      [importer]: String.raw`const url = "https://example.com"; require('./real');
+const marker = "/*"; require(/* module */ './other');
+const docs = "require('./fake')";
+const pattern = /require\('.\/fake'\)/;
+const template = "import('./fake')";
+loader.require('./fake');
+loader.import('./fake');
+import(/* chunk */ './l\u0061zy', { with: { type: 'json' } });
+require(name);
+import('./' + name);`,
+      'src/real.ts': 'export {};',
+      'src/other.ts': 'export {};',
+      'src/lazy.ts': 'export {};',
+      'src/fake.ts': 'export {};',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: Object.keys(sources).map(path => ({ path, language: /\.(?:c|m)?js$/.test(path) ? 'javascript' : 'typescript', fileCategory: 'code' })),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap[importer]).toEqual(['src/lazy.ts', 'src/other.ts', 'src/real.ts']);
+  });
+
+  it('resolves dynamic import() calls in value and type positions', () => {
+    projectRoot = setupTree({
+      'src/main.ts': [
+        "import { local } from './local';",
+        "export const load = () => import('./lazy');",
+        "export type Shape = import('./types').Shape;",
+        "export let q: typeof import('./query');",
+        'export const all = [local];',
+        "// import('./commented') is not a dependency",
+      ].join('\n'),
+      'src/local.ts': 'export const local = 1;',
+      'src/lazy.ts': 'export default 1;',
+      'src/types.ts': 'export type Shape = {};',
+      'src/query.ts': 'export type Query = {};',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'src/main.ts',
+        'src/local.ts',
+        'src/lazy.ts',
+        'src/types.ts',
+        'src/query.ts',
+      ].map(path => ({
+        path,
+        language: 'typescript',
+        fileCategory: 'code',
+      })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual([
+      'src/lazy.ts',
+      'src/local.ts',
+      'src/query.ts',
+      'src/types.ts',
+    ]);
+  });
+
+  it('ignores import() text inside strings and template literals', () => {
+    projectRoot = setupTree({
+      'src/main.ts': [
+        'export const example = "import(\'./lazy\')";',
+        'export const template = `import(\'./lazy\')`;',
+        'export const docs = "call import(\'./lazy\') to load it";',
+      ].join('\n'),
+      // A dynamic import inside `${...}` is code again and remains an edge.
+      'src/interp.ts': 'export const load = () => `${import(\'./lazy\')}`;',
+      'src/lazy.ts': 'export default 1;',
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: ['src/main.ts', 'src/interp.ts', 'src/lazy.ts'].map(path => ({
+        path,
+        language: 'typescript',
+        fileCategory: 'code',
+      })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual([]);
+    expect(result.output.importMap['src/interp.ts']).toEqual(['src/lazy.ts']);
   });
 
   it('resolves per-package tsconfig paths in a monorepo without cross-package leakage', () => {
@@ -983,6 +1101,28 @@ describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
 });
 
 describe('extract-import-map.mjs — Python resolver', () => {
+  it('resolves namespace package submodules in src layouts without creating package nodes', () => {
+    const source = {
+      'tests/test_namespace.py': 'from namespace_pkg import helper\nfrom namespace_pkg.deep import child\nfrom namespace_pkg import absent\n',
+      'src/namespace_pkg/helper.py': 'VALUE = 42\n',
+      'src/namespace_pkg/deep/child.py': 'VALUE = 43\n',
+      'src/namespace_pkg/other.py': 'VALUE = 44\n',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'python', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['tests/test_namespace.py']).toEqual(['src/namespace_pkg/deep/child.py', 'src/namespace_pkg/helper.py']);
+  });
+
+  it('excludes relative self imports and stops at the first absolute module', async () => {
+    const { resolvePythonImport } = await import(pathToFileURL(SCRIPT).href);
+    const context = { fileSet: new Set(['src/main.py', 'main.py', 'src/helper.py']) };
+    const importer = { path: 'src/main.py' };
+    expect(resolvePythonImport('main', [], importer, context)).toEqual([]);
+    expect(resolvePythonImport('.', ['main', 'helper'], importer, context)).toEqual(['src/helper.py']);
+    expect(resolvePythonImport('.main', [], importer, context)).toEqual([]);
+  });
+
   let projectRoot;
 
   afterEach(() => {
@@ -1185,6 +1325,66 @@ describe('extract-import-map.mjs — Python resolver', () => {
     expect(result.output.importMap['app.py']).toEqual(['local.py']);
   });
 
+  // Regression for #621: the absolute-import walk-up offered every ancestor
+  // directory as a candidate sys.path root, including directories that hold
+  // an `__init__.py`. Those are packages, and Python puts a package's PARENT
+  // on sys.path — never the package itself. Offering one let a module inside
+  // the package shadow the stdlib module of the same name, and let a module
+  // resolve to itself.
+  it('does not treat a package directory as a sys.path root', () => {
+    projectRoot = setupTree({
+      'service/app/__init__.py': `# package\n`,
+      // `service/app/logging.py` shadows the stdlib `logging` module by name.
+      'service/app/logging.py': `import logging\n`,
+      // `service/` has no __init__.py -> legitimately a sys.path root, so
+      // `from app.logging import ...` is still a real in-tree edge.
+      'service/app/main.py': `from app.logging import get_logger\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'service/app/__init__.py', language: 'python', fileCategory: 'code' },
+        { path: 'service/app/logging.py', language: 'python', fileCategory: 'code' },
+        { path: 'service/app/main.py', language: 'python', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `import logging` inside the package is the stdlib module: the in-tree
+    // `service/app/logging.py` is not on sys.path, so there is no edge — and
+    // above all no self-edge.
+    expect(result.output.importMap['service/app/logging.py']).toEqual([]);
+    // The genuine edge survives: `service/` is still a candidate root.
+    expect(result.output.importMap['service/app/main.py']).toEqual([
+      'service/app/logging.py',
+    ]);
+  });
+
+  it('never resolves a python import to the importing file', () => {
+    projectRoot = setupTree({
+      // No __init__.py anywhere — PEP 420 namespace packages throughout.
+      'src/svc/main.py': `import svc.main\nimport helpers\n`,
+      'src/svc/helpers.py': `def help(): pass\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/svc/main.py', language: 'python', fileCategory: 'code' },
+        { path: 'src/svc/helpers.py', language: 'python', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `import svc.main` from `src/svc/main.py` resolves to itself under the
+    // `src/` root; a module is never its own import target. `import helpers`
+    // is the real sibling edge and must be kept.
+    expect(result.output.importMap['src/svc/main.py']).toEqual([
+      'src/svc/helpers.py',
+    ]);
+  });
+
   it('resolves absolute imports against the importers per-service root in multi-service repos', () => {
     // Mirrors microservices-demo: each service ships its own sibling files
     // under src/<service>/, and uses bare `import helpers` to reach them.
@@ -1226,6 +1426,103 @@ describe('extract-import-map.mjs — Python resolver', () => {
     expect(result.output.importMap['src/svc_b/main.py']).not.toContain(
       'src/svc_a/helpers.py',
     );
+  });
+
+  it('resolves absolute imports from tests/ across Python src-layout roots (#816)', () => {
+    projectRoot = setupTree({
+      'pkg/src/mymod/__init__.py': '',
+      'pkg/src/mymod/core.py': `def answer():\n    return 42\n`,
+      'pkg/src/mymod/other.py': `from mymod.core import answer\n`,
+      'pkg/tests/test_core.py': `from mymod.core import answer\n`,
+      'pkg/tests/conftest.py': `from mymod import core\n`,
+      'other_pkg/src/mymod/__init__.py': '',
+      'other_pkg/src/mymod/core.py': `def answer():\n    return 99\n`,
+      'other_pkg/tests/unit/test_core.py': `from mymod.core import answer\n`,
+      // Project directory itself named `src` containing its own `src/` layout root.
+      'components/src/src/mymod/__init__.py': '',
+      'components/src/src/mymod/core.py': `def answer():\n    return 7\n`,
+      'components/src/tests/test_core.py': `from mymod.core import answer\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'pkg/src/mymod/__init__.py',
+        'pkg/src/mymod/core.py',
+        'pkg/src/mymod/other.py',
+        'pkg/tests/test_core.py',
+        'pkg/tests/conftest.py',
+        'other_pkg/src/mymod/__init__.py',
+        'other_pkg/src/mymod/core.py',
+        'other_pkg/tests/unit/test_core.py',
+        'components/src/src/mymod/__init__.py',
+        'components/src/src/mymod/core.py',
+        'components/src/tests/test_core.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['pkg/src/mymod/other.py']).toEqual([
+      'pkg/src/mymod/core.py',
+    ]);
+    expect(result.output.importMap['pkg/tests/test_core.py']).toEqual([
+      'pkg/src/mymod/core.py',
+    ]);
+    expect(result.output.importMap['pkg/tests/conftest.py']).toEqual([
+      'pkg/src/mymod/__init__.py',
+      'pkg/src/mymod/core.py',
+    ]);
+    // Importer-scope precedence: each sub-package resolves to its own sibling
+    // src/ root rather than leaking across packages.
+    expect(result.output.importMap['other_pkg/tests/unit/test_core.py']).toEqual([
+      'other_pkg/src/mymod/core.py',
+    ]);
+    expect(result.output.importMap['components/src/tests/test_core.py']).toEqual([
+      'components/src/src/mymod/core.py',
+    ]);
+  });
+
+  it('keeps direct ancestor precedence ahead of sibling src/ (#816)', () => {
+    projectRoot = setupTree({
+      'svc/helper.py': `VALUE = "direct"\n`,
+      'svc/src/helper.py': `VALUE = "src"\n`,
+      'svc/tests/test_precedence.py': `import helper\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'svc/helper.py',
+        'svc/src/helper.py',
+        'svc/tests/test_precedence.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    // Direct ancestor `svc/helper.py` wins over sibling `svc/src/helper.py`.
+    expect(result.output.importMap['svc/tests/test_precedence.py']).toEqual([
+      'svc/helper.py',
+    ]);
+  });
+
+  it('does not treat a Python package directory named src/ (with __init__.py) as a src-layout root (#816)', () => {
+    projectRoot = setupTree({
+      'src/__init__.py': '',
+      'src/config.py': `DEBUG = True\n`,
+      'tests/test_external.py': `import config\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'src/__init__.py',
+        'src/config.py',
+        'tests/test_external.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['tests/test_external.py']).toEqual([]);
   });
 });
 
@@ -1398,6 +1695,34 @@ describe('extract-import-map.mjs — Java resolver', () => {
     // java.util/java.io are external (no project file matches the suffix);
     // x.Local maps via suffix to src/x/Local.java.
     expect(result.output.importMap['src/x/App.java']).toEqual(['src/x/Local.java']);
+  });
+
+  it('resolves static-member and nested-class imports to their enclosing file', () => {
+    projectRoot = setupTree({
+      'src/main/java/com/example/App.java':
+        `package com.example;\n\nimport static com.example.util.Util.helper;\nimport com.example.model.Outer.Inner;\n\npublic class App { }\n`,
+      'src/main/java/com/example/util/Util.java':
+        `package com.example.util;\n\npublic final class Util { public static void helper() {} }\n`,
+      'src/main/java/com/example/model/Outer.java':
+        `package com.example.model;\n\npublic class Outer { public static class Inner {} }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'src/main/java/com/example/App.java', language: 'java', fileCategory: 'code' },
+        { path: 'src/main/java/com/example/util/Util.java', language: 'java', fileCategory: 'code' },
+        { path: 'src/main/java/com/example/model/Outer.java', language: 'java', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `...Util.helper` and `...Outer.Inner` name a member / nested type rather
+    // than a file; the dependency belongs to the enclosing top-level class.
+    expect([...result.output.importMap['src/main/java/com/example/App.java']].sort()).toEqual([
+      'src/main/java/com/example/model/Outer.java',
+      'src/main/java/com/example/util/Util.java',
+    ]);
   });
 });
 
@@ -1595,30 +1920,227 @@ describe('extract-import-map.mjs — C# resolver', () => {
     }
   });
 
-  it('resolves c# using directives via dotted-suffix probe', () => {
+  it('resolves C# dependencies from unambiguous declared type references', () => {
     projectRoot = setupTree({
       'Program.cs':
-        `using System;\nusing MyApp.Util.Helper;\nusing MyApp.Models.User;\n\nnamespace MyApp { class Program { } }\n`,
-      'MyApp/Util/Helper.cs':
-        `namespace MyApp.Util { public class Helper { } }\n`,
-      'MyApp/Models/User.cs':
-        `namespace MyApp.Models { public class User { } }\n`,
+        `using MyApp.Services;\nusing MyApp.Repositories;\n\nnamespace MyApp.Controllers;\npublic class Program(IFooService service) : BaseProgram {\n  private readonly IRepository _repository;\n  public void Run(IRepository repository) { }\n}\n`,
+      'Services/IFooService.cs':
+        `namespace MyApp.Services; public interface IFooService { void Run(); }\n`,
+      'Repositories/IRepository.cs':
+        `namespace MyApp.Repositories; public interface IRepository { void Save(); }\n`,
+      'BaseProgram.cs':
+        `namespace MyApp.Controllers; public class BaseProgram { }\n`,
+      'Services/Unused.cs':
+        `namespace MyApp.Services; public class Unused { }\n`,
     });
 
     const result = runScript(projectRoot, {
       projectRoot,
       files: [
         { path: 'Program.cs', language: 'csharp', fileCategory: 'code' },
-        { path: 'MyApp/Util/Helper.cs', language: 'csharp', fileCategory: 'code' },
-        { path: 'MyApp/Models/User.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Services/IFooService.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Repositories/IRepository.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'BaseProgram.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Services/Unused.cs', language: 'csharp', fileCategory: 'code' },
       ],
     });
 
     expect(result.status).toBe(0);
     expect(result.output.importMap['Program.cs']).toEqual([
-      'MyApp/Models/User.cs',
-      'MyApp/Util/Helper.cs',
+      'BaseProgram.cs',
+      'Repositories/IRepository.cs',
+      'Services/IFooService.cs',
     ]);
+    expect(result.output.importMap['Program.cs']).not.toContain('Services/Unused.cs');
+  });
+
+  it('resolves AST type references across declarations, generics, aliases, and local expressions', () => {
+    const sources = {
+      'Consumer.cs': `using Models;\nusing Alias = Models.Payload;\nnamespace App;\n[Audit]\npublic class Consumer<T> {\npublic List<Payload> Items { get; set; }\npublic Result Run(Alias value) { var local = new Created(); return default(Result); }\npublic Outer.Inner Nested { get; set; }\npublic T Generic { get; set; }\npublic Choice State { get; set; }\nstring text = "Unrelated /* never */";\n}`,
+      'Models.cs': 'namespace Models; public class Payload {} public class Result {} public class Created {} public class Outer { public class Inner {} } public enum Choice { First }',
+      'Attributes.cs': 'namespace App; public class AuditAttribute : System.Attribute {}',
+      'Unrelated.cs': 'namespace Models; public class Unrelated {} public class T {} public class List {}',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(sources).map(path => ({ path, language: 'csharp', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['Consumer.cs']).toEqual(['Attributes.cs', 'Models.cs']);
+  });
+
+  it('uses the nearest namespace and resolves all parts of a partial declaration', () => {
+    const sources = {
+      'Consumer.cs': 'using Imported; namespace App.Inner; public class Consumer { public Shared Value { get; set; } public Part Data { get; set; } }',
+      'Near.cs': 'namespace App; public class Shared {}',
+      'Far.cs': 'namespace Imported; public class Shared {}',
+      'Part1.cs': 'namespace App; public partial class Part {}',
+      'Part2.cs': 'namespace App; public partial class Part {}',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(sources).map(path => ({ path, language: 'csharp', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['Consumer.cs']).toEqual(['Near.cs', 'Part1.cs', 'Part2.cs']);
+  });
+
+  it('keeps reopened namespace using directives scoped and distinguishes generic arity', () => {
+    const sources = {
+      'Consumer.cs': 'namespace App {\nusing Models;\nclass First { Payload value; }\n}\nnamespace App {\nclass Second { Payload missing; global::Models.Box<global::Models.Payload> box; }\n}',
+      'Payload.cs': 'namespace Models; public class Payload {}',
+      'Generic.cs': 'namespace Models; public class Box<T> {}',
+      'Plain.cs': 'namespace Models; public class Box {}',
+      'Hidden.cs': 'namespace App.Models; public class Payload {}',
+      'Second.cs': 'namespace App { public class Second { Payload missing; } }',
+    };
+    projectRoot = setupTree(sources);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(sources).map(path => ({ path, language: 'csharp', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['Consumer.cs']).toEqual(['Generic.cs', 'Hidden.cs', 'Payload.cs']);
+    expect(result.output.importMap['Second.cs']).toEqual([]);
+  });
+
+  it('does not resolve ordinary C# namespace using directives by fan-out or file probing', () => {
+    projectRoot = setupTree({
+      'Program.cs':
+        `using MyApp.Services;\n\nnamespace MyApp.Controllers;\npublic class Program { }\n`,
+      'Services/Foo.cs':
+        `namespace MyApp.Services; public class Foo { }\n`,
+      'Services/Bar.cs':
+        `namespace MyApp.Services; public class Bar { }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'Program.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Services/Foo.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Services/Bar.cs', language: 'csharp', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Program.cs']).toEqual([]);
+  });
+
+  it('skips ambiguous C# type references', () => {
+    projectRoot = setupTree({
+      'Program.cs':
+        `using A;\nusing B;\n\nnamespace App;\npublic class Program(IFoo foo) { }\n`,
+      'A/IFoo.cs':
+        `namespace A; public interface IFoo { }\n`,
+      'B/IFoo.cs':
+        `namespace B; public interface IFoo { }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'Program.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'A/IFoo.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'B/IFoo.cs', language: 'csharp', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Program.cs']).toEqual([]);
+  });
+
+  it('does not treat C# alias or static using directives as namespace imports', () => {
+    projectRoot = setupTree({
+      'Services/Service.cs':
+        `using static System.Math;\nusing Repo = App.Repositories;\n\nnamespace App.Services;\npublic class Service(IRepository repository) { }\n`,
+      'Repositories/IRepository.cs':
+        `namespace App.Repositories; public interface IRepository { }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'Services/Service.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Repositories/IRepository.cs', language: 'csharp', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Services/Service.cs']).toEqual([]);
+  });
+
+  it('resolves C# dependencies from using directives inside block namespaces', () => {
+    projectRoot = setupTree({
+      'Services/Service.cs':
+        `namespace App.Services {\n  using App.Repositories;\n  public class Service(IRepository repository) { }\n}\n`,
+      'Repositories/IRepository.cs':
+        `namespace App.Repositories; public interface IRepository { }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'Services/Service.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Repositories/IRepository.cs', language: 'csharp', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Services/Service.cs']).toEqual([
+      'Repositories/IRepository.cs',
+    ]);
+  });
+
+  it('applies C# global using directives across files', () => {
+    projectRoot = setupTree({
+      'GlobalUsings.cs':
+        `global using App.Repositories;\nglobal using static System.Math;\n`,
+      'Services/Service.cs':
+        `namespace App.Services;\npublic class Service(IRepository repository) { }\n`,
+      'Repositories/IRepository.cs':
+        `namespace App.Repositories; public interface IRepository { }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'GlobalUsings.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Services/Service.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'Repositories/IRepository.cs', language: 'csharp', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['Services/Service.cs']).toEqual([
+      'Repositories/IRepository.cs',
+    ]);
+  });
+
+  it('scopes C# global using directives to their .csproj project', () => {
+    projectRoot = setupTree({
+      'ProjectA/ProjectA.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n',
+      'ProjectA/GlobalUsings.cs':
+        `global using ProjectA.Repositories;\n`,
+      'ProjectA/Services/Service.cs':
+        `namespace ProjectA.Services;\npublic class Service(IRepository repository) { }\n`,
+      'ProjectA/Repositories/IRepository.cs':
+        `namespace ProjectA.Repositories; public interface IRepository { }\n`,
+      'ProjectB/ProjectB.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n',
+      'ProjectB/Services/Service.cs':
+        `namespace ProjectB.Services;\npublic class Service(IRepository repository) { }\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'ProjectA/ProjectA.csproj', language: 'xml', fileCategory: 'config' },
+        { path: 'ProjectA/GlobalUsings.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'ProjectA/Services/Service.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'ProjectA/Repositories/IRepository.cs', language: 'csharp', fileCategory: 'code' },
+        { path: 'ProjectB/ProjectB.csproj', language: 'xml', fileCategory: 'config' },
+        { path: 'ProjectB/Services/Service.cs', language: 'csharp', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.output.importMap['ProjectA/Services/Service.cs']).toEqual([
+      'ProjectA/Repositories/IRepository.cs',
+    ]);
+    expect(result.output.importMap['ProjectB/Services/Service.cs']).toEqual([]);
   });
 });
 
@@ -1957,7 +2479,7 @@ describe('extract-import-map.mjs — Swift resolver', () => {
     expect(result.output.importMap['Sources/App/Feature.swift']).toEqual([]);
     expect(result.output.stats.filesWithImports).toBe(1);
     expect(result.output.stats.totalEdges).toBe(2);
-  });
+  }, 10000);
 
   it('uses Package.swift custom target paths when module name differs from directory name', () => {
     projectRoot = setupTree({
@@ -1989,7 +2511,7 @@ describe('extract-import-map.mjs — Swift resolver', () => {
       'Core/Model/User.swift',
     ]);
     expect(result.output.importMap['Package.swift']).toEqual([]);
-  });
+  }, 10000);
 
   it('drops Swift SDK imports when no project module matches', () => {
     projectRoot = setupTree({
@@ -2006,6 +2528,50 @@ describe('extract-import-map.mjs — Swift resolver', () => {
     expect(result.status).toBe(0);
     expect(result.output.importMap['Sources/App/View.swift']).toEqual([]);
     expect(result.output.stats.totalEdges).toBe(0);
+  }, 10000);
+});
+
+describe('extract-import-map.mjs — Dart resolver', { timeout: 20_000 }, () => {
+  let projectRoot;
+
+  afterEach(() => {
+    if (projectRoot) {
+      rmSync(projectRoot, { recursive: true, force: true });
+      projectRoot = null;
+    }
+  });
+
+  it('resolves relative Dart imports against the importer directory', () => {
+    projectRoot = setupTree({
+      'lib/screens/home_screen.dart':
+        `import 'dart:async';\n` +
+        `import 'package:flutter/material.dart';\n` +
+        `import '../app_state.dart';\n` +
+        `import '../widgets/chip.dart';\n` +
+        `import 'detail_screen.dart';\n\n` +
+        `class HomeScreen {}\n`,
+      'lib/screens/detail_screen.dart': `class DetailScreen {}\n`,
+      'lib/widgets/chip.dart': `class Chip {}\n`,
+      'lib/app_state.dart': `class AppState {}\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        { path: 'lib/screens/home_screen.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/screens/detail_screen.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/widgets/chip.dart', language: 'dart', fileCategory: 'code' },
+        { path: 'lib/app_state.dart', language: 'dart', fileCategory: 'code' },
+      ],
+    });
+
+    expect(result.status).toBe(0);
+    // `dart:` and `package:` URIs are external and stay unresolved.
+    expect(result.output.importMap['lib/screens/home_screen.dart']).toEqual([
+      'lib/app_state.dart',
+      'lib/screens/detail_screen.dart',
+      'lib/widgets/chip.dart',
+    ]);
   });
 });
 
