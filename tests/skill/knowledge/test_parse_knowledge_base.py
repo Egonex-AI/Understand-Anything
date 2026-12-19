@@ -121,6 +121,18 @@ class TestTitleCaseWiki(unittest.TestCase):
         # Nested Index.md IS content
         self.assertIn("article:concepts/Index", article_ids)
 
+    def test_article_file_paths_are_relative_to_project_root(self) -> None:
+        manifest = pkb.parse_wiki(self.tmp)
+        by_id = {n["id"]: n for n in manifest["nodes"]}
+        self.assertEqual(
+            by_id["article:concepts/Index"]["filePath"],
+            "wiki/concepts/Index.md",
+        )
+        self.assertEqual(
+            by_id["article:projects/Personal Wiki Second Brain"]["filePath"],
+            "wiki/projects/Personal Wiki Second Brain.md",
+        )
+
     def test_root_prefixed_category_links_resolve(self) -> None:
         """[[wiki/concepts/Index]] must map to article:concepts/Index when
         wiki/ is the detected article root (the #342 pilot saw every node
