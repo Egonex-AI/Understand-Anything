@@ -227,9 +227,9 @@ describe("PluginRegistry", () => {
 });
 
 describe("registerAllParsers smoke test", () => {
-  it("all registered parsers return valid StructuralAnalysis for minimal content", () => {
+  it("all registered parsers return valid StructuralAnalysis for minimal content", async () => {
     const registry = new PluginRegistry();
-    registerAllParsers(registry);
+    await registerAllParsers(registry);
 
     // Map of file extension -> minimal content for each parser
     const testCases: [string, string][] = [
