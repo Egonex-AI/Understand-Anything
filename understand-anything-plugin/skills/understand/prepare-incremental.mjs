@@ -101,6 +101,7 @@ function isGeneratedArtifact(path) {
 function isImportResolverConfig(path) {
   const name = path.split('/').at(-1);
   return name === 'tsconfig.json'
+    || name === 'jsconfig.json'
     || name === 'go.mod'
     || name === 'composer.json'
     || name === 'Package.swift';
