@@ -129,6 +129,9 @@ importers:
       tree-sitter-wasm:
         specifier: 1.1.1
         version: 1.1.1
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
       web-tree-sitter:
         specifier: ^0.26.6
         version: 0.26.6
@@ -145,9 +148,6 @@ importers:
       '@vitest/coverage-v8':
         specifier: 3.2.4
         version: 3.2.4(vitest@3.2.4(@types/debug@4.1.12)(@types/node@25.5.0)(jiti@2.6.1)(lightningcss@1.32.0)(yaml@2.8.3))
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
       vitest:
         specifier: ^3.1.0
         version: 3.2.4(@types/debug@4.1.12)(@types/node@25.5.0)(jiti@2.6.1)(lightningcss@1.32.0)(yaml@2.8.3)

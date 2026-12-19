@@ -1459,23 +1459,41 @@ describe('prepare-incremental.mjs', () => {
     expect(scan.importMap['src/index.ts']).toEqual(['src/foo.js']);
   });
 
-  it('re-resolves unchanged importers when resolver configuration changes', () => {
+  it.each(['tsconfig.json', 'jsconfig.json', 'config/aliases.json'])('re-resolves unchanged importers when %s changes', configPath => {
     const { root, baseCommit } = setupRepository({
-      'tsconfig.json': JSON.stringify({
-        compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } },
+      ...(configPath === 'config/aliases.json' ? { 'tsconfig.json': JSON.stringify({ extends: './config/aliases.json' }) } : {}),
+      [configPath]: JSON.stringify({
+        compilerOptions: { baseUrl: configPath === 'config/aliases.json' ? '..' : '.', paths: { '@/*': ['src/*'] } },
       }),
       'src/index.ts': "import { value } from '@/foo';\nexport { value };\n",
       'src/foo.ts': 'export const value = 1;\n',
       'alternate/foo.ts': 'export const value = 2;\n',
       'src/a.ts': 'export const a = 1;\n',
     });
-    writeProjectFile(root, 'tsconfig.json', JSON.stringify({
-      compilerOptions: { baseUrl: '.', paths: { '@/*': ['alternate/*'] } },
+    writeProjectFile(root, configPath, JSON.stringify({
+      compilerOptions: { baseUrl: configPath === 'config/aliases.json' ? '..' : '.', paths: { '@/*': ['alternate/*'] } },
     }));
     commit(root, 'change alias target');
 
     const { scan } = prepare(root, baseCommit);
     expect(scan.importMap['src/index.ts']).toEqual(['alternate/foo.ts']);
+  });
+
+  it('re-resolves NodeNext import conditions when the importing package changes type', () => {
+    const { root, baseCommit } = setupRepository({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'], type: 'module' }),
+      'tsconfig.json': JSON.stringify({ compilerOptions: { module: 'nodenext' } }),
+      'packages/shared/package.json': JSON.stringify({ name: 'shared', exports: { import: './esm.ts', require: './cjs.ts' } }),
+      'packages/shared/esm.ts': 'export const value = 1;',
+      'packages/shared/cjs.ts': 'export const value = 2;',
+      'src/index.ts': "import { value } from 'shared'; export { value };",
+    });
+    const baseline = JSON.parse(readFileSync(join(root, '.ua', 'intermediate', 'scan-result.json'), 'utf-8'));
+    expect(baseline.importMap['src/index.ts']).toEqual(['packages/shared/esm.ts']);
+    writeProjectFile(root, 'package.json', JSON.stringify({ private: true, workspaces: ['packages/*'], type: 'commonjs' }));
+    commit(root, 'change importing package module format');
+    const { scan } = prepare(root, baseCommit);
+    expect(scan.importMap['src/index.ts']).toEqual(['packages/shared/cjs.ts']);
   });
 
   it('re-resolves unchanged importers when a workspace manifest changes', () => {
