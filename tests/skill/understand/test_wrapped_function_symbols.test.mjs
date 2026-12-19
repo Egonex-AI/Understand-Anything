@@ -24,8 +24,9 @@ const handlers = { first: () => one(), second: function () { two(); } };`;
     expect(full.structure.functions.map(fn => fn.name)).toEqual(names);
     expect(full.structure.functions.find(fn => fn.name === 'columns[0].cell').params).toEqual(['row']);
     expect(full.callGraph.map(call => [call.caller, call.callee])).toEqual([
+      ['<file>', 'React.memo'], ['<file>', 'React.forwardRef'],
       ['Card', 'render'], ['Card.arguments[1]', 'equal'], ['columns[0].cell', 'format'], ['columns[0].header', 'title'],
-      ['columns[1].cell', 'other'], ['slice.reducers.add', 'update'], ['slice.reducers.remove', 'erase'],
+      ['columns[1].cell', 'other'], ['<file>', 'createSlice'], ['slice.reducers.add', 'update'], ['slice.reducers.remove', 'erase'],
       ['client.retry', 'retryRequest'], ['callbacks[2]', 'third'], ['handlers.first', 'one'], ['handlers.second', 'two'],
     ]);
     const strict = parser.analyzeFileStrict(filePath, source);
@@ -42,7 +43,9 @@ const handlers = { first: () => one(), second: function () { two(); } };`;
     const wrapped = 'memo('.repeat(12) + '() => render()' + ')'.repeat(12);
     const result = parser.analyzeFileFull('example.ts', `const config = { ${fields}, callback: () => tail() }; const Card = ${wrapped};`);
     expect(result.structure.functions.map(fn => fn.name)).toEqual(['config.callback', 'Card']);
-    expect(result.callGraph.map(call => [call.caller, call.callee])).toEqual([['config.callback', 'tail'], ['Card', 'render']]);
+    expect(result.callGraph.map(call => [call.caller, call.callee])).toEqual([
+      ['config.callback', 'tail'], ...Array.from({ length: 12 }, () => ['<file>', 'memo']), ['Card', 'render'],
+    ]);
   });
 
   it('keeps object values and function bodies outside the callable inventory', () => {

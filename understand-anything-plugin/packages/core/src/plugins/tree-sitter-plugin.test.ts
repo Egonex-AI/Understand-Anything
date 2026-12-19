@@ -11,6 +11,15 @@ describe("TreeSitterPlugin", () => {
   });
 
   describe("analyzeFile", () => {
+    it("retains import-equals names and CommonJS mode without collecting JSX text", () => {
+      const result = plugin.analyzeFile("client.tsx", `
+import helper = require('./helper.cjs');
+import Local = Namespace.Local;
+const view = <pre>import fake = require('./fake.cjs')</pre>;
+`);
+      expect(result.imports).toEqual([{ source: "./helper.cjs", specifiers: ["helper"], lineNumber: 2, isRequire: true }]);
+    });
+
     it("should extract function declarations from TypeScript", () => {
       const code = `
 function greet(name: string): string {

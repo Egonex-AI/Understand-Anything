@@ -82,6 +82,8 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     if (langs.length === 0) {
       langs.push("typescript", "javascript");
       this._extensionToLang.set(".ts", "typescript");
+      this._extensionToLang.set(".mts", "typescript");
+      this._extensionToLang.set(".cts", "typescript");
       this._extensionToLang.set(".tsx", "typescript");
       this._extensionToLang.set(".js", "javascript");
       this._extensionToLang.set(".mjs", "javascript");

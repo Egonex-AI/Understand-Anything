@@ -86,6 +86,41 @@ describe("TypeScriptExtractor", () => {
     });
   });
 
+  // ---- Re-exports ----
+
+  describe("extractStructure - re-exports", () => {
+    it("records every re-export form as an import of its source module", () => {
+      const { tree, parser, root } = parse(`export * from "./all";
+export * as ns from "./namespaced";
+export { a, b as c } from "./named";
+export type { T } from "./types";
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.imports).toEqual([
+        { source: "./all", specifiers: ["*"], lineNumber: 1 },
+        { source: "./namespaced", specifiers: ["* as ns"], lineNumber: 2 },
+        { source: "./named", specifiers: ["a", "c"], lineNumber: 3 },
+        { source: "./types", specifiers: ["T"], lineNumber: 4 },
+      ]);
+      // Named re-exports stay visible as exports of the barrel.
+      expect(result.exports.map((e) => e.name)).toEqual(["a", "c", "T"]);
+      tree.delete();
+      parser.delete();
+    });
+
+    it("does not treat local exports as imports", () => {
+      const { tree, parser, root } = parse(`const local = 1;
+export { local };
+export const value = "./not-a-module";
+export default "./also-not-a-module";
+`);
+      expect(extractor.extractStructure(root).imports).toEqual([]);
+      tree.delete();
+      parser.delete();
+    });
+  });
+
   // ---- Generator functions (#746) ----
 
   describe("generator functions", () => {
@@ -243,5 +278,46 @@ const list = [1, 2, 3];`);
     it("still extracts a direct function expression", () => {
       expect(names(`const run = function () { return 1; };`)).toContain("run");
     });
+  });
+});
+
+describe("TypeScriptExtractor - file-scope calls", () => {
+  const extractor = new TypeScriptExtractor();
+  const calls = (code: string) => {
+    const { tree, parser, root } = parse(code);
+    const result = extractor.extractCallGraph(root);
+    tree.delete();
+    parser.delete();
+    return result;
+  };
+
+  it("attributes a top-level main() call to <file>", () => {
+    const result = calls(`function main() {}\nmain();\n`);
+    expect(result).toContainEqual({ caller: "<file>", callee: "main", lineNumber: 2 });
+  });
+
+  it("captures app.use at module scope", () => {
+    const result = calls(`const app = express();\napp.use(router);\n`);
+    expect(result).toContainEqual({ caller: "<file>", callee: "express", lineNumber: 1 });
+    expect(result).toContainEqual({ caller: "<file>", callee: "app.use", lineNumber: 2 });
+  });
+
+  it("captures calls inside a top-level IIFE", () => {
+    const result = calls(`(function () {\n  boot();\n})();\n`);
+    expect(result).toContainEqual({ caller: "<anonymous@1:2>", callee: "boot", lineNumber: 2 });
+  });
+
+  it("captures calls inside an anonymous forEach callback at file scope", () => {
+    const result = calls(`items.forEach((x) => {\n  register(x);\n});\n`);
+    expect(result).toContainEqual({ caller: "<file>", callee: "items.forEach", lineNumber: 1 });
+    expect(result).toContainEqual({ caller: "<anonymous@1:15>", callee: "register", lineNumber: 2 });
+  });
+
+  it("keeps attributing calls inside named functions to the function", () => {
+    const result = calls(`function a() {\n  b();\n  [1].forEach(() => c());\n}\n`);
+    expect(result.find(entry => entry.callee === "b")?.caller).toBe("a");
+    expect(result.find(entry => entry.callee === "[1].forEach")?.caller).toBe("a");
+    expect(result.find(entry => entry.callee === "c")?.caller).toMatch(/^<anonymous@/);
+    expect(result.some((e) => e.caller === "<file>")).toBe(false);
   });
 });

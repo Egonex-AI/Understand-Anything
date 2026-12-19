@@ -1,5 +1,6 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
+import { FILE_SCOPE_CALLER } from "./types.js";
 import { findChild, findChildren } from "./base-extractor.js";
 
 /**
@@ -146,15 +147,17 @@ export class PythonExtractor implements LanguageExtractor {
     const functionStack: string[] = [];
 
     const walkForCalls = (node: TreeSitterNode) => {
-      let pushedName = false;
-
-      // Track entering function/method definitions
-      if (node.type === "function_definition") {
-        const nameNode = node.childForFieldName("name");
-        if (nameNode) {
-          functionStack.push(nameNode.text);
-          pushedName = true;
+      if (node.type === "function_definition" || node.type === "lambda") {
+        const name = node.childForFieldName("name")?.text
+          ?? (node.parent?.type === "assignment" ? node.parent.childForFieldName("left")?.text : undefined)
+          ?? `<lambda@${node.startPosition.row + 1}:${node.startPosition.column + 1}>`;
+        const body = node.childForFieldName("body");
+        for (const child of node.namedChildren) {
+          if (child.id === body?.id) functionStack.push(name);
+          walkForCalls(child);
+          if (child.id === body?.id) functionStack.pop();
         }
+        return;
       }
 
       // Extract call expressions
@@ -164,9 +167,10 @@ export class PythonExtractor implements LanguageExtractor {
             c.type === "identifier" ||
             c.type === "attribute",
         );
-        if (calleeNode && functionStack.length > 0) {
+        const caller = functionStack.length > 0 ? functionStack[functionStack.length - 1] : FILE_SCOPE_CALLER;
+        if (calleeNode && caller) {
           entries.push({
-            caller: functionStack[functionStack.length - 1],
+            caller,
             callee: calleeNode.text,
             lineNumber: node.startPosition.row + 1,
           });
@@ -178,9 +182,6 @@ export class PythonExtractor implements LanguageExtractor {
         if (child) walkForCalls(child);
       }
 
-      if (pushedName) {
-        functionStack.pop();
-      }
     };
 
     walkForCalls(rootNode);
