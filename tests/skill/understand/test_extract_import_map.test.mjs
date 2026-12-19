@@ -62,6 +62,20 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each([false, true])('selects tsconfig before parsing a superseded jsconfig (reverse=%s)', (reverse) => {
+    const source = {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      'jsconfig.json': '{ invalid',
+      'src/index.js': "import '@/helper';",
+      'src/helper.js': 'export const helper = 1;',
+    };
+    projectRoot = setupTree(source);
+    const files = Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'javascript', fileCategory: path.endsWith('.json') ? 'config' : 'code' }));
+    const result = runScript(projectRoot, { projectRoot, files: reverse ? files.reverse() : files });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.js']).toEqual(['src/helper.js']);
+  });
+
   let projectRoot;
 
   afterEach(() => {
@@ -775,6 +789,84 @@ describe('extract-import-map.mjs — Python resolver', () => {
       'core.py',
       'src/helpers.py',
       'src/utils.py',
+    ]);
+  });
+
+  it('resolves the submodule of `from pkg import submodule as alias` (#806)', () => {
+    projectRoot = setupTree({
+      'app/__init__.py': '',
+      'app/routes/__init__.py': `from . import desk\n`,
+      'app/routes/desk.py': `def handler():\n    return 1\n`,
+      'app/routes/feed.py': `def handler():\n    return 2\n`,
+      'main.py': `from app.routes import desk as desk_routes\n`,
+      'app/routes/both.py': `from . import desk as d, feed\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'app/__init__.py',
+        'app/routes/__init__.py',
+        'app/routes/desk.py',
+        'app/routes/feed.py',
+        'main.py',
+        'app/routes/both.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    // The `as` clause only renames the binding: the edge still goes to the
+    // submodule, exactly as `from app.routes import desk` resolves.
+    expect(result.output.importMap['main.py']).toEqual([
+      'app/routes/__init__.py',
+      'app/routes/desk.py',
+    ]);
+    expect(result.output.importMap['app/routes/both.py']).toEqual([
+      'app/routes/desk.py',
+      'app/routes/feed.py',
+    ]);
+  });
+
+  it('falls back to the package __init__.py for `from . import NAME` / `from .. import NAME` (#727)', () => {
+    projectRoot = setupTree({
+      'pkg/__init__.py': `class BaseAnalyzer:\n    pass\n`,
+      'pkg/stats/__init__.py': `LIMIT = 10\n`,
+      'pkg/core/__init__.py': `def boot():\n    return 1\n`,
+      'pkg/stats/regression.py':
+        `from .. import BaseAnalyzer\nfrom . import LIMIT\nfrom ..core import boot\n`,
+      'pkg/stats/other.py': `from . import regression, LIMIT, MORE\n`,
+      'lone/__init__.py': `from . import NAME\n`,
+      'pkg/core/star.py': `from .. import *\n`,
+    });
+
+    const result = runScript(projectRoot, {
+      projectRoot,
+      files: [
+        'pkg/__init__.py',
+        'pkg/stats/__init__.py',
+        'pkg/core/__init__.py',
+        'pkg/stats/regression.py',
+        'pkg/stats/other.py',
+        'lone/__init__.py',
+        'pkg/core/star.py',
+      ].map(path => ({ path, language: 'python', fileCategory: 'code' })),
+    });
+
+    expect(result.status).toBe(0);
+    // `from .. import *` binds from the parent package's __init__.py.
+    expect(result.output.importMap['pkg/core/star.py']).toEqual(['pkg/__init__.py']);
+    // The importer is its own package `__init__.py`: no self-edge.
+    expect(result.output.importMap['lone/__init__.py'] ?? []).toEqual([]);
+    expect(result.output.importMap['pkg/stats/regression.py']).toEqual([
+      'pkg/__init__.py',
+      'pkg/core/__init__.py',
+      'pkg/stats/__init__.py',
+    ]);
+    // A submodule match still wins; the unresolved names collapse to one
+    // edge to the package __init__.py.
+    expect(result.output.importMap['pkg/stats/other.py']).toEqual([
+      'pkg/stats/__init__.py',
+      'pkg/stats/regression.py',
     ]);
   });
 
@@ -1597,7 +1689,7 @@ describe('extract-import-map.mjs — C/C++ resolver', () => {
   });
 });
 
-describe('extract-import-map.mjs — Swift resolver', { timeout: 20_000 }, () => {
+describe('extract-import-map.mjs — Swift resolver', () => {
   let projectRoot;
 
   afterEach(() => {
@@ -2052,7 +2144,7 @@ describe('extract-import-map.mjs — tsconfig parse resilience', () => {
     }
   });
 
-  it('emits a Warning: when tsconfig.json is malformed and falls back to no aliases', () => {
+  it('rejects malformed tsconfig without publishing an incomplete import map', () => {
     projectRoot = setupTree({
       'tsconfig.json': '{ "compilerOptions": { "baseUrl": ".", ', // unterminated
       'src/index.ts':
@@ -2071,21 +2163,12 @@ describe('extract-import-map.mjs — tsconfig parse resilience', () => {
       ],
     });
 
-    expect(result.status).toBe(0);
-    expect(result.stderr).toMatch(
-      /Warning: extract-import-map: tsconfig\.json at .* failed to parse/,
-    );
-    // Phrased "from this config" in the plural-tsconfigs implementation
-    // because per-file walk-up now identifies the specific bad tsconfig.
-    expect(result.stderr).toMatch(/path aliases.*will not be applied/);
-    // Aliased import unresolved; relative import still resolves.
-    expect(result.output.importMap['src/index.ts']).toEqual(['src/sibling.ts']);
-    expect(result.output.failures).toEqual([
-      expect.objectContaining({ path: 'tsconfig.json', stage: 'resolver-config-parse' }),
-    ]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/tsconfig\.json: .* at offset/);
+    expect(result.output).toBeNull();
   });
 
-  it('accepts JSONC comments and trailing commas without reporting a failure', () => {
+  it.each(['\n', '\r', '\r\n'])('resolves JSONC aliases with newline %j', newline => {
     projectRoot = setupTree({
       'tsconfig.json': `{
         // aliases may point at URL-like strings without losing // in quotes
@@ -2096,7 +2179,7 @@ describe('extract-import-map.mjs — tsconfig parse resilience', () => {
             "@url/*": ["https://example.test/*",],
           },
         },
-      }`,
+      }`.replace(/\n/g, newline),
       'src/index.ts': `import { value } from '@/value';\n`,
       'src/value.ts': 'export const value = 1;\n',
     });
@@ -2115,10 +2198,7 @@ describe('extract-import-map.mjs — tsconfig parse resilience', () => {
     expect(result.output.importMap['src/index.ts']).toEqual(['src/value.ts']);
   });
 
-  it('falls back to raw-text parse when a paths value contains "//" that the stripper would damage', () => {
-    // tsconfig with NO comments but a string literal containing "//". The
-    // naive stripper would chew the second `//` away and break the JSON;
-    // the raw-text fallback should rescue the parse.
+  it('preserves double slashes in path aliases', () => {
     const tsconfigRaw = `{
   "compilerOptions": {
     "baseUrl": ".",
@@ -2279,13 +2359,7 @@ describe('extract-import-map.mjs — deterministic stderr ordering across loader
     }
   });
 
-  // Regression for the parallel-loader stderr-order bug surfaced in
-  // PR #346 review: tsconfig / go.mod / composer.json loaders now run
-  // concurrently, but warnings must still emit in the pre-PR canonical
-  // order (tsconfig → go → php). If the loaders streamed warnings
-  // mid-flight, I/O timing could reorder them — the assertions below
-  // catch that regression.
-  it('emits warnings in canonical order (tsconfig, go, php) regardless of I/O timing', () => {
+  it('stops on malformed tsconfig while other resolver loaders run', () => {
     projectRoot = setupTree({
       'tsconfig.json': '{ "compilerOptions": { "baseUrl": ".", ', // unterminated
       'composer.json': '{ "autoload": { "psr-4": { "App\\\\": "src/" }, ', // unterminated
@@ -2309,14 +2383,8 @@ describe('extract-import-map.mjs — deterministic stderr ordering across loader
       ],
     });
 
-    expect(result.status).toBe(0);
-    const tsLineIdx = result.stderr.indexOf('tsconfig.json at');
-    const composerLineIdx = result.stderr.indexOf('composer.json at');
-    expect(tsLineIdx).toBeGreaterThanOrEqual(0);
-    expect(composerLineIdx).toBeGreaterThanOrEqual(0);
-    // Canonical order: tsconfig warnings precede composer warnings.
-    // Pre-PR-346 this fell out of sequential loader passes; post-fix it
-    // falls out of buffering + ordered drain in buildResolutionContext.
-    expect(tsLineIdx).toBeLessThan(composerLineIdx);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/tsconfig\.json: .* at offset/);
+    expect(result.output).toBeNull();
   });
 });

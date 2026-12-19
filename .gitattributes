@@ -1,0 +1,2 @@
+# 保持 Node.js 脚本的 shebang 和模块加载使用 LF 换行。
+*.mjs text eol=lf

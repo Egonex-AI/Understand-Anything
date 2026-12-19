@@ -11,7 +11,8 @@
  *   - changed-files.json
  *   - fingerprint-patch.json
  *   - incremental-baseline.json (retry-safe copy of the pre-update scan)
- *   - incremental-symbol-baseline.json (old nodes for reanalyzed files)
+ *   - incremental-symbol-baseline.json (old nodes for reanalyzed files, and
+ *     old edges into them from files that are not reanalyzed)
  *   - batch-existing.json (PARTIAL/ARCHITECTURE only)
  *
  * It also atomically refreshes scan-result.json (except for a commit whose
@@ -35,6 +36,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { AnalysisReportSchema } from '../../packages/core/dist/schema.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
@@ -53,10 +56,12 @@ const {
   builtinLanguageConfigs,
   registerAllParsers,
   buildFingerprintStore,
+  FINGERPRINT_ANALYSIS_POLICY,
   compareFingerprints,
   classifyUpdate,
   createIgnoreFilter,
   resolveUaDir,
+  recoverAnalysisPublication,
 } = core;
 
 const SCAN_SCRIPT = join(__dirname, 'scan-project.mjs');
@@ -96,6 +101,7 @@ function isGeneratedArtifact(path) {
 function isImportResolverConfig(path) {
   const name = path.split('/').at(-1);
   return name === 'tsconfig.json'
+    || name === 'jsconfig.json'
     || name === 'go.mod'
     || name === 'composer.json'
     || name === 'Package.swift';
@@ -123,11 +129,16 @@ function clearIncrementalScratch(intermediateDir) {
     'batches.json',
     'layers.json',
     'tour.json',
+    'code-lessons.json',
+    'code-lessons.normalized.json',
     'incremental-symbol-report.json',
     'incremental-edge-candidates.json',
+    'incremental-failures.json',
+    'phase-failures.json',
+    'analysis-run.json',
   ]);
   for (const name of readdirSync(intermediateDir)) {
-    if (exactNames.has(name) || /^batch-\d+(?:-part-\d+)?\.json$/.test(name)) {
+    if (exactNames.has(name) || /^batch-\d+(?:-part-\d+|\.complete)?\.json$/.test(name)) {
       unlinkSync(join(intermediateDir, name));
     }
   }
@@ -267,8 +278,9 @@ function inventoryFrom(scan, graph, fingerprints) {
 }
 
 function contentOnlyFingerprint(filePath) {
-  const content = readFileSync(filePath.absolutePath, 'utf-8');
-  const contentHash = require('node:crypto').createHash('sha256').update(content).digest('hex');
+  const bytes = readFileSync(filePath.absolutePath);
+  const content = bytes.toString('utf8');
+  const contentHash = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   return {
     filePath: filePath.relativePath,
     contentHash,
@@ -297,7 +309,7 @@ async function buildCurrentFingerprints(projectRoot, paths, headCommit) {
     await treeSitter.init();
     const registry = new PluginRegistry();
     registry.register(treeSitter);
-    registerAllParsers(registry);
+    await registerAllParsers(registry);
     const structuralFingerprintLanguages = new Set(tsConfigs.map(config => config.id));
     return buildFingerprintStore(projectRoot, paths, registry, headCommit, {
       structuralFingerprintLanguages,
@@ -334,7 +346,7 @@ function analyzeInventoryChanges({
   const fileChanges = [];
   const newFiles = [];
   const structurallyChangedFiles = [];
-  const cosmeticOnlyFiles = [];
+  const contentChangedFiles = [];
   const unchangedFiles = [];
 
   for (const filePath of currentChangedPaths) {
@@ -360,7 +372,7 @@ function analyzeInventoryChanges({
     const result = compareFingerprints(previous, current);
     fileChanges.push(result);
     if (result.changeLevel === 'STRUCTURAL') structurallyChangedFiles.push(filePath);
-    else if (result.changeLevel === 'COSMETIC') cosmeticOnlyFiles.push(filePath);
+    else if (result.changeLevel === 'CONTENT') contentChangedFiles.push(filePath);
     else unchangedFiles.push(filePath);
   }
 
@@ -373,7 +385,7 @@ function analyzeInventoryChanges({
     newFiles: sorted(newFiles),
     deletedFiles: sorted(deletedFiles),
     structurallyChangedFiles: sorted(structurallyChangedFiles),
-    cosmeticOnlyFiles: sorted(cosmeticOnlyFiles),
+    contentChangedFiles: sorted(contentChangedFiles),
     unchangedFiles: sorted(unchangedFiles),
   };
 }
@@ -396,16 +408,17 @@ function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentS
   run(process.execPath, [IMPORT_SCRIPT, inputPath, outputPath]);
   const extraction = readJson(outputPath);
   const failures = Array.isArray(extraction?.failures) ? extraction.failures : [];
-  if (failures.length > 0) {
-    const preview = failures
+  const currentPaths = new Set(currentScan.files.map(file => file.path));
+  const fatalFailures = failures.filter(failure => failure.stage !== 'file-analyze' || !currentPaths.has(failure.path));
+  if (fatalFailures.length > 0) {
+    const preview = fatalFailures
       .slice(0, 5)
       .map(failure => `${failure.path ?? '<global>'} (${failure.stage})`)
       .join(', ');
-    const suffix = failures.length > 5 ? ` (+${failures.length - 5} more)` : '';
+    const suffix = fatalFailures.length > 5 ? ` (+${fatalFailures.length - 5} more)` : '';
     throw new Error(`Import extraction reported failures: ${preview}${suffix}`);
   }
   const selective = extraction?.importMap ?? {};
-  const currentPaths = new Set(currentScan.files.map(file => file.path));
   const importMap = {};
   for (const file of currentScan.files) {
     const path = file.path;
@@ -416,7 +429,10 @@ function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentS
       ? sorted(candidate.filter(target => typeof target === 'string' && currentPaths.has(target)))
       : [];
   }
-  return importMap;
+  return {
+    importMap,
+    failures: failures.map(failure => ({ stage: 'structure', filePath: failure.path, message: `Import extraction: ${failure.message}`.trim() })),
+  };
 }
 
 function pruneExistingGraph(graph, pathsToReplace, importPathsToRefresh = new Set()) {
@@ -477,6 +493,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const projectRoot = realpathSync(args.projectRoot);
   const uaDir = resolveUaDir(projectRoot);
+  recoverAnalysisPublication(uaDir);
   const intermediateDir = join(uaDir, 'intermediate');
   mkdirSync(intermediateDir, { recursive: true });
 
@@ -503,6 +520,7 @@ async function main() {
   const scanPath = join(intermediateDir, 'scan-result.json');
   const oldScan = readJson(scanPath, {});
   const graph = readJson(join(uaDir, 'knowledge-graph.json'), {});
+  const previousAnalysis = graph.analysis === undefined ? undefined : AnalysisReportSchema.parse(graph.analysis);
   const oldFingerprints = normalizeFingerprintStore(
     readJson(join(uaDir, 'fingerprints.json'), null),
     baseCommit,
@@ -542,6 +560,11 @@ async function main() {
   }
   const currentInventory = sorted(currentScan.files.map(file => file.path));
   const currentInventorySet = new Set(currentInventory);
+  const pendingFiles = sorted(previousAnalysis?.failures.flatMap(failure =>
+    failure.filePath && currentInventorySet.has(failure.filePath) ? [failure.filePath] : [],
+  ) ?? []);
+  const recoveryFiles = sorted([...pendingFiles, ...(previousAnalysis?.recovery ?? [])
+    .flatMap(file => file.dependentFiles ?? []).filter(path => currentInventorySet.has(path))]);
   // The durable graph may have advanced before a failed fingerprints/meta save.
   // Use only the preserved graph, even when retrying against a different HEAD.
   const oldInventory = inventoryFrom(baselineScan, baselineGraph, oldFingerprints);
@@ -576,6 +599,7 @@ async function main() {
   const currentChangedPaths = sorted([
     ...nonGeneratedDiffPaths.filter(path => currentInventorySet.has(path)),
     ...currentInventory.filter(path => !oldInventorySet.has(path)),
+    ...recoveryFiles,
   ]);
 
   const currentFingerprints = await buildCurrentFingerprints(
@@ -590,27 +614,53 @@ async function main() {
     oldInventory,
     deletedFiles,
   });
-  const decision = classifyUpdate(
+  const requiresBaselineRebuild = oldFingerprints.analysisPolicy !== FINGERPRINT_ANALYSIS_POLICY;
+  const decision = requiresBaselineRebuild ? {
+    action: 'FULL_UPDATE',
+    filesToReanalyze: currentInventory,
+    rerunArchitecture: true,
+    rerunTour: true,
+    reason: 'Fingerprint analysis policy requires a full rebuild before incremental updates',
+  } : classifyUpdate(
     analysis,
     oldInventory.length,
     oldInventory,
     currentInventory,
   );
+  if (!requiresBaselineRebuild && previousAnalysis?.status === 'partial') {
+    const pendingPhases = previousAnalysis.failures.filter(failure => !failure.filePath);
+    const sourceChanges = currentChangedPaths.filter(path => !recoveryFiles.includes(path));
+    if (sourceChanges.length === 0 && deletedFiles.length === 0) {
+      decision.action = pendingPhases.length ? 'ARCHITECTURE_UPDATE' : 'PARTIAL_UPDATE';
+      decision.filesToReanalyze = recoveryFiles;
+      decision.rerunArchitecture = pendingPhases.some(failure => failure.stage === 'architecture');
+      decision.rerunTour = pendingPhases.some(failure => failure.stage === 'tour');
+    }
+    decision.filesToReanalyze = sorted([...decision.filesToReanalyze, ...recoveryFiles]);
+    if (pendingPhases.some(failure => failure.stage === 'architecture')) decision.rerunArchitecture = true;
+    if (pendingPhases.some(failure => failure.stage === 'tour')) decision.rerunTour = true;
+    if (pendingPhases.length && decision.action === 'SKIP') decision.action = 'ARCHITECTURE_UPDATE';
+    if (decision.action === 'PARTIAL_UPDATE' && (decision.rerunArchitecture || decision.rerunTour)) {
+      decision.action = 'ARCHITECTURE_UPDATE';
+    }
+    decision.reason += '; retry unresolved analysis';
+  }
 
   const onlyGeneratedArtifacts =
-    generatedArtifactFiles.length > 0
+    !requiresBaselineRebuild
+    && generatedArtifactFiles.length > 0
     && nonGeneratedDiffPaths.length === 0
     && deletedFiles.length === 0
     && currentChangedPaths.length === 0;
   if (decision.action === 'SKIP') {
     if (onlyGeneratedArtifacts) {
       decision.reason = 'Only generated analysis artifacts changed; baseline not advanced';
-    } else if (ignoredFiles.length > 0 && analysis.cosmeticOnlyFiles.length === 0) {
+    } else if (ignoredFiles.length > 0) {
       decision.reason = `${ignoredFiles.length} changed file(s) are outside the current analysis inventory`;
     }
   }
 
-  const filesToReanalyze = sorted(
+  let filesToReanalyze = sorted(
     decision.filesToReanalyze.filter(path => currentInventorySet.has(path)),
   );
   const missingImportEntries = currentInventory.filter(
@@ -627,22 +677,31 @@ async function main() {
   const importAnalysisPaths = importResolutionContextChanged
     ? currentInventory
     : sorted([...currentChangedPaths, ...missingImportEntries]);
-  const importMap = refreshImportMap({
+  const { importMap, failures: importFailures } = refreshImportMap({
     projectRoot,
     intermediateDir,
     previousScan: baselineScan,
     currentScan,
     analysisPaths: importAnalysisPaths,
   });
+  if (importFailures.length) {
+    filesToReanalyze = sorted([...filesToReanalyze, ...importFailures.map(failure => failure.filePath)]);
+    if (decision.action === 'SKIP') decision.action = 'PARTIAL_UPDATE';
+    decision.reason += '; file parser failures recorded for partial publication';
+  }
 
   const refreshedScan = {
     ...oldScan,
     contentDigest: currentScan.contentDigest,
+    excludePatterns: currentScan.excludePatterns,
+    excludeAnalysisData: currentScan.excludeAnalysisData,
+    failures: currentScan.failures,
     files: currentScan.files,
     totalFiles: currentScan.totalFiles,
     filteredByIgnore: currentScan.filteredByIgnore,
     estimatedComplexity: currentScan.estimatedComplexity,
     importMap,
+    importFailures: importFailures.map(failure => ({ path: failure.filePath, stage: 'file-analyze', message: failure.message })),
   };
   delete refreshedScan.scriptCompleted;
   delete refreshedScan.stats;
@@ -653,33 +712,61 @@ async function main() {
 
   // Generated-only commits intentionally keep every baseline artifact tied to
   // the last analyzed source commit. Other zero-token paths still refresh the
-  // deterministic scan so cosmetic line counts and ignore changes are saved.
+  // deterministic scan so inventory and ignore changes are saved.
   if (!onlyGeneratedArtifacts) atomicWriteJson(scanPath, refreshedScan);
 
   const plan = {
+    runId: randomUUID(),
     baseCommit,
     headCommit,
     action: decision.action,
     filesToReanalyze,
+    filesToAnalyze: filesToReanalyze.filter(path => !importFailures.some(failure => failure.filePath === path)),
+    preparedFailures: importFailures,
     deletedFiles,
-    cosmeticFiles: analysis.cosmeticOnlyFiles,
+    contentFiles: analysis.contentChangedFiles,
     ignoredFiles,
     generatedArtifactFiles,
     importMapRefreshPaths: importAnalysisPaths,
     rerunArchitecture: decision.rerunArchitecture,
     rerunTour: decision.rerunTour,
+    rerunReview: previousAnalysis?.failures.some(failure => failure.stage === 'review') ?? false,
     reason: decision.reason,
   };
+  if (importFailures.length) {
+    atomicWriteJson(join(intermediateDir, 'incremental-failures.json'), { runId: plan.runId, failures: importFailures });
+  }
+
+  const pathsToReplace = new Set([...filesToReanalyze, ...deletedFiles]);
+  const existingGraph = pruneExistingGraph(
+    baselineGraph,
+    pathsToReplace,
+    new Set(importAnalysisPaths),
+  );
+  const keptNodeIds = new Set(existingGraph.nodes.map(node => node.id));
 
   // Always derive this manifest from the immutable pre-update graph, including
   // on repeated prepare calls after an unsuccessful merge/finalization.
+  const baselinePaths = new Map(baselineGraph.nodes.map(node => [node.id, normalizeRelativePath(node.filePath)]));
   const symbolFiles = filesToReanalyze.map(filePath => {
+    const pending = previousAnalysis?.recovery?.find(file => file.filePath === filePath);
+    if (pending) return pending;
     const nodes = baselineGraph.nodes.filter(node => normalizeRelativePath(node.filePath) === filePath);
     const ids = new Set(nodes.map(node => node.id));
     return {
       filePath,
+      sourceCommit: baseCommit,
+      dependentFiles: sorted(baselineGraph.edges.filter(edge => edge.type !== 'imports' && ids.has(edge.target) && !ids.has(edge.source))
+        .map(edge => baselinePaths.get(edge.source))
+        .filter(path => currentInventorySet.has(path))),
       nodes,
       edges: baselineGraph.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),
+      // No analyzer revisits the files these edges start from, so symbol
+      // validation maps their targets onto the new nodes instead. Imports are
+      // rebuilt from the refreshed import map.
+      inboundEdges: baselineGraph.edges.filter(
+        edge => keptNodeIds.has(edge.source) && ids.has(edge.target) && edge.type !== 'imports',
+      ),
     };
   });
   atomicWriteJson(join(intermediateDir, 'incremental-symbol-baseline.json'), {
@@ -706,20 +793,16 @@ async function main() {
     files: currentFingerprints.files,
     deletedFiles,
   });
-  atomicWriteJson(join(intermediateDir, 'changed-files.json'), filesToReanalyze);
+  atomicWriteJson(join(intermediateDir, 'changed-files.json'), plan.filesToAnalyze);
 
   if (decision.action === 'PARTIAL_UPDATE' || decision.action === 'ARCHITECTURE_UPDATE') {
-    const pathsToReplace = new Set([...filesToReanalyze, ...deletedFiles]);
-    atomicWriteJson(
-      join(intermediateDir, 'batch-existing.json'),
-      pruneExistingGraph(baselineGraph, pathsToReplace, new Set(importAnalysisPaths)),
-    );
+    atomicWriteJson(join(intermediateDir, 'batch-existing.json'), existingGraph);
   }
   atomicWriteJson(join(intermediateDir, 'incremental-plan.json'), plan);
 
   process.stdout.write(
     `Incremental plan: ${plan.action}; analyze=${filesToReanalyze.length}; ` +
-    `delete=${deletedFiles.length}; cosmetic=${plan.cosmeticFiles.length}; ` +
+    `delete=${deletedFiles.length}; content=${plan.contentFiles.length}; ` +
     `ignored=${ignoredFiles.length}; generated=${generatedArtifactFiles.length}\n`,
   );
 }

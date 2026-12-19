@@ -1,0 +1,167 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Nav from './Nav.astro';
+import Footer from './Footer.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  updated: string;
+  sections: { id: string; h: string }[];
+}
+
+const { title, description, updated, sections } = Astro.props;
+---
+
+<Layout title={`${title} — Understand Anything`} description={description}>
+  <Nav />
+  <main class="legal container">
+    <header class="legal-head">
+      <span class="label">Legal</span>
+      <h1>{title}</h1>
+      <p class="meta">Last updated {updated}</p>
+    </header>
+    <div class="legal-body">
+      <nav class="toc" aria-label="On this page">
+        <span class="toc-h">On this page</span>
+        <ol>
+          {sections.map((s) => <li><a href={`#${s.id}`}>{s.h}</a></li>)}
+        </ol>
+      </nav>
+      <article class="prose">
+        <slot />
+      </article>
+    </div>
+  </main>
+  <Footer />
+</Layout>
+
+<style>
+  .legal {
+    max-width: 1080px;
+    padding-top: 140px;
+    padding-bottom: 96px;
+  }
+
+  .legal-head {
+    max-width: 720px;
+    margin-bottom: 56px;
+  }
+
+  .legal-head h1 {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: clamp(40px, 6vw, 60px);
+    line-height: 1.05;
+    margin: 14px 0 12px;
+    color: var(--text);
+  }
+
+  .meta {
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+
+  .legal-body {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 64px;
+    align-items: start;
+  }
+
+  .toc {
+    position: sticky;
+    top: 96px;
+    font-size: 13px;
+  }
+
+  .toc-h {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 12px;
+  }
+
+  .toc ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+
+  .toc a {
+    color: var(--text-secondary);
+    text-decoration: none;
+  }
+
+  .toc a:hover {
+    color: var(--accent-bright);
+  }
+
+  .prose {
+    max-width: 720px;
+    color: var(--text-secondary);
+    font-size: 15.5px;
+    line-height: 1.75;
+  }
+
+  .prose :global(h2) {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: 26px;
+    color: var(--text);
+    margin: 48px 0 14px;
+    scroll-margin-top: 96px;
+  }
+
+  .prose :global(h2:first-child) {
+    margin-top: 0;
+  }
+
+  .prose :global(p),
+  .prose :global(ul) {
+    margin: 0 0 14px;
+  }
+
+  .prose :global(ul) {
+    padding-left: 20px;
+  }
+
+  .prose :global(li) {
+    margin-bottom: 6px;
+  }
+
+  .prose :global(strong) {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .prose :global(a) {
+    color: var(--accent);
+  }
+
+  .prose :global(.caps) {
+    text-transform: uppercase;
+    font-size: 14px;
+    letter-spacing: 0.01em;
+  }
+
+  @media (max-width: 860px) {
+    .legal {
+      padding-top: 112px;
+    }
+
+    .legal-body {
+      grid-template-columns: 1fr;
+      gap: 32px;
+    }
+
+    .toc {
+      position: static;
+    }
+  }
+</style>
