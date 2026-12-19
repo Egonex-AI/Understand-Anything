@@ -9,8 +9,8 @@
 #   ./install.sh --help
 #
 # Curl-pipe usage:
-#   curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/Egonex-AI/Understand-Anything/main/install.sh | bash -s codex
+#   curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/KnowifyLab/Understand-Anything/main/install.sh | bash -s codex
 #
 # Environment:
 #   UA_REPO_URL  Override clone URL (default: official GitHub repo)
@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-REPO_URL="${UA_REPO_URL:-https://github.com/Egonex-AI/Understand-Anything.git}"
+REPO_URL="${UA_REPO_URL:-https://github.com/KnowifyLab/Understand-Anything.git}"
 REPO_DIR="${UA_DIR:-$HOME/.understand-anything/repo}"
 PLUGIN_LINK="$HOME/.understand-anything-plugin"
 
@@ -236,7 +236,7 @@ KIROEOF
   if [[ "$id" == "devin" ]]; then
     printf '\n  Tip: for auto-update hooks and the namespaced /understand-anything:* skills,\n'
     printf '       install as a Devin plugin instead:\n'
-    printf '       devin plugins install Egonex-AI/Understand-Anything#understand-anything-plugin\n'
+    printf '       devin plugins install KnowifyLab/Understand-Anything#understand-anything-plugin\n'
   fi
 }
 

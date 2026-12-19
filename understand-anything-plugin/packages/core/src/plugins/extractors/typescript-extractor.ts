@@ -1,12 +1,15 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { getStringValue } from "./base-extractor.js";
+import { getStringValue, traverse } from "./base-extractor.js";
+import JSON5 from "json5";
+import { collectValueFunctions, extractValueFunctions } from "./typescript-values.js";
 
 /**
  * Extract parameter names from a formal_parameters node.
  */
 function extractParams(paramsNode: TreeSitterNode | null): string[] {
   if (!paramsNode) return [];
+  if (paramsNode.type === "identifier") return [paramsNode.text];
   const params: string[] = [];
   for (let i = 0; i < paramsNode.childCount; i++) {
     const child = paramsNode.child(i);
@@ -126,24 +129,45 @@ export class TypeScriptExtractor implements LanguageExtractor {
       );
     }
 
+    traverse(rootNode, (node) => {
+      if (node.type !== "call_expression") return;
+      const callee = node.childForFieldName("function");
+      const isRequire = callee?.type === "identifier" && callee.text === "require";
+      const isDynamic = callee?.type === "import";
+      if (!isRequire && !isDynamic) return;
+      const argument = node.childForFieldName("arguments")?.namedChildren.find(child => child.type !== "comment");
+      if (argument?.type !== "string") return;
+      imports.push({
+        source: JSON5.parse(argument.text),
+        specifiers: [],
+        lineNumber: node.startPosition.row + 1,
+        ...(isRequire ? { isRequire: true } : { isDynamic: true }),
+      });
+    });
+
     return { functions, classes, imports, exports };
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
     const entries: CallGraphEntry[] = [];
     const functionStack: string[] = [];
+    const values = collectValueFunctions(rootNode);
 
     const walkForCalls = (node: TreeSitterNode) => {
       const isFunctionLike =
         node.type === "function_declaration" ||
+        node.type === "generator_function_declaration" ||
         node.type === "method_definition" ||
         node.type === "arrow_function" ||
+        node.type === "generator_function" ||
         node.type === "function_expression";
 
       let pushedName = false;
       if (isFunctionLike) {
-        let name: string | undefined;
-        if (node.type === "function_declaration") {
+        let name = values.get(node.id)?.name;
+        if (name) {
+          // 使用变量、成员或回调路径作为调用者身份。
+        } else if (node.type === "function_declaration" || node.type === "generator_function_declaration") {
           name = (
             node.childForFieldName("name") ??
             node.children.find((c) => c.type === "identifier")
@@ -154,11 +178,15 @@ export class TypeScriptExtractor implements LanguageExtractor {
           )?.text;
         } else if (
           node.type === "arrow_function" ||
-          node.type === "function_expression"
+          node.type === "function_expression" ||
+          node.type === "generator_function"
         ) {
           const parent = node.parent;
           if (parent && parent.type === "variable_declarator") {
             name = parent.childForFieldName("name")?.text;
+          } else if (node.type === "generator_function" && parent?.type === "export_statement"
+            && parent.children.some(child => child.type === "default")) {
+            name = "default";
           }
         }
         if (name) {
@@ -205,6 +233,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
   ): void {
     switch (node.type) {
       case "function_declaration":
+      case "generator_function_declaration":
         this.extractFunction(node, functions);
         break;
 
@@ -238,11 +267,13 @@ export class TypeScriptExtractor implements LanguageExtractor {
   private extractFunction(
     node: TreeSitterNode,
     functions: StructuralAnalysis["functions"],
+    anonymousName?: string,
   ): void {
     const nameNode =
       node.childForFieldName("name") ??
       node.children.find((c) => c.type === "identifier");
-    if (!nameNode) return;
+    const name = nameNode?.text ?? anonymousName;
+    if (!name) return;
 
     const params = extractParams(
       node.childForFieldName("parameters") ??
@@ -254,7 +285,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
     const returnType = extractReturnType(node);
 
     functions.push({
-      name: nameNode.text,
+      name,
       lineRange: [
         node.startPosition.row + 1,
         node.endPosition.row + 1,
@@ -320,39 +351,23 @@ export class TypeScriptExtractor implements LanguageExtractor {
     node: TreeSitterNode,
     functions: StructuralAnalysis["functions"],
   ): void {
-    for (let j = 0; j < node.childCount; j++) {
-      const child = node.child(j);
-      if (!child || child.type !== "variable_declarator") continue;
+    for (const { name, node: fnNode, rangeNode } of extractValueFunctions(node)) {
+      const params = extractParams(
+        fnNode.childForFieldName("parameters") ?? fnNode.childForFieldName("parameter") ??
+          fnNode.children.find((c) => c.type === "formal_parameters") ??
+          null,
+      );
+      const returnType = extractReturnType(fnNode);
 
-      const nameNode = child.childForFieldName("name");
-      const valueNode = child.childForFieldName("value");
-
-      if (
-        nameNode &&
-        valueNode &&
-        (valueNode.type === "arrow_function" ||
-          valueNode.type === "function_expression" ||
-          valueNode.type === "function")
-      ) {
-        const params = extractParams(
-          valueNode.childForFieldName("parameters") ??
-            valueNode.children.find(
-              (c) => c.type === "formal_parameters",
-            ) ??
-            null,
-        );
-        const returnType = extractReturnType(valueNode);
-
-        functions.push({
-          name: nameNode.text,
-          lineRange: [
-            node.startPosition.row + 1,
-            node.endPosition.row + 1,
-          ],
-          params,
-          returnType,
-        });
-      }
+      functions.push({
+        name,
+        lineRange: [
+          rangeNode.startPosition.row + 1,
+          rangeNode.endPosition.row + 1,
+        ],
+        params,
+        returnType,
+      });
     }
   }
 
@@ -395,8 +410,12 @@ export class TypeScriptExtractor implements LanguageExtractor {
       if (!child) continue;
 
       switch (child.type) {
-        case "function_declaration": {
-          this.extractFunction(child, functions);
+        case "function_declaration":
+        case "generator_function_declaration":
+        case "generator_function": {
+          const defaultGenerator = child.type === "generator_function"
+            && node.children.some(c => c.type === "default");
+          this.extractFunction(child, functions, defaultGenerator ? "default" : undefined);
           const nameNode =
             child.childForFieldName("name") ??
             child.children.find((c) => c.type === "identifier");

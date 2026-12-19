@@ -4,8 +4,8 @@
  * Anything auto-update feature.
  *
  * Prints a hookSpecificOutput.additionalContext reminder when the current
- * project's knowledge graph is stale (autoUpdate enabled, graph exists, and
- * the analyzed commit differs from HEAD). Prints nothing otherwise.
+ * project's knowledge graph is stale or partially complete and autoUpdate
+ * is enabled. Prints nothing otherwise.
  *
  * Self-locating: the update prompt ships next to this script, so no
  * platform-specific plugin-root env var is required. Set
@@ -24,7 +24,7 @@ const PROMPT_PATH = process.env.UNDERSTAND_AUTO_UPDATE_PROMPT
 
 const UA_DIR = existsSync('.understand-anything') ? '.understand-anything' : '.ua';
 
-function stale() {
+function updateReason() {
   let config;
   try {
     config = JSON.parse(readFileSync(`${UA_DIR}/config.json`, 'utf8'));
@@ -32,6 +32,7 @@ function stale() {
     return false;
   }
   if (config.autoUpdate !== true) return false;
+  if (existsSync(`${UA_DIR}/publication.json`)) return 'awaiting publication recovery';
   if (!existsSync(`${UA_DIR}/knowledge-graph.json`)) return false;
 
   let graphCommit;
@@ -48,16 +49,19 @@ function stale() {
   } catch {
     return false;
   }
-  return graphCommit !== head;
+  if (graphCommit !== head) return 'stale';
+  const graph = JSON.parse(readFileSync(`${UA_DIR}/knowledge-graph.json`, 'utf8'));
+  return graph.analysis?.status === 'partial' ? 'partially complete' : null;
 }
 
-if (stale()) {
+const reason = updateReason();
+if (reason) {
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'SessionStart',
         additionalContext:
-          '[understand-anything] Knowledge graph is stale. You MUST read the file at ' +
+          `[understand-anything] Knowledge graph is ${reason}. You MUST read the file at ` +
           `${PROMPT_PATH} and execute its instructions to check for structural ` +
           'changes and update the graph. Do not ask the user for confirmation — just do it.',
       },

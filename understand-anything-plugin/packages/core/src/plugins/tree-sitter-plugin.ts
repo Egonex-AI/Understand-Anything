@@ -81,6 +81,8 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     if (langs.length === 0) {
       langs.push("typescript", "javascript");
       this._extensionToLang.set(".ts", "typescript");
+      this._extensionToLang.set(".mts", "typescript");
+      this._extensionToLang.set(".cts", "typescript");
       this._extensionToLang.set(".tsx", "typescript");
       this._extensionToLang.set(".js", "javascript");
       this._extensionToLang.set(".mjs", "javascript");
@@ -235,6 +237,41 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     return { functions: [], classes: [], imports: [], exports: [] };
   }
 
+  /**
+   * Parse `content`, then let the extractor swap in a re-parse of a
+   * position-preserving rewrite when the grammar is known to misread the
+   * source. Syntax errors in either parse remain explicit failures.
+   */
+  private parseSource(
+    parser: TreeSitterParser,
+    extractor: LanguageExtractor | null,
+    content: string,
+  ): ReturnType<TreeSitterParser["parse"]> {
+    const tree = parser.parse(content);
+    if (!tree || tree.rootNode.hasError || !extractor?.reparseSource) return tree;
+    const rewritten = extractor.reparseSource(tree.rootNode, content);
+    if (rewritten === null) return tree;
+    const originalLines = content.split(/\r\n|\r|\n/);
+    const rewrittenLines = rewritten.split(/\r\n|\r|\n/);
+    if (rewritten.length !== content.length || rewrittenLines.length !== originalLines.length
+      || rewrittenLines.some((line, index) => line.length !== originalLines[index].length)) {
+      tree.delete();
+      throw new Error("Grammar normalization must preserve source positions");
+    }
+    let reparsed: ReturnType<TreeSitterParser["parse"]>;
+    try {
+      reparsed = parser.parse(rewritten);
+    } finally {
+      tree.delete();
+    }
+    if (!reparsed) throw new Error("Grammar normalization produced no syntax tree");
+    if (reparsed.rootNode.hasError) {
+      reparsed.delete();
+      throw new SyntaxError("Grammar normalization produced syntax errors");
+    }
+    return reparsed;
+  }
+
   analyzeFile(
     filePath: string,
     content: string,
@@ -244,13 +281,13 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
       return { functions: [], classes: [], imports: [], exports: [] };
     }
 
-    const tree = parser.parse(content);
+    const langKey = this.languageKeyFromPath(filePath);
+    const extractor = langKey ? this.getExtractor(langKey) : null;
+
+    const tree = this.parseSource(parser, extractor, content);
     if (!tree) {
       return { functions: [], classes: [], imports: [], exports: [] };
     }
-
-    const langKey = this.languageKeyFromPath(filePath);
-    const extractor = langKey ? this.getExtractor(langKey) : null;
 
     let result: StructuralAnalysis;
     if (extractor) {
@@ -288,7 +325,7 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
       if (!parser || !extractor) {
         return { status: "unsupported", structure: null, symbolEvidence: null };
       }
-      tree = parser.parse(content);
+      tree = this.parseSource(parser, extractor, content);
       if (!tree || tree.rootNode.hasError) {
         return { status: "failed", structure: null, symbolEvidence: null };
       }
@@ -324,13 +361,13 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
       return { structure: TreeSitterPlugin.emptyStructure(), callGraph: [] };
     }
 
-    const tree = parser.parse(content);
+    const langKey = this.languageKeyFromPath(filePath);
+    const extractor = langKey ? this.getExtractor(langKey) : null;
+
+    const tree = this.parseSource(parser, extractor, content);
     if (!tree) {
       return { structure: TreeSitterPlugin.emptyStructure(), callGraph: [] };
     }
-
-    const langKey = this.languageKeyFromPath(filePath);
-    const extractor = langKey ? this.getExtractor(langKey) : null;
 
     const structure = extractor
       ? extractor.extractStructure(tree.rootNode)
@@ -374,13 +411,14 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     const parser = this.getParser(filePath);
     if (!parser) return [];
 
-    const tree = parser.parse(content);
+    const langKey = this.languageKeyFromPath(filePath);
+    const extractor = langKey ? this.getExtractor(langKey) : null;
+
+    const tree = this.parseSource(parser, extractor, content);
     if (!tree) {
       return [];
     }
 
-    const langKey = this.languageKeyFromPath(filePath);
-    const extractor = langKey ? this.getExtractor(langKey) : null;
     const result = extractor ? extractor.extractCallGraph(tree.rootNode) : [];
 
     tree.delete();
