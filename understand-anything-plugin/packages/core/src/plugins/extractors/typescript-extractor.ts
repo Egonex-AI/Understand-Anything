@@ -1,7 +1,14 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
-import { getStringValue } from "./base-extractor.js";
+import ts from "typescript";
 import { collectValueFunctions, extractValueFunctions } from "./typescript-values.js";
+
+function getStringValue(node: TreeSitterNode): string {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, node.text,
+    message => { throw new SyntaxError(message.message); });
+  if (scanner.scan() !== ts.SyntaxKind.StringLiteral) throw new Error("Expected a module string literal");
+  return scanner.getTokenValue();
+}
 
 /**
  * Extract parameter names from a formal_parameters node.

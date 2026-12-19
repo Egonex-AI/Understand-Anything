@@ -1459,11 +1459,12 @@ describe('prepare-incremental.mjs', () => {
     expect(scan.importMap['src/index.ts']).toEqual(['src/foo.js']);
   });
 
-  it.each(['tsconfig.json', 'jsconfig.json', 'config/aliases.json'])('re-resolves unchanged importers when %s changes', configPath => {
+  it.each(['tsconfig.json', 'jsconfig.json', 'config/aliases.json', 'config/aliases.jsonc'])('re-resolves unchanged importers when %s changes', configPath => {
+    const inherited = configPath.startsWith('config/');
     const { root, baseCommit } = setupRepository({
-      ...(configPath === 'config/aliases.json' ? { 'tsconfig.json': JSON.stringify({ extends: './config/aliases.json' }) } : {}),
+      ...(inherited ? { 'tsconfig.json': JSON.stringify({ extends: `./${configPath}` }) } : {}),
       [configPath]: JSON.stringify({
-        compilerOptions: { baseUrl: configPath === 'config/aliases.json' ? '..' : '.', paths: { '@/*': ['src/*'] } },
+        compilerOptions: { baseUrl: inherited ? '..' : '.', paths: { '@/*': ['src/*'] } },
       }),
       'src/index.ts': "import { value } from '@/foo';\nexport { value };\n",
       'src/foo.ts': 'export const value = 1;\n',
@@ -1471,7 +1472,7 @@ describe('prepare-incremental.mjs', () => {
       'src/a.ts': 'export const a = 1;\n',
     });
     writeProjectFile(root, configPath, JSON.stringify({
-      compilerOptions: { baseUrl: configPath === 'config/aliases.json' ? '..' : '.', paths: { '@/*': ['alternate/*'] } },
+      compilerOptions: { baseUrl: inherited ? '..' : '.', paths: { '@/*': ['alternate/*'] } },
     }));
     commit(root, 'change alias target');
 

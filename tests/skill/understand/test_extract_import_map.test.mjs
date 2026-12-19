@@ -62,6 +62,18 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each(['export { value } from', 'export * from', 'export * as api from', 'import { value } from'])('decodes escaped module paths in %s', statement => {
+    const source = {
+      'client.ts': `${statement} './\\u0068\\u{0065}lper.js';`,
+      'helper.js': 'export const value = 42;',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'typescript', fileCategory: 'code' })) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['client.ts']).toEqual(['helper.js']);
+  });
+
   it.each([false, true])('selects tsconfig before parsing a superseded jsconfig (reverse=%s)', (reverse) => {
     const source = {
       'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
