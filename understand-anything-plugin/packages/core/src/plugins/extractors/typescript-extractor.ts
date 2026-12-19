@@ -1,5 +1,6 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
+import { FILE_SCOPE_CALLER } from "./types.js";
 import { traverse } from "./base-extractor.js";
 import ts from "typescript";
 import { collectValueFunctions, extractValueFunctions } from "./typescript-values.js";
@@ -214,6 +215,19 @@ export class TypeScriptExtractor implements LanguageExtractor {
     const values = collectValueFunctions(rootNode);
 
     const walkForCalls = (node: TreeSitterNode) => {
+      if (["public_field_definition", "field_definition", "property_definition"].includes(node.type)
+        && !node.children.some(child => child.type === "static")) {
+        const value = node.childForFieldName("value");
+        let declaration = node.parent;
+        while (declaration && !["class_declaration", "class"].includes(declaration.type)) declaration = declaration.parent;
+        const className = declaration?.childForFieldName("name")?.text ?? `<class@${node.startPosition.row + 1}>`;
+        for (const child of node.namedChildren) {
+          if (child.id === value?.id) functionStack.push(`${className}.<instance_initializer>`);
+          walkForCalls(child);
+          if (child.id === value?.id) functionStack.pop();
+        }
+        return;
+      }
       const isFunctionLike =
         node.type === "function_declaration" ||
         node.type === "generator_function_declaration" ||
@@ -249,17 +263,16 @@ export class TypeScriptExtractor implements LanguageExtractor {
             name = "default";
           }
         }
-        if (name) {
-          functionStack.push(name);
-          pushedName = true;
-        }
+        functionStack.push(name ?? `<anonymous@${node.startPosition.row + 1}:${node.startPosition.column + 1}>`);
+        pushedName = true;
       }
 
       if (node.type === "call_expression") {
         const callee = node.childForFieldName("function");
-        if (callee && functionStack.length > 0) {
+        const caller = functionStack.length > 0 ? functionStack[functionStack.length - 1] : FILE_SCOPE_CALLER;
+        if (callee && caller) {
           entries.push({
-            caller: functionStack[functionStack.length - 1],
+            caller,
             callee: callee.text,
             lineNumber: node.startPosition.row + 1,
           });

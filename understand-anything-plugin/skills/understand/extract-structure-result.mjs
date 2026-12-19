@@ -13,6 +13,7 @@ const OPTIONAL_STRUCTURE_ARRAY_FIELDS = [
   'endpoints',
   'steps',
   'resources',
+  'typeReferences',
 ];
 
 function isPlainObject(value) {
@@ -40,6 +41,18 @@ function isLineRange(value) {
     value.every(isFiniteInteger);
 }
 
+function isTypedNameArray(value) {
+  return Array.isArray(value) && value.every(entry =>
+    isPlainObject(entry) &&
+    typeof entry.name === 'string' &&
+    typeof entry.type === 'string');
+}
+
+function isTypedFieldArray(value) {
+  return isTypedNameArray(value) && value.every(entry =>
+    entry.isStatic === undefined || typeof entry.isStatic === 'boolean');
+}
+
 function hasValidOptionalField(value, field, validator) {
   return value[field] === undefined || validator(value[field]);
 }
@@ -54,20 +67,43 @@ const STRUCTURE_ENTRY_VALIDATORS = {
     typeof entry.name === 'string' &&
     isLineRange(entry.lineRange) &&
     isStringArray(entry.params) &&
-    hasValidOptionalField(entry, 'returnType', value => typeof value === 'string'),
+    hasValidOptionalField(entry, 'returnType', value => typeof value === 'string') &&
+    hasValidOptionalField(entry, 'typedParams', isTypedNameArray) &&
+    hasValidOptionalField(entry, 'localNames', isStringArray) &&
+    hasValidOptionalField(entry, 'isStatic', value => typeof value === 'boolean') &&
+    hasValidOptionalField(entry, 'kind', value =>
+      ['method', 'constructor'].includes(value)),
   classes: entry =>
     typeof entry.name === 'string' &&
     isLineRange(entry.lineRange) &&
     isStringArray(entry.methods) &&
-    isStringArray(entry.properties),
+    isStringArray(entry.properties) &&
+    hasValidOptionalField(entry, 'kind', value =>
+      ['class', 'interface', 'struct', 'record', 'enum', 'delegate'].includes(value)) &&
+    hasValidOptionalField(entry, 'namespace', value => typeof value === 'string') &&
+    hasValidOptionalField(entry, 'fullName', value => typeof value === 'string') &&
+    hasValidOptionalField(entry, 'typeParameters', isStringArray) &&
+    hasValidOptionalField(entry, 'baseTypes', isStringArray) &&
+    hasValidOptionalField(entry, 'primaryConstructorParams', isTypedNameArray) &&
+    hasValidOptionalField(entry, 'fields', isTypedFieldArray),
   imports: entry =>
     typeof entry.source === 'string' &&
     isStringArray(entry.specifiers) &&
-    isFiniteInteger(entry.lineNumber),
+    isFiniteInteger(entry.lineNumber) &&
+    hasValidOptionalField(entry, 'kind', value =>
+      ['namespace', 'alias', 'static'].includes(value)) &&
+    hasValidOptionalField(entry, 'alias', value => typeof value === 'string') &&
+    hasValidOptionalField(entry, 'isGlobal', value => typeof value === 'boolean') &&
+    hasValidOptionalField(entry, 'namespace', value => typeof value === 'string'),
   exports: entry =>
     typeof entry.name === 'string' &&
     isFiniteInteger(entry.lineNumber) &&
     hasValidOptionalField(entry, 'isDefault', value => typeof value === 'boolean'),
+  typeReferences: entry => typeof entry.name === 'string' && typeof entry.namespace === 'string'
+    && typeof entry.scope === 'string' && isFiniteInteger(entry.lineNumber)
+    && hasValidOptionalField(entry, 'text', value => typeof value === 'string')
+    && hasValidOptionalField(entry, 'arity', value => isFiniteInteger(value) && value >= 0)
+    && hasValidOptionalField(entry, 'isStaticReceiver', value => typeof value === 'boolean'),
   sections: entry =>
     typeof entry.name === 'string' &&
     isFiniteInteger(entry.level) &&
@@ -242,8 +278,15 @@ export function buildResult(file, totalLines, nonEmptyLines, analysis, callGraph
       startLine: fn.lineRange[0],
       endLine: fn.lineRange[1],
       params: fn.params || [],
+      ...(fn.returnType ? { returnType: fn.returnType } : {}),
+      ...(fn.typedParams ? { typedParams: fn.typedParams } : {}),
+      ...(fn.localNames ? { localNames: fn.localNames } : {}),
+      ...(fn.isStatic !== undefined ? { isStatic: fn.isStatic } : {}),
+      ...(fn.kind ? { kind: fn.kind } : {}),
     }));
   }
+
+  if (analysis.typeReferences) base.typeReferences = analysis.typeReferences;
 
   if (analysis.classes && analysis.classes.length > 0) {
     base.classes = analysis.classes.map(cls => ({
@@ -252,6 +295,13 @@ export function buildResult(file, totalLines, nonEmptyLines, analysis, callGraph
       endLine: cls.lineRange[1],
       methods: cls.methods || [],
       properties: cls.properties || [],
+      ...(cls.kind ? { kind: cls.kind } : {}),
+      ...(cls.namespace ? { namespace: cls.namespace } : {}),
+      ...(cls.fullName ? { fullName: cls.fullName } : {}),
+      ...(cls.typeParameters ? { typeParameters: cls.typeParameters } : {}),
+      ...(cls.baseTypes ? { baseTypes: cls.baseTypes } : {}),
+      ...(cls.primaryConstructorParams ? { primaryConstructorParams: cls.primaryConstructorParams } : {}),
+      ...(cls.fields ? { fields: cls.fields } : {}),
     }));
   }
 
@@ -260,6 +310,19 @@ export function buildResult(file, totalLines, nonEmptyLines, analysis, callGraph
       name: exp.name,
       line: exp.lineNumber,
       isDefault: exp.isDefault === true,
+    }));
+  }
+
+  if (file.language === 'csharp' && analysis.imports && analysis.imports.length > 0) {
+    base.imports = analysis.imports.map(imp => ({
+      source: imp.source,
+      specifiers: imp.specifiers || [],
+      line: imp.lineNumber,
+      ...(imp.kind ? { kind: imp.kind } : {}),
+      ...(imp.alias ? { alias: imp.alias } : {}),
+      ...(imp.isGlobal ? { isGlobal: imp.isGlobal } : {}),
+      ...(imp.namespace ? { namespace: imp.namespace } : {}),
+      ...(imp.scopeRange ? { scopeRange: imp.scopeRange } : {}),
     }));
   }
 
@@ -317,7 +380,9 @@ export function buildResult(file, totalLines, nonEmptyLines, analysis, callGraph
   }
 
   if (callGraph && callGraph.length > 0) {
-    base.callGraph = callGraph;
+    base.callGraph = callGraph.map(entry => entry.caller === '<file>'
+      ? { ...entry, callerId: `file:${process.platform === 'win32' ? file.path.replaceAll('\\', '/') : file.path}` }
+      : entry);
   }
 
   const metrics = {};

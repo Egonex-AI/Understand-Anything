@@ -1459,6 +1459,18 @@ describe('prepare-incremental.mjs', () => {
     expect(scan.importMap['src/index.ts']).toEqual(['src/foo.js']);
   });
 
+  it('re-resolves unchanged C# consumers when a declaration changes its namespace', () => {
+    const { root, baseCommit } = setupRepository({
+      'Consumer.cs': 'using Models; public class Consumer { public Item Value { get; set; } }',
+      'Item.cs': 'namespace Models; public class Item {}',
+      'Other.cs': 'namespace Other; public class Spare {}',
+    });
+    writeProjectFile(root, 'Item.cs', 'namespace Renamed; public class Item {}');
+    commit(root, 'move type namespace');
+    const { scan } = prepare(root, baseCommit);
+    expect(scan.importMap['Consumer.cs']).toEqual([]);
+  });
+
   it.each(['tsconfig.json', 'jsconfig.json', 'config/aliases.json', 'config/aliases.jsonc'])('re-resolves unchanged importers when %s changes', configPath => {
     const inherited = configPath.startsWith('config/');
     const { root, baseCommit } = setupRepository({
