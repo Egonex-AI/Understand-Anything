@@ -91,7 +91,7 @@ CANONICAL_WHOLE_FILE_NODE_TYPES = frozenset({
 
 # JS/TS family: a `.test.ts` file may be testing a `.ts`, `.tsx`, `.js`, etc.
 # We try each candidate extension in priority order.
-_JS_TS_EXTS: tuple[str, ...] = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
+_JS_TS_EXTS: tuple[str, ...] = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue")
 _JS_TS_TEST_EXTS: frozenset[str] = frozenset(_JS_TS_EXTS)
 
 # Mirrored production roots — when a test sits under `tests/`, it might be
@@ -122,9 +122,11 @@ _TEST_NAME_PATTERNS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 # These language configs treat every source file below `tests/` as part of a
 # test target, even when the basename itself has no test marker.  JS/TS is
 # intentionally absent: files such as `__tests__/helpers.ts` remain helpers.
-_TEST_DIRECTORY_EXTENSIONS: frozenset[str] = frozenset({".swift", ".rs", ".php"})
+_TEST_DIRECTORY_EXTENSIONS: frozenset[str] = frozenset({".swift", ".rs", ".php", ".py"})
 
 _EXACT_TEST_STEMS: dict[str, frozenset[str]] = {
+    # pytest fixture and hook configuration modules (auto-discovered by basename).
+    ".py": frozenset({"conftest"}),
     ".rb": frozenset({"spec_helper"}),
     # Rust's out-of-line unit-test module: `#[cfg(test)] mod tests;`.
     ".rs": frozenset({"tests"}),
@@ -372,9 +374,11 @@ def _basename(path: str) -> str:
 def is_test_path(path: str) -> bool:
     """Return True if `path` looks like a test file by language convention.
 
-    Most languages use basename markers. Swift, Rust, and PHP additionally
-    make `tests/` a test-source root. JS/TS files still require `.test` or
-    `.spec`, so `__tests__/helpers.ts` remains a non-test helper.
+    Most languages use basename markers. Swift, Rust, PHP, and Python
+    additionally make `tests/` a test-source root, so `tests/run_tests.py`
+    (no `test_` prefix, no `_test` suffix) is still recognized as a test.
+    JS/TS files still require `.test` or `.spec`, so `__tests__/helpers.ts`
+    remains a non-test helper.
     """
     stem, ext = os.path.splitext(_basename(path))
     ext = ext.lower()
@@ -382,7 +386,7 @@ def is_test_path(path: str) -> bool:
     # JS/TS family: the test marker is an infix on the stem (foo.test.ts has
     # stem "foo.test", ext ".ts"), not a prefix/suffix on the stem itself.
     if ext in _JS_TS_TEST_EXTS:
-        return stem.endswith(".test") or stem.endswith(".spec")
+        return stem.endswith((".test", ".spec", ".test-d", ".spec-d"))
 
     if ext in _TEST_DIRECTORY_EXTENSIONS and any(
         segment.lower() == "tests" for segment in _path_segments(path)[:-1]
@@ -404,8 +408,8 @@ def is_test_path(path: str) -> bool:
 
 def _strip_test_infix(stem: str) -> str | None:
     """For a JS/TS-family stem like `foo.test` or `foo.spec`, strip the
-    trailing `.test` / `.spec`. Returns None if no infix is present."""
-    for infix in (".test", ".spec"):
+    trailing `.test` / `.spec` / `.test-d` / `.spec-d`. Returns None if no infix is present."""
+    for infix in (".test-d", ".spec-d", ".test", ".spec"):
         if stem.endswith(infix):
             return stem[: -len(infix)]
     return None
@@ -645,15 +649,32 @@ def production_candidates(test_path: str) -> list[str]:
     return candidates
 
 
+# File-level ID prefixes recognized by the skill's Phase 6 validator.
+# Explicit tested_by edges may refer to these nodes, including named children.
+_FILE_LEVEL_PREFIXES: frozenset[str] = frozenset({
+    "file", "config", "document", "service",
+    "pipeline", "table", "schema", "resource", "endpoint",
+})
+
+# `table:` and `endpoint:` IDs are `<prefix>:<relative-path>:<name>` (SKILL.md
+# schema reference). The name can itself contain colons, as in `/users/:id`.
+_NAMED_FILE_LEVEL_PREFIXES: frozenset[str] = frozenset({"table", "endpoint"})
+
+
 def _file_node_path(node: dict[str, Any]) -> str | None:
-    """Return the relative project path for a `file:`-prefixed node, else None."""
+    """Return the relative project path for a file-level node, else None."""
     nid = node.get("id", "")
-    if not isinstance(nid, str) or not nid.startswith("file:"):
+    if not isinstance(nid, str):
+        return None
+    prefix, sep, rest = nid.partition(":")
+    if not sep or prefix not in _FILE_LEVEL_PREFIXES:
         return None
     fp = node.get("filePath")
     if isinstance(fp, str) and fp:
         return fp
-    return nid[len("file:"):]
+    if prefix in _NAMED_FILE_LEVEL_PREFIXES:
+        rest = rest.partition(":")[0]
+    return rest or None
 
 
 def _swap_tested_by_in_place(
@@ -705,8 +726,8 @@ def link_tests(
          (production → test) edges as-is. Flip inverted (test → production)
          edges so the swap preserves the LLM's pairing evidence with the
          right direction. Drop edges that don't classify cleanly as
-         file ↔ file or where one endpoint is missing — they have no
-         recoverable meaning.
+         file-level ↔ file-level or where one endpoint is missing, they
+         have no recoverable meaning.
       2. For every test file not yet paired by Pass 1, walk path-convention
          candidates and emit a fresh `production → test` edge for the first
          match.
@@ -725,23 +746,26 @@ def link_tests(
       swapped: pre-existing `tested_by` edges flipped (test → production
                became production → test)
     """
-    # ── Index file nodes by relative path; classify each as test/production.
-    # `is_prod` here means "is a known file node AND is not a test by
-    # path convention" — used both to validate edge endpoints and to drive
-    # path-convention candidate matching.
-    file_paths_to_nodes: dict[str, dict[str, Any]] = {}
+    # ── Classify file-level endpoints for explicit edges.
+    resolved_nodes: list[dict[str, Any]] = []
     node_id_to_classification: dict[str, str] = {}  # id → "test" | "prod"
-    test_nodes: list[tuple[str, dict[str, Any]]] = []
     for node in nodes_by_id.values():
         path = _file_node_path(node)
         if path is None:
             continue
-        file_paths_to_nodes[path] = node
+        resolved_nodes.append({**node, "filePath": path})
         if is_test_path(path):
             node_id_to_classification[node["id"]] = "test"
-            test_nodes.append((path, node))
         else:
             node_id_to_classification[node["id"]] = "prod"
+
+    # Path conventions identify whole files, not which child a test covers.
+    file_paths_to_ids, _ = build_whole_file_node_index(resolved_nodes)
+    test_nodes = [
+        (path, nodes_by_id[node_id])
+        for path, node_id in file_paths_to_ids.items()
+        if node_id_to_classification[node_id] == "test"
+    ]
 
     # ── Pass 1: walk existing tested_by edges, canonicalize or drop.
     # `covered` tracks (production_id, test_id) pairs that have a kept edge
@@ -772,9 +796,9 @@ def link_tests(
         src_class = node_id_to_classification.get(src)
         tgt_class = node_id_to_classification.get(tgt)
 
-        # Both endpoints must be known file nodes; one test, one production.
-        # Anything else (orphan, test↔test, prod↔prod, non-file endpoint)
-        # has no recoverable meaning — drop it.
+        # Both endpoints must be known file-level nodes; one test, one
+        # production. Anything else (orphan, test↔test, prod↔prod, sub-file
+        # or logical endpoint) has no recoverable meaning, drop it.
         if (src_class, tgt_class) == ("prod", "test"):
             pair = (src, tgt)
             needs_swap = False
@@ -824,17 +848,17 @@ def link_tests(
         if test_node["id"] in paired_test_ids:
             continue
         for cand_path in production_candidates(test_path):
-            prod_node = file_paths_to_nodes.get(cand_path)
-            if prod_node is None:
+            prod_id = file_paths_to_ids.get(cand_path)
+            if prod_id is None:
                 continue
             if is_test_path(cand_path):
                 # Don't link a test to another test even if naming aligns.
                 continue
-            pair = (prod_node["id"], test_node["id"])
+            pair = (prod_id, test_node["id"])
             if pair in covered:
                 continue
             edges.append({
-                "source": prod_node["id"],
+                "source": prod_id,
                 "target": test_node["id"],
                 "type": "tested_by",
                 "direction": "forward",
