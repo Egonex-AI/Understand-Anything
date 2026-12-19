@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // This synchronous subprocess suite can exceed 60 seconds on Windows. Yield
@@ -1097,6 +1098,926 @@ import('./' + name);`,
 
     expect(result.status).toBe(0);
     expect(result.output.importMap['src/index.ts']).toEqual([]);
+  });
+});
+
+describe('extract-import-map.mjs — TypeScript workspace packages (#589)', () => {
+  it.each(['import helper', 'export import helper'])('uses require conditions for %s = require()', declaration => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'client.ts': `${declaration} = require('dual');`,
+      'packages/dual/package.json': JSON.stringify({ name: 'dual', exports: { import: './import.js', require: './require.cjs' } }),
+      'packages/dual/import.js': 'export const value = 1;',
+      'packages/dual/require.cjs': 'module.exports = 2;',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['client.ts']).toEqual(['packages/dual/require.cjs']);
+  });
+
+  it.each([
+    ['bundler', 'preserve', [], 'browser.js'],
+    ['bundler', 'preserve', ['node'], 'node.js'],
+    ['bundler', 'preserve', ['development'], 'development.js'],
+    ['nodenext', 'nodenext', [], 'node.js'],
+  ])('uses %s resolution with custom conditions %j', (moduleResolution, module, customConditions, expected) => {
+    const conditions = { development: './development.js', node: './node.js', import: './browser.js', require: './common.cjs' };
+    const result = runFixture({
+      'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+      'tsconfig.json': JSON.stringify({ compilerOptions: { moduleResolution, module, customConditions } }),
+      'packages/dual/package.json': JSON.stringify({ name: 'dual', type: 'module', exports: { '.': conditions, './sub': conditions } }),
+      'client.mts': "import 'dual'; import 'dual/sub';",
+      'packages/dual/node.js': 'export const value = 1;',
+      'packages/dual/browser.js': 'export const value = 2;',
+      'packages/dual/development.js': 'export const value = 3;',
+      'packages/dual/common.cjs': 'module.exports = 4;',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['client.mts']).toEqual([`packages/dual/${expected}`]);
+  });
+
+  let projectRoot;
+
+  afterEach(() => {
+    if (projectRoot) {
+      rmSync(projectRoot, { recursive: true, force: true });
+      projectRoot = null;
+    }
+  });
+
+  // Build the fixture tree and derive the input file list from it, so every
+  // fixture keeps its manifests (package.json / pnpm-workspace.yaml) in the
+  // inventory — the workspace loader only consults scanned files.
+  function runFixture(tree, extraNodeArgs = []) {
+    projectRoot = setupTree(tree);
+    const files = Object.keys(tree).map(path => ({
+      path,
+      language: path.endsWith('.json') ? 'json' : (path.endsWith('.yaml') ? 'yaml' : 'typescript'),
+      fileCategory: path.endsWith('.json') || path.endsWith('.yaml') ? 'config' : 'code',
+    }));
+    return runScript(projectRoot, { projectRoot, files }, extraNodeArgs);
+  }
+
+  it('resolves a workspace package name to its source entry point', () => {
+    // Minimal repro from #589: no tsconfig at all, because workspaces do not
+    // need one. `main` points at a gitignored `dist/` file that the scan does
+    // not contain, so resolution has to fall back to `src/index.ts`.
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*', 'apps/*'] }),
+      'packages/shared/package.json': JSON.stringify({ name: '@acme/shared', main: 'dist/index.js' }),
+      'packages/shared/src/index.ts': 'export const VERSION = 1;\n',
+      'apps/web/package.json': JSON.stringify({ name: '@acme/web' }),
+      'apps/web/src/helper.ts': 'export const helper = () => 1;\n',
+      'apps/web/src/main.ts':
+        "import { VERSION } from '@acme/shared';\n" +
+        "import { helper } from './helper';\n" +
+        "import react from 'react';\n" +
+        'export const main = () => helper() + VERSION + react;\n',
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'apps/web/src/helper.ts',
+      'packages/shared/src/index.ts',
+    ]);
+    // The bare `react` specifier stays external: totalEdges only counts the
+    // relative control edge plus the workspace edge.
+    expect(result.output.stats.totalEdges).toBe(2);
+  });
+
+  it('uses YAML aliases and standard glob character classes for workspace selection', () => {
+    const result = runFixture({
+      'package.json': '{"private":true}',
+      'pnpm-workspace.yaml': 'selection: &members ["packages/lib-[ab]", "apps/?eb"]\npackages: *members\n',
+      'packages/lib-a/package.json': '{"name":"selected"}',
+      'packages/lib-a/src/index.ts': 'export {};',
+      'packages/lib-z/package.json': '{"name":"unselected"}',
+      'packages/lib-z/src/index.ts': 'export {};',
+      'apps/web/package.json': '{"name":"web"}',
+      'apps/web/src/main.ts': "import 'selected'; import 'unselected';",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual(['packages/lib-a/src/index.ts']);
+  });
+
+  it('accepts YAML null for a root-only pnpm workspace package list', () => {
+    for (const value of ['null', 'Null', 'NULL', '~', '"null"']) {
+      const result = runFixture({
+        'package.json': '{"name":"app","private":true}',
+        'pnpm-workspace.yaml': `packages: ${value} # no member globs\n`,
+        'src/main.ts': "import './helper'; import 'unlisted';",
+        'src/helper.ts': 'export const helper = 1;',
+        'packages/unlisted/package.json': '{"name":"unlisted","main":"index.js"}',
+        'packages/unlisted/index.js': 'module.exports = 1;',
+      });
+      if (value === '"null"') {
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('packages must be an array of strings');
+        expect(result.output).toBeNull();
+      } else {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.output.importMap['src/main.ts']).toEqual(['src/helper.ts']);
+        expect(result.stderr).not.toMatch(/pnpm workspace manifest at .* failed to parse/);
+        expect(result.output.failures ?? []).toEqual([]);
+      }
+    }
+  });
+
+  it('reads multiline pnpm flow sequences with comments and quoted commas', () => {
+    const r = runFixture({
+      'package.json': '{"private":true}',
+      'pnpm-workspace.yaml': "packages: [\n  'packages/{shared,utils}', # libraries\n  'apps/*',\n]\ncatalog: {}\n",
+      'packages/shared/package.json': '{"name":"@acme/shared","main":"index.js"}',
+      'packages/shared/index.js': 'export const value = 1;',
+      'packages/utils/package.json': '{"name":"@acme/utils","main":"index.js"}',
+      'packages/utils/index.js': 'export const value = 2;',
+      'apps/web/package.json': '{"name":"@acme/web"}',
+      'apps/web/index.ts': "import '@acme/shared'; import '@acme/utils';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['apps/web/index.ts']).toEqual([
+      'packages/shared/index.js', 'packages/utils/index.js',
+    ]);
+  });
+
+  it('resolves a legacy package main pointing at its own directory', () => {
+    for (const main of ['.', './']) {
+      const result = runFixture({
+        'package.json': '{"workspaces":["packages/*"]}',
+        'packages/shared/package.json': JSON.stringify({ name: 'shared', main }),
+        'packages/shared/index.js': 'module.exports = "entry";',
+        'packages/shared/src/index.js': 'module.exports = "source fallback";',
+        'packages/shared.js': 'module.exports = "sibling";',
+        'src/index.cjs': "require('shared');",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.importMap['src/index.cjs']).toEqual(['packages/shared/index.js']);
+    }
+  });
+
+  it('normalizes a trailing slash in a legacy package main before probing', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"shared","main":"./lib/"}',
+      'packages/shared/lib/index.js': 'module.exports = 1;',
+      'packages/shared/src/index.js': 'module.exports = 2;',
+      'packages/other/package.json': '{"name":"other","main":"./lib/"}',
+      'packages/other/lib.js': 'module.exports = 3;',
+      'packages/other/lib/index.js': 'module.exports = 4;',
+      'src/index.cjs': "require('shared');",
+      'src/other.cjs': "require('other');",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.cjs']).toEqual(['packages/shared/lib/index.js']);
+    expect(r.output.importMap['src/other.cjs']).toEqual(['packages/other/lib.js']);
+  });
+
+  it('accepts a BOM in both root and member workspace package manifests', () => {
+    const r = runFixture({
+      'package.json': '\uFEFF{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '\uFEFF{"name":"@acme/shared","main":"src/index.js"}',
+      'packages/shared/src/index.ts': 'export const value = 1;',
+      'src/index.ts': "import { value } from '@acme/shared';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/src/index.ts']);
+  });
+
+  it('infers names for unnamed npm workspace members including scoped directories', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/shared","packages/@acme/*"]}',
+      'packages/shared/package.json': '{"private":true,"main":"src/index.js"}',
+      'packages/shared/src/index.ts': 'export const value = 1;',
+      'packages/@acme/extra/package.json': '{"private":true,"main":"index.js"}',
+      'packages/@acme/extra/index.js': 'export const value = 2;',
+      'src/shared.ts': "import { value } from 'shared';",
+      'src/extra.ts': "import { value } from '@acme/extra';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/shared.ts']).toEqual(['packages/shared/src/index.ts']);
+    expect(r.output.importMap['src/extra.ts']).toEqual(['packages/@acme/extra/index.js']);
+  });
+
+  it('resolves CommonJS directory slashes without treating them as file probes', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"shared","main":"src/index.js"}',
+      'packages/shared/src/index.js': 'module.exports = 1;',
+      'packages/shared/lib.js': 'module.exports = 2;',
+      'packages/shared/lib/index.js': 'module.exports = 3;',
+      'src/root.cjs': "require('shared/');",
+      'src/lib.cjs': "require('shared/lib/');",
+      'src/esm.mjs': "import 'shared/lib/';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/root.cjs']).toEqual(['packages/shared/src/index.js']);
+    expect(r.output.importMap['src/lib.cjs']).toEqual(['packages/shared/lib/index.js']);
+    expect(r.output.importMap['src/esm.mjs']).toEqual([]);
+  });
+
+  it('resolves explicit CommonJS TypeScript workspace imports to the require target', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'tsconfig.json': '{"compilerOptions":{"module":"commonjs"}}',
+      'esm/tsconfig.json': '{"compilerOptions":{"module":"esnext"}}',
+      'packages/shared/package.json': '{"name":"@acme/shared","exports":{"import":"./src/esm.ts","require":"./src/cjs.ts"}}',
+      'packages/shared/src/esm.ts': 'export const value = 1;',
+      'packages/shared/src/cjs.ts': 'export const value = 2;',
+      'src/index.ts': "import { value } from '@acme/shared';",
+      'esm/index.ts': "import { value } from '@acme/shared';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/src/cjs.ts']);
+    expect(r.output.importMap['esm/index.ts']).toEqual(['packages/shared/src/esm.ts']);
+  });
+
+  it('selects workspace export conditions for static, dynamic and require imports', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'tsconfig.json': '{"compilerOptions":{"module":"nodenext"}}',
+      'compiled/tsconfig.json': '{"compilerOptions":{"module":"commonjs"}}',
+      'packages/shared/package.json': '{"name":"shared","exports":{"import":"./esm.ts","require":"./cjs.ts"}}',
+      'packages/shared/esm.ts': 'export const value = 1;',
+      'packages/shared/cjs.ts': 'export const value = 2;',
+      'src/dynamic.cts': "const loaded = import('shared');",
+      'src/dynamic.cjs': "const loaded = import('shared');",
+      'src/static.cts': "import { value } from 'shared';",
+      'src/static.ts': "import { value } from 'shared';",
+      'src/dynamic.ts': "const loaded = import('shared');",
+      'esm/package.json': '{"type":"module"}',
+      'esm/static.ts': "import { value } from 'shared';",
+      'src/mixed.cjs': "const loaded = import('shared'); const sync = require('shared');",
+      'compiled/dynamic.ts': "const loaded = import('shared');",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/dynamic.cts']).toEqual(['packages/shared/esm.ts']);
+    expect(result.output.importMap['src/dynamic.cjs']).toEqual(['packages/shared/esm.ts']);
+    expect(result.output.importMap['src/static.cts']).toEqual(['packages/shared/cjs.ts']);
+    expect(result.output.importMap['src/static.ts']).toEqual(['packages/shared/cjs.ts']);
+    expect(result.output.importMap['src/dynamic.ts']).toEqual(['packages/shared/esm.ts']);
+    expect(result.output.importMap['esm/static.ts']).toEqual(['packages/shared/esm.ts']);
+    expect(result.output.importMap['src/mixed.cjs']).toEqual(['packages/shared/cjs.ts', 'packages/shared/esm.ts']);
+    expect(result.output.importMap['compiled/dynamic.ts']).toEqual(['packages/shared/cjs.ts']);
+  });
+
+  it('does not connect workspace imports blocked by the export map', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"shared","exports":{".":null,"./public":"./public.ts","./blocked":null,"./conditional":{"require":"./private.ts"}}}',
+      'packages/shared/src/index.ts': 'export {};',
+      'packages/shared/public.ts': 'export {};',
+      'packages/shared/private.ts': 'export {};',
+      'packages/shared/blocked.ts': 'export {};',
+      'packages/shared/conditional.ts': 'export {};',
+      'packages/root-only/package.json': '{"name":"root-only","exports":"./index.ts"}',
+      'packages/root-only/index.ts': 'export {};',
+      'packages/root-only/private.ts': 'export {};',
+      'src/main.ts': "import 'shared'; import 'shared/public'; import 'shared/private'; import 'shared/blocked'; import 'shared/conditional'; import 'root-only/private';",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/main.ts']).toEqual(['packages/shared/public.ts']);
+  });
+
+  it('respects null conditional exports without selecting later defaults', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/blocked/package.json': '{"name":"blocked","exports":{"node":{"require":null},"default":"./index.js"}}',
+      'packages/blocked/index.js': 'module.exports = 1;',
+      'src/main.cjs': "require('blocked');",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/main.cjs']).toEqual([]);
+    const nativeRequire = createRequire(join(projectRoot, 'packages/blocked/consumer.cjs'));
+    expect(() => nativeRequire.resolve('blocked')).toThrow(expect.objectContaining({ code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }));
+  });
+
+  it('uses a runtime default before a nested type-only workspace target', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"@acme/shared","exports":{"node":{"types":"./node.d.ts"},"default":"./runtime.ts"}}',
+      'packages/shared/node.d.ts': 'export declare const value: number;',
+      'packages/shared/runtime.ts': 'export const value = 2;',
+      'src/index.ts': "import { value } from '@acme/shared';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/runtime.ts']);
+  });
+
+  it('reads only manifests selected by the root workspace declaration', () => {
+    const hook = [
+      "import fs from 'node:fs/promises';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      "import { basename, dirname } from 'node:path';",
+      'const original = fs.readFile;',
+      'fs.readFile = function(path, ...args) {',
+      "  if (typeof path === 'string' && basename(path) === 'package.json' && basename(dirname(path)) === 'outside') {",
+      "    process.stderr.write('unexpected non-member manifest read\\n');",
+      '  }',
+      '  return original.call(this, path, ...args);',
+      '};',
+      'syncBuiltinESMExports();',
+    ].join('\n');
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': '{"name":"@acme/shared","main":"src/index.ts"}',
+      'packages/shared/src/index.ts': 'export const value = 1;',
+      'fixtures/outside/package.json': '{"name":"outside"}',
+      'src/index.ts': "import { value } from '@acme/shared';",
+    }, ['--import', 'data:text/javascript;base64,' + Buffer.from(hook).toString('base64')]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/index.ts']).toEqual(['packages/shared/src/index.ts']);
+    expect(r.stderr).not.toContain('unexpected non-member manifest read');
+  });
+
+  it('keeps a quoted brace glob together in a pnpm flow sequence', () => {
+    const r = runFixture({
+      'package.json': '{"private":true}',
+      'pnpm-workspace.yaml': "packages: ['packages/{shared,utils}', \"apps/*\"]\n",
+      'packages/shared/package.json': '{"name":"@acme/shared","main":"src/index.ts"}',
+      'packages/shared/src/index.ts': 'export const shared = 1;',
+      'packages/utils/package.json': '{"name":"@acme/utils","main":"src/index.ts"}',
+      'packages/utils/src/index.ts': 'export const utils = 2;',
+      'apps/web/package.json': '{"name":"@acme/web"}',
+      'apps/web/index.ts': "import { shared } from '@acme/shared';\nimport { utils } from '@acme/utils';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['apps/web/index.ts']).toEqual([
+      'packages/shared/src/index.ts', 'packages/utils/src/index.ts',
+    ]);
+  });
+
+  it('uses the most specific wildcard exports before conventional paths', () => {
+    const r = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          './*': './src/general/*.ts',
+          './features/*': { import: './src/internal/*.ts' },
+          './features/exact': './src/exact.ts',
+        },
+      }),
+      'packages/shared/src/general/features/example.ts': 'export const value = 0;',
+      'packages/shared/src/internal/example.ts': 'export const value = 1;',
+      'packages/shared/src/features/example.ts': 'export const value = 2;',
+      'packages/shared/src/internal/exact.ts': 'export const value = 3;',
+      'packages/shared/src/exact.ts': 'export const value = 4;',
+      'src/wild.ts': "import { value } from '@acme/shared/features/example';",
+      'src/exact.ts': "import { value } from '@acme/shared/features/exact';",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.output.importMap['src/wild.ts']).toEqual(['packages/shared/src/internal/example.ts']);
+    expect(r.output.importMap['src/exact.ts']).toEqual(['packages/shared/src/exact.ts']);
+  });
+
+  it('resolves deep imports through the matched package exports map', () => {
+    // Reviewer follow-up on #589: `./sub` can point anywhere inside the
+    // package, so joining the subpath onto the package directory is not
+    // enough — the exports map has to be consulted.
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*', 'apps/*'] }),
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          '.': './src/index.ts',
+          './sub': './src/features/sub.ts',
+        },
+      }),
+      'packages/shared/src/index.ts': 'export const VERSION = 1;\n',
+      'packages/shared/src/features/sub.ts': 'export const sub = 2;\n',
+      'apps/web/src/main.ts':
+        "import { VERSION } from '@acme/shared';\n" +
+        "import { sub } from '@acme/shared/sub';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/shared/src/features/sub.ts',
+      'packages/shared/src/index.ts',
+    ]);
+  });
+
+  it('treats a top-level conditional exports object as the package root export', () => {
+    // Node allows the whole `exports` object to be a condition map for the
+    // root subpath (no "." key). Ignoring that shape used to make resolution
+    // fall through to the conventional src/index.ts fallback, i.e. the decoy.
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          import: './src/public.ts',
+          default: './src/other.ts',
+        },
+      }),
+      'packages/shared/src/public.ts': 'export const VERSION = 1;\n',
+      'packages/shared/src/other.ts': 'export const VERSION = 2;\n',
+      'packages/shared/src/index.ts': 'export const VERSION = 3;\n',
+      'apps/web/src/main.ts': "import { VERSION } from '@acme/shared';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    // `import` outranks `default`; both targets exist in the inventory, so a
+    // resolver that dropped the condition map would pick src/index.ts instead.
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/shared/src/public.ts',
+    ]);
+  });
+
+  it('falls back to dir/ and dir/src/ probes for deep imports without an exports map', () => {
+    // Yarn-style `{ packages: [] }` workspaces object; the deep subpath has no
+    // `exports` entry, so the resolver tries `dir/<subpath>` then
+    // `dir/src/<subpath>`.
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: { packages: ['packages/*'] } }),
+      'packages/kit/package.json': JSON.stringify({ name: '@acme/kit', main: 'dist/index.js' }),
+      'packages/kit/src/features/thing.ts': 'export const thing = 3;\n',
+      'apps/web/src/main.ts': "import { thing } from '@acme/kit/features/thing';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/kit/src/features/thing.ts',
+    ]);
+  });
+
+  it('reads a leading BOM in the root pnpm workspace manifest', () => {
+    const result = runFixture({
+      'package.json': '{"name":"root","private":true}',
+      'pnpm-workspace.yaml': '\uFEFFpackages:\n  - packages/*\n',
+      'packages/shared/package.json': '{"name":"shared","main":"index.js"}',
+      'packages/shared/index.js': 'export const value = 1;',
+      'src/index.mjs': "import 'shared';",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['src/index.mjs']).toEqual(['packages/shared/index.js']);
+  });
+
+  it('skips hidden directories unless the workspace glob selects them explicitly', () => {
+    for (const patterns of [['packages/*', 'packages/.named'], ['packages/**', 'packages/.named']]) {
+      const result = runFixture({
+        'package.json': JSON.stringify({ workspaces: patterns }),
+        'packages/.fixtures/package.json': '{ malformed',
+        'packages/nested/.fixtures/package.json': '{ malformed',
+        'packages/.fixtures/nested/package.json': '{ malformed',
+        'packages/public/package.json': '{"name":"public","main":"index.js"}',
+        'packages/public/index.js': 'export const value = 1;',
+        'packages/.named/package.json': '{"name":"explicit","main":"index.js"}',
+        'packages/.named/index.js': 'export const value = 2;',
+        'src/index.mjs': "import 'public'; import 'explicit';",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.failures).toEqual([]);
+      expect(result.output.importMap['src/index.mjs']).toEqual([
+        'packages/.named/index.js', 'packages/public/index.js',
+      ]);
+    }
+  });
+
+  it('honors npm workspace exclusions and later re-inclusions', () => {
+    const cases = [
+      // A later literal entry removes the preceding matching ignore but not
+      // unrelated ignores. Name inference uses the same membership decision.
+      [['packages/*', '!packages/legacy', '!packages/retired', 'packages/legacy'], ['legacy']],
+      [['packages/*', 'packages/legacy', '!packages/legacy', '!packages/retired'], []],
+      // npm removes the whole matching negated glob, not just the later path.
+      [['packages/*', '!packages/{legacy,retired}', 'packages/legacy'], ['legacy', 'retired']],
+    ];
+    for (const [workspaces, selected] of cases) {
+      const result = runFixture({
+        'package.json': JSON.stringify({ workspaces }),
+        'packages/legacy/package.json': '{"main":"index.js"}',
+        'packages/legacy/index.js': 'export const value = 1;',
+        'packages/retired/package.json': '{"name":"retired","main":"index.js"}',
+        'packages/retired/index.js': 'export const value = 2;',
+        'src/index.mjs': "import 'legacy'; import 'retired';",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.importMap['src/index.mjs']).toEqual(
+        selected.map(name => `packages/${name}/index.js`),
+      );
+    }
+  });
+
+  it('keeps npm and pnpm workspace exclusions scoped to their own manifests', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*","!packages/pnpm-only"]}',
+      'pnpm-workspace.yaml': "packages: ['packages/*', '!packages/npm-only']\n",
+      'packages/npm-only/package.json': '{"main":"index.js"}',
+      'packages/npm-only/index.js': 'export const value = 1;',
+      'packages/pnpm-only/package.json': '{"name":"pnpm-only","main":"index.js"}',
+      'packages/pnpm-only/index.js': 'export const value = 2;',
+      'src/index.mjs': "import 'npm-only'; import 'pnpm-only';",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.mjs']).toEqual([
+      'packages/npm-only/index.js',
+      'packages/pnpm-only/index.js',
+    ]);
+  });
+
+  it('discovers pnpm workspace globs and prefers the import export condition', () => {
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true }),
+      'pnpm-workspace.yaml': "packages:\n  - 'packages/*'\n  - \"apps/*\"\n\nallowBuilds:\n  esbuild: true\n",
+      'packages/utils/package.json': JSON.stringify({
+        name: 'utils',
+        exports: {
+          import: { types: './types.d.ts', default: './src/public.ts' },
+          default: './dist/index.js',
+        },
+      }),
+      'packages/utils/src/public.ts': 'export const u = 1;\n',
+      // Decoy: the conventional fallback would resolve here if condition
+      // targets were ignored, so the expected edge proves the exports map won.
+      'packages/utils/src/index.ts': 'export const u = 1;\n',
+      'packages/utils/dist/index.js': 'export const u = 1;\n',
+      'packages/utils/types.d.ts': 'export declare const u: number;\n',
+      'apps/web/src/main.ts': "import { u } from 'utils';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    // The top-level `import` condition wins over `default`, and its nested
+    // `default` target wins over `types`. The target is deliberately different
+    // from src/index.ts so the assertion distinguishes the exports path from
+    // the conventional src/index fallback.
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/utils/src/public.ts',
+    ]);
+    expect(result.output.importMap['apps/web/src/main.ts']).not.toContain(
+      'packages/utils/src/index.ts',
+    );
+  });
+
+  it('expands brace alternations in workspace globs', () => {
+    // npm documents workspace entries as globs, so `packages/{shared,utils}`
+    // selects both directories. Treating the braces as literals matched
+    // neither, leaving the package index empty and dropping both imports.
+    const result = runFixture({
+      'package.json': JSON.stringify({
+        private: true,
+        workspaces: ['packages/{shared,utils}'],
+      }),
+      'packages/shared/package.json': JSON.stringify({ name: '@acme/shared' }),
+      'packages/shared/src/index.ts': 'export const shared = 1;\n',
+      'packages/utils/package.json': JSON.stringify({ name: '@acme/utils' }),
+      'packages/utils/src/index.ts': 'export const utils = 2;\n',
+      'apps/web/src/main.ts':
+        "import { shared } from '@acme/shared';\n" +
+        "import { utils } from '@acme/utils';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/shared/src/index.ts',
+      'packages/utils/src/index.ts',
+    ]);
+  });
+
+  it('indexes the pnpm workspace root as an importable package', () => {
+    // pnpm lists the root project in `pnpm ls -r`, so a named root package is
+    // importable by children that depend on it through workspace:*. The root
+    // manifest must enter the package index and its empty package directory
+    // ("") must pass the target-containment probe for exports targets.
+    const result = runFixture({
+      'package.json': JSON.stringify({
+        name: '@acme/root',
+        private: true,
+        exports: {
+          '.': './src/root.ts',
+          './shared': './src/shared.ts',
+        },
+      }),
+      'pnpm-workspace.yaml': "packages:\n  - 'packages/*'\n",
+      'src/root.ts': 'export const root = 1;\n',
+      'src/shared.ts': 'export const shared = 2;\n',
+      // Decoy: the conventional fallback would resolve here if the root
+      // package's exports targets were rejected by containment.
+      'src/index.ts': 'export const decoy = 3;\n',
+      'packages/child/package.json': JSON.stringify({
+        name: '@acme/child',
+        dependencies: { '@acme/root': 'workspace:*' },
+      }),
+      'packages/child/src/index.ts':
+        "import { root } from '@acme/root';\n" +
+        "import { shared } from '@acme/root/shared';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['packages/child/src/index.ts']).toEqual([
+      'src/root.ts',
+      'src/shared.ts',
+    ]);
+  });
+
+  it('ignores nested pnpm-workspace.yaml manifests outside the project root', () => {
+    // This repo ships understand-anything-plugin/pnpm-workspace.yaml for
+    // standalone plugin development. pnpm only honors the workspace manifest
+    // at the workspace root, so the nested glob must not turn
+    // understand-anything-plugin/packages/shared into a root workspace member.
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true }),
+      'understand-anything-plugin/pnpm-workspace.yaml': "packages:\n  - 'packages/*'\n",
+      'understand-anything-plugin/packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        main: 'src/index.ts',
+      }),
+      'understand-anything-plugin/packages/shared/src/index.ts': 'export const VERSION = 1;\n',
+      'apps/web/src/main.ts': "import { VERSION } from '@acme/shared';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([]);
+  });
+
+  it('ignores package.json read/parse failures outside workspace globs', () => {
+    // The incremental pipeline aborts on extraction failures, so an unrelated
+    // broken manifest (fixtures, vendored examples) must not fail the scan when
+    // there are no workspaces to apply (#748 review).
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true }),
+      'fixtures/broken/package.json': '{ "name": "broken", ',
+      'src/index.ts': "import { local } from './local';\n",
+      'src/local.ts': 'export const local = 1;\n',
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.stderr).not.toMatch(/workspace (package\.json|manifest)/);
+    expect(result.output.importMap['src/index.ts']).toEqual(['src/local.ts']);
+  });
+
+  it('records failures only for package.json files selected by workspace globs', () => {
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+      'packages/ok/package.json': JSON.stringify({ name: '@acme/ok', main: 'src/index.ts' }),
+      'packages/ok/src/index.ts': 'export const ok = 1;\n',
+      'packages/broken/package.json': '{ "name": "@acme/broken", ',
+      'fixtures/other/package.json': '{ "name": "@acme/other", ',
+      'apps/web/src/main.ts': "import { ok } from '@acme/ok';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    // The broken member manifest sits inside `packages/*`: report it.
+    expect(result.output.failures).toEqual([
+      expect.objectContaining({
+        path: 'packages/broken/package.json',
+        stage: 'resolver-config-parse',
+      }),
+    ]);
+    expect(result.stderr.replaceAll('\\', '/')).toMatch(
+      /workspace package\.json at .*packages\/broken\/package\.json failed to parse/,
+    );
+    // The broken manifest outside the workspace globs stays silent.
+    expect(result.stderr.replaceAll('\\', '/')).not.toContain('fixtures/other/package.json');
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/ok/src/index.ts',
+    ]);
+  });
+
+  it('still reports a broken root package.json', () => {
+    // The root manifest defines the workspace itself, so its failure stays
+    // actionable even when no member globs can be recovered from it.
+    const result = runFixture({
+      'package.json': '{ "private": true, ',
+      'src/index.ts': "import { local } from './local';\n",
+      'src/local.ts': 'export const local = 1;\n',
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([
+      expect.objectContaining({ path: 'package.json', stage: 'resolver-config-parse' }),
+    ]);
+    expect(result.stderr).toMatch(/workspace package\.json at .*package\.json failed to parse/);
+    expect(result.output.importMap['src/index.ts']).toEqual(['src/local.ts']);
+  });
+
+  it('uses require conditions for CJS require() sources and import conditions for ESM imports', () => {
+    // A dual package can point `import` and `require` at different files. Both
+    // consumers name the same package, so only the source kind can decide
+    // between the ESM and CJS targets (`node`/`default` must not win over
+    // `require` for require() sources).
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*', 'apps/*'] }),
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          '.': {
+            import: './src/esm.ts',
+            require: './src/cjs.ts',
+            node: './src/node.ts',
+            default: './src/fallback.ts',
+          },
+          './sub': {
+            import: './src/sub-esm.ts',
+            require: './src/sub-cjs.ts',
+          },
+        },
+      }),
+      'packages/shared/src/esm.ts': 'export const VERSION = 1;\n',
+      'packages/shared/src/cjs.ts': 'exports.VERSION = 1;\n',
+      'packages/shared/src/node.ts': 'exports.VERSION = 2;\n',
+      'packages/shared/src/fallback.ts': 'exports.VERSION = 3;\n',
+      'packages/shared/src/sub-esm.ts': 'export const sub = 1;\n',
+      'packages/shared/src/sub-cjs.ts': 'exports.sub = 1;\n',
+      'apps/web/src/main.mjs':
+        "import { VERSION } from '@acme/shared';\n" +
+        "import { sub } from '@acme/shared/sub';\n",
+      'apps/web/src/consumer.cjs':
+        "const { VERSION } = require('@acme/shared');\n" +
+        "const { sub } = require('@acme/shared/sub');\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    // ESM importer: the `import` condition wins for entry and deep subpath.
+    expect(result.output.importMap['apps/web/src/main.mjs']).toEqual([
+      'packages/shared/src/esm.ts',
+      'packages/shared/src/sub-esm.ts',
+    ]);
+    // CJS consumer: the `require` condition wins, not import/node/default.
+    expect(result.output.importMap['apps/web/src/consumer.cjs']).toEqual([
+      'packages/shared/src/cjs.ts',
+      'packages/shared/src/sub-cjs.ts',
+    ]);
+  });
+
+  it('honors the node condition for ESM imports', () => {
+    // Node ESM consumers get the `node` condition. Without it, a package like
+    // { "node": { "import": "./src/node.mjs" }, "default": "./src/browser.mjs" }
+    // falls through to the browser target.
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          node: { import: './src/node.mjs' },
+          default: './src/browser.mjs',
+        },
+      }),
+      'packages/shared/src/node.mjs': 'export const VERSION = 1;\n',
+      'packages/shared/src/browser.mjs': 'export const VERSION = 2;\n',
+      'apps/web/src/main.mjs': "import { VERSION } from '@acme/shared';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    // `node` outranks `default`, and its nested `import` condition resolves
+    // inside it; resolving to browser.mjs would mean the node branch was skipped.
+    expect(result.output.importMap['apps/web/src/main.mjs']).toEqual([
+      'packages/shared/src/node.mjs',
+    ]);
+  });
+
+  function dualConditionFixture(exports) {
+    return {
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+      'packages/shared/package.json': JSON.stringify({ name: '@acme/shared', exports }),
+      'packages/shared/src/node.mjs': 'export const VERSION = 1;\n',
+      'packages/shared/src/esm.mjs': 'export const VERSION = 2;\n',
+      'apps/web/src/main.mjs': "import { VERSION } from '@acme/shared';\n",
+    };
+  }
+
+  it('uses Node addon and module-sync exports for import and require', () => {
+    const result = runFixture({
+      'package.json': '{"workspaces":["packages/*"]}',
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: {
+          '.': { 'node-addons': './native.cjs', default: './fallback.cjs' },
+          './sync': { 'module-sync': './sync.cjs', default: './fallback.cjs' },
+        },
+      }),
+      'packages/shared/native.cjs': 'module.exports = 1;',
+      'packages/shared/sync.cjs': 'module.exports = 2;',
+      'packages/shared/fallback.cjs': 'module.exports = 3;',
+      'src/importer.mjs': "import '@acme/shared'; import '@acme/shared/sync';",
+      'src/consumer.cjs': "require('@acme/shared'); require('@acme/shared/sync');",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const expected = [
+      'packages/shared/native.cjs',
+      process.features.require_module ? 'packages/shared/sync.cjs' : 'packages/shared/fallback.cjs',
+    ].sort();
+    expect(result.output.importMap['src/importer.mjs']).toEqual(expected);
+    expect(result.output.importMap['src/consumer.cjs']).toEqual(expected);
+  });
+
+  it('evaluates active export conditions in manifest declaration order', () => {
+    // Node walks condition keys in object order, so `node` declared before
+    // `import` must select node.mjs; the old fixed ranking always picked
+    // import and attributed the edge to the wrong implementation.
+    const result = runFixture(dualConditionFixture({
+      node: './src/node.mjs',
+      import: './src/esm.mjs',
+    }));
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.mjs']).toEqual([
+      'packages/shared/src/node.mjs',
+    ]);
+  });
+
+  it('selects the import target when it is declared before node', () => {
+    // Control for the test above: the winner is manifest order, not a fixed
+    // condition ranking, so reversing the keys reverses the resolved file.
+    const result = runFixture(dualConditionFixture({
+      import: './src/esm.mjs',
+      node: './src/node.mjs',
+    }));
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.mjs']).toEqual([
+      'packages/shared/src/esm.mjs',
+    ]);
+  });
+
+  it('prefers main over module for require() on packages without exports', () => {
+    // Legacy dual-entry packages have no `exports`: `module` is the ESM entry
+    // and `main` the CommonJS one. A require() consumer must get main, while
+    // an ESM import keeps the historical source→module→main order.
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*', 'apps/*'] }),
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        module: './src/esm.mjs',
+        main: './src/cjs.cjs',
+      }),
+      'packages/shared/src/esm.mjs': 'export const VERSION = 1;\n',
+      'packages/shared/src/cjs.cjs': 'exports.VERSION = 1;\n',
+      'apps/web/src/main.mjs': "import { VERSION } from '@acme/shared';\n",
+      'apps/web/src/consumer.cjs': "const { VERSION } = require('@acme/shared');\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['apps/web/src/main.mjs']).toEqual([
+      'packages/shared/src/esm.mjs',
+    ]);
+    // require() prefers main (CJS) before module (ESM).
+    expect(result.output.importMap['apps/web/src/consumer.cjs']).toEqual([
+      'packages/shared/src/cjs.cjs',
+    ]);
+  });
+
+  it('treats an array root exports list as the package root export', () => {
+    // An array is a fallback target list for the root export; dropping it made
+    // resolution fall through to the conventional src/index.ts (the decoy).
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+      'packages/shared/package.json': JSON.stringify({
+        name: '@acme/shared',
+        exports: ['./src/public.ts', './src/other.ts'],
+      }),
+      'packages/shared/src/public.ts': 'export const VERSION = 1;\n',
+      'packages/shared/src/other.ts': 'export const VERSION = 2;\n',
+      'packages/shared/src/index.ts': 'export const VERSION = 3;\n',
+      'apps/web/src/main.ts': "import { VERSION } from '@acme/shared';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    // First array entry wins over later entries and the src/index decoy.
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/shared/src/public.ts',
+    ]);
+  });
+
+  it('never resolves Node builtin modules to same-named workspace packages', () => {
+    // Builtins always win over node_modules in Node, so a local workspace
+    // package named `util` must not capture import 'util' (or builtin subpaths
+    // such as 'util/types' / the node: prefix).
+    const result = runFixture({
+      'package.json': JSON.stringify({ private: true, workspaces: ['packages/*', 'apps/*'] }),
+      'packages/util/package.json': JSON.stringify({ name: 'util', main: 'src/index.ts' }),
+      'packages/util/src/index.ts': 'export const util = 1;\n',
+      'packages/kit/package.json': JSON.stringify({ name: '@acme/kit', main: 'src/index.ts' }),
+      'packages/kit/src/index.ts': 'export const kit = 1;\n',
+      'apps/web/src/main.ts':
+        "import util from 'util';\n" +
+        "import { types } from 'util/types';\n" +
+        "import fs from 'node:fs';\n" +
+        "import { kit } from '@acme/kit';\n",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    // Only the real workspace package resolves; every builtin stays external.
+    expect(result.output.importMap['apps/web/src/main.ts']).toEqual([
+      'packages/kit/src/index.ts',
+    ]);
+  });
+
+  it('still drops bare external imports when no workspace manifests exist', () => {
+    // Regression guard: the workspace branch is consulted for every bare
+    // specifier, so a project without workspace manifests must keep dropping
+    // external packages instead of resolving them somewhere unexpected.
+    const result = runFixture({
+      'src/index.ts':
+        "import express from 'express';\n" +
+        "import { local } from './local';\n",
+      'src/local.ts': 'export const local = 1;\n',
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.ts']).toEqual(['src/local.ts']);
+    expect(result.output.stats.totalEdges).toBe(1);
   });
 });
 

@@ -39,8 +39,8 @@
  * set importMap[path] = [], they do not abort the script.
  */
 
-import { createRequire } from 'node:module';
-import { dirname, resolve, join, isAbsolute, relative } from 'node:path';
+import { createRequire, isBuiltin } from 'node:module';
+import { dirname, resolve, join, posix, isAbsolute, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -93,6 +93,8 @@ try {
 
 const { parseJsoncObject } = core;
 const coreRequire = createRequire(resolve(pluginRoot, 'packages/core/package.json'));
+const { parse: parseYaml } = coreRequire('yaml');
+const { minimatch } = coreRequire('minimatch');
 const typescript = coreRequire('typescript');
 
 // ---------------------------------------------------------------------------
@@ -224,6 +226,8 @@ function parseTsConfigText(raw, filename, cache) {
     pathsBase: options.baseUrl ?? options.pathsBasePath ?? dirname(filename),
     baseUrl: options.baseUrl,
     moduleKind: typescript.ModuleKind[options.module]?.toLowerCase() ?? null,
+    moduleResolution: typescript.getEmitModuleResolutionKind(options),
+    customConditions: options.customConditions ?? [],
   };
 }
 
@@ -468,6 +472,275 @@ async function loadSwiftPackageTargets(projectRoot, files) {
   return { targets, warnings, failures };
 }
 
+function parsePnpmWorkspaceGlobs(raw) {
+  const manifest = parseYaml(raw);
+  const packages = manifest?.packages;
+  if (packages == null) return [];
+  if (!Array.isArray(packages) || packages.some(pattern => typeof pattern !== 'string')) {
+    throw new TypeError('pnpm-workspace.yaml packages must be an array of strings');
+  }
+  return packages;
+}
+
+function matchWorkspaceGlob(glob, dir) {
+  return minimatch(dir, glob.replace(/^\.\//, '').replace(/\/+$/, ''), { nonegate: true });
+}
+
+/** npm drops an earlier ignore when a later positive pattern matches it. */
+function getNpmWorkspacePatterns(globs) {
+  const includes = [];
+  let excludes = [];
+  for (const raw of globs) {
+    const negations = raw.match(/^!+/)?.[0].length ?? 0;
+    const glob = raw.slice(negations).replace(/^\.?\/+/, '');
+    if (!glob) continue;
+    if (negations % 2) {
+      excludes.push(glob);
+    } else {
+      excludes = excludes.filter(excluded => !matchWorkspaceGlob(excluded, glob));
+      includes.push(glob);
+    }
+  }
+  return { includes, excludes };
+}
+
+function selectsWorkspace(dir, { includes, excludes }) {
+  return includes.some(glob => matchWorkspaceGlob(glob, dir))
+    && !excludes.some(glob => matchWorkspaceGlob(glob, dir));
+}
+
+/**
+ * Load npm/yarn/pnpm workspace packages from the manifests discovered in the
+ * input file list.
+ *
+ * Workspace monorepos import sibling packages by package name (`@acme/shared`)
+ * instead of by relative path. The mapping cannot come from `node_modules`:
+ * that symlink tree only exists after an install, and the project-scanner's
+ * `files` inventory is the single source of truth for what is part of the
+ * project (#589). So instead: read the root `package.json#workspaces` (array
+ * or `{ packages: [] }` yarn form) and the root `pnpm-workspace.yaml`, expand
+ * their globs (brace alternations included) against the package.json
+ * directories present in `files`, and index each matched package's `name`,
+ * `exports`, `source`, `module`, and `main`.
+ *
+ * Returns `{ packages, warnings, failures }` where `packages` is a
+ * `Map<packageName, { dir, packageJsonPath, exports, source, module, main }>`.
+ * Duplicate package names keep the first declaration in `files` order so the
+ * index is deterministic.
+ *
+ * Read/parse failures are only reported for the root manifests and for member
+ * manifests selected by the include globs. A broken package.json elsewhere in
+ * the inventory is ignored: callers such as the incremental pipeline abort on
+ * any extraction failure, and an unrelated manifest must not be able to do so.
+ */
+async function loadWorkspacePackages(projectRoot, files) {
+  const packages = new Map();
+  const warnings = [];
+  const failures = [];
+  const rootCandidates = [];
+  const memberCandidates = [];
+  for (const f of files) {
+    const p = toPosix(f.path);
+    const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
+    if (base !== 'package.json') {
+      // pnpm only honors the workspace manifest at the workspace root. Nested
+      // pnpm-workspace.yaml files belong to standalone sub-installs (this repo
+      // ships one inside understand-anything-plugin/); their globs are relative
+      // to that directory and must not leak into root-level package discovery.
+      if (base !== 'pnpm-workspace.yaml' && base !== 'pnpm-workspace.yml') continue;
+      if (dirOf(p) !== '') continue;
+    }
+    const absPath = join(projectRoot, p);
+    if (!existsSync(absPath)) continue;
+    (dirOf(p) === '' ? rootCandidates : memberCandidates).push({ key: p, absPath });
+  }
+
+  const reads = await readFilesParallel(rootCandidates);
+  // Root workspace configuration is parsed before any member manifest: the
+  // include globs it declares decide which member manifest failures are
+  // actionable (see the matcher loop below).
+  const rootPnpmManifests = [];
+  let rootManifest = null;
+  for (const read of reads) {
+    const p = read.key;
+    const base = p.includes('/') ? p.slice(p.lastIndexOf('/') + 1) : p;
+    const isRootPackageJson = base === 'package.json' && dirOf(p) === '';
+    if (!isRootPackageJson) {
+      rootPnpmManifests.push(read);
+      continue;
+    }
+    if (read.err) {
+      failures.push({ path: p, stage: 'resolver-config-read', message: read.err.message });
+      warnings.push(
+        'Warning: extract-import-map: workspace package.json at ' + join(projectRoot, p) +
+        ' failed to read (' + read.err.message + ') — workspace imports may not resolve\n',
+      );
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(read.raw.replace(/^\uFEFF/, ''));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        rootManifest = parsed;
+      }
+    } catch (parseErr) {
+      failures.push({
+        path: p,
+        stage: 'resolver-config-parse',
+        message: parseErr.message,
+      });
+      warnings.push(
+        'Warning: extract-import-map: workspace package.json at ' + join(projectRoot, p) +
+        ' failed to parse (' + parseErr.message + ') — workspace imports may not resolve\n',
+      );
+    }
+  }
+
+  // Root workspace globs. The root manifest is the project-root package.json;
+  // a scan rooted at a subdirectory cannot see globs declared above it, so
+  // only the root file is consulted (npm/yarn workspace semantics).
+  const npmGlobs = [];
+  if (rootManifest) {
+    const workspaces = rootManifest.workspaces;
+    if (Array.isArray(workspaces)) {
+      for (const glob of workspaces) {
+        if (typeof glob === 'string' && glob.length > 0) npmGlobs.push(glob);
+      }
+    } else if (
+      workspaces && typeof workspaces === 'object' &&
+      Array.isArray(workspaces.packages)
+    ) {
+      for (const glob of workspaces.packages) {
+        if (typeof glob === 'string' && glob.length > 0) npmGlobs.push(glob);
+      }
+    } else if (workspaces !== undefined) {
+      warnings.push(
+        'Warning: extract-import-map: package.json at ' + join(projectRoot, 'package.json') +
+        ' has an unsupported "workspaces" value — npm/yarn workspace globs will not be applied\n',
+      );
+    }
+  }
+
+  const npmPatterns = getNpmWorkspacePatterns(npmGlobs);
+
+  // A repo can carry both formats. Resolve each manager's globs separately,
+  // then index the union so an ignore in one format does not erase the other
+  // manager's members. Root manifests are always reported on read/parse error.
+  const pnpmPatterns = { includes: [], excludes: [] };
+  let pnpmWorkspaceDetected = false;
+  for (const manifest of rootPnpmManifests) {
+    if (manifest.err) {
+      failures.push({
+        path: manifest.key,
+        stage: 'resolver-config-read',
+        message: manifest.err.message,
+      });
+      warnings.push(
+        'Warning: extract-import-map: workspace manifest at ' + join(projectRoot, manifest.key) +
+        ' failed to read (' + manifest.err.message + ') — workspace imports may not resolve\n',
+      );
+      continue;
+    }
+    const globs = parsePnpmWorkspaceGlobs(manifest.raw);
+    if (globs === null) {
+      failures.push({
+        path: manifest.key,
+        stage: 'resolver-config-parse',
+        message: 'unsupported packages shape',
+      });
+      warnings.push(
+        'Warning: extract-import-map: pnpm workspace manifest at ' +
+        join(projectRoot, manifest.key) + ' failed to parse — pnpm workspace globs ' +
+        'will not be applied\n',
+      );
+      continue;
+    }
+    for (const glob of globs) {
+      if (glob.startsWith('!')) pnpmPatterns.excludes.push(glob.slice(1));
+      else pnpmPatterns.includes.push(glob);
+    }
+    pnpmWorkspaceDetected = true;
+  }
+
+  // pnpm lists the root project in `pnpm ls -r`, so a named root package is
+  // importable by children. Index it last to keep member-first duplicate order.
+  const addPnpmRootPackage = () => {
+    const name = rootManifest && typeof rootManifest.name === 'string' ? rootManifest.name : '';
+    if (!pnpmWorkspaceDetected || name.length === 0 || packages.has(name)) return;
+    packages.set(name, {
+      dir: '',
+      packageJsonPath: 'package.json',
+      exports: rootManifest.exports,
+      source: typeof rootManifest.source === 'string' ? rootManifest.source : undefined,
+      module: typeof rootManifest.module === 'string' ? rootManifest.module : undefined,
+      main: typeof rootManifest.main === 'string' ? rootManifest.main : undefined,
+    });
+  };
+
+  if (npmPatterns.includes.length === 0 && pnpmPatterns.includes.length === 0) {
+    addPnpmRootPackage();
+    return { packages, warnings, failures };
+  }
+
+  const selected = memberCandidates.filter(member => {
+    const dir = dirOf(member.key);
+    return selectsWorkspace(dir, npmPatterns) || selectsWorkspace(dir, pnpmPatterns);
+  });
+  const memberManifests = [];
+  for (let i = 0; i < selected.length; i += 24) {
+    memberManifests.push(...await readFilesParallel(selected.slice(i, i + 24)));
+  }
+  for (const member of memberManifests) {
+    const dir = dirOf(member.key);
+    if (member.err) {
+      failures.push({
+        path: member.key,
+        stage: 'resolver-config-read',
+        message: member.err.message,
+      });
+      warnings.push(
+        'Warning: extract-import-map: workspace package.json at ' + join(projectRoot, member.key) +
+        ' failed to read (' + member.err.message + ') — workspace imports may not resolve\n',
+      );
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(member.raw.replace(/^\uFEFF/, ''));
+    } catch (parseErr) {
+      failures.push({
+        path: member.key,
+        stage: 'resolver-config-parse',
+        message: parseErr.message,
+      });
+      warnings.push(
+        'Warning: extract-import-map: workspace package.json at ' + join(projectRoot, member.key) +
+        ' failed to parse (' + parseErr.message + ') — workspace imports may not resolve\n',
+      );
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    let name = typeof parsed.name === 'string' ? parsed.name : '';
+    if (!name && selectsWorkspace(dir, npmPatterns)) {
+      const parent = posix.basename(posix.dirname(dir));
+      const base = posix.basename(dir);
+      name = parent.startsWith('@') ? parent + '/' + base : base;
+    }
+    if (!name || packages.has(name)) continue;
+    packages.set(name, {
+      dir,
+      packageJsonPath: member.key,
+      exports: parsed.exports,
+      source: typeof parsed.source === 'string' ? parsed.source : undefined,
+      module: typeof parsed.module === 'string' ? parsed.module : undefined,
+      main: typeof parsed.main === 'string' ? parsed.main : undefined,
+    });
+  }
+
+  addPnpmRootPackage();
+
+  return { packages, warnings, failures };
+}
+
 /**
  * Walk up from `startDir` (project-relative POSIX, '' for project root)
  * and return the DEEPEST ancestor directory that exists as a key in
@@ -504,6 +777,11 @@ function findNearestConfigDir(startDir, configMap) {
  *  - goModules: Map<dir, moduleName> from every go.mod in `files[]`.
  *  - phpAutoloads: Map<dir, autoloadMap> from every composer.json in
  *    `files[]`. Resolved paths are anchored at the composer's directory.
+ *  - workspacePackages: Map<packageName, { dir, packageJsonPath, exports,
+ *    source, module, main }> from the npm/yarn/pnpm workspace manifests in
+ *    `files[]`. Bare specifiers matching a workspace package name resolve to
+ *    that package's source entry / `exports` subpath instead of being
+ *    treated as external (#589).
  *  - goFilesByDir: Map<dir, string[]> of .go files per directory (built
  *    once so Go's package-level import dispatch doesn't re-scan the file
  *    set per import).
@@ -522,23 +800,37 @@ async function buildResolutionContext(projectRoot, files) {
   // them to stderr inline. If a loader streamed warnings directly during
   // the concurrent passes, lines from independent loader families could
   // interleave based on I/O timing — that would break the pre-PR
-  // deterministic order (ts → go → php → swift) and make stderr-diff verification
-  // flaky. Drain the buffers in canonical order *after* Promise.all, so
-  // a fixture with `(malformed tsconfig.json, malformed composer.json)`
+  // deterministic order (ts → go → php → swift → workspace) and make stderr-diff
+  // verification flaky. Drain the buffers in canonical order *after* Promise.all,
+  // so a fixture with `(malformed tsconfig.json, malformed composer.json)`
   // always emits `tsconfig…\ncomposer…\n`, never the reverse.
-  const [tsResult, goResult, phpResult, swiftResult] = await Promise.all([
+  const [tsResult, goResult, phpResult, swiftResult, workspaceResult] = await Promise.all([
     loadTsConfigs(projectRoot, files),
     loadGoModules(projectRoot, files),
     loadPhpAutoloads(projectRoot, files),
     loadSwiftPackageTargets(projectRoot, files),
+    loadWorkspacePackages(projectRoot, files),
   ]);
   for (const w of tsResult.warnings) process.stderr.write(w);
   for (const w of goResult.warnings) process.stderr.write(w);
   for (const w of phpResult.warnings) process.stderr.write(w);
   for (const w of swiftResult.warnings) process.stderr.write(w);
+  for (const w of workspaceResult.warnings) process.stderr.write(w);
   const tsConfigs = tsResult.configs;
   const goModules = goResult.modules;
   const phpAutoloads = phpResult.autoloads;
+  const workspacePackages = workspaceResult.packages;
+  const typeScriptModuleFormats = new Map();
+  const packageJsonCache = typescript.createModuleResolutionCache(projectRoot, path => path).getPackageJsonInfoCache();
+  for (const file of files) {
+    if (file.fileCategory !== 'code' || !/[.][cm]?tsx?$/i.test(file.path)) continue;
+    const configDir = findNearestConfigDir(dirOf(toPosix(file.path)), tsConfigs);
+    const config = tsConfigs.get(configDir);
+    if (!/^node(?:16|18|20|next)$/.test(config?.moduleKind ?? '')) continue;
+    typeScriptModuleFormats.set(file.path, typescript.getImpliedNodeFormatForFile(
+      resolve(projectRoot, file.path), packageJsonCache, typescript.sys, { module: typescript.ModuleKind.NodeNext },
+    ));
+  }
 
   // Index .go files by their parent directory so the Go resolver can
   // expand a package-level import to all member .go files in O(1).
@@ -568,6 +860,7 @@ async function buildResolutionContext(projectRoot, files) {
     projectRoot,
     fileSet,
     tsConfigs,
+    typeScriptModuleFormats,
     goModules,
     goFilesByDir,
     javaIndex,
@@ -581,8 +874,10 @@ async function buildResolutionContext(projectRoot, files) {
       ...goResult.failures,
       ...phpResult.failures,
       ...swiftResult.failures,
+      ...workspaceResult.failures,
     ],
     phpAutoloads,
+    workspacePackages,
     // Dedupe Sets for one-time-per-file warnings. Keyed by importer file
     // path. Mutated by resolvers.
     _warnedNoRustCrateRoot: new Set(),
@@ -665,16 +960,286 @@ function probeWithExtensions(basePath, fileSet) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Workspace package resolver (npm / yarn / pnpm workspaces)
+//
+// Workspace monorepos import sibling packages by package name (`@acme/shared`)
+// instead of by relative path. Those specifiers are not external — they point
+// at another scanned directory — but `node_modules` symlinks are install
+// artifacts and can never be probed here, so the mapping comes from the
+// workspace manifests indexed in `ctx.workspacePackages` (#589).
+//
+// Entry-point order deliberately prefers SOURCE over build output: `main`
+// usually points into gitignored `dist/`, which the scan never contains, so
+// resolving there would create a dangling edge. `probeWithExtensions()` is the
+// final gate in every branch — a candidate missing from the scanned file set
+// resolves to null and falls through to the next candidate.
+// ---------------------------------------------------------------------------
+
+// Condition keys honored inside `exports` objects. Node evaluates the keys of
+// a condition object in the order the manifest declares them, not by a global
+// ranking: `{ "node": ..., "import": ... }` selects the node target while
+// `{ "import": ..., "node": ... }` selects the import one. `runtime` holds the
+// conditions Node itself matches for each consumer; `module`/`types` are
+// non-runtime fallbacks probed only when no runtime key matched. `source` is
+// a bundler convention that the scan deliberately prefers over build output
+// and is handled separately in `workspaceExportTargets`.
+//
+// ESM imports and CommonJS `require()` resolve through different runtime
+// sets: a dual package can point them at different builds.
+const WORKSPACE_NODE_CONDITIONS = ['node', 'node-addons', 'default'];
+// Older Node 22 releases (or Node with require(esm) disabled) do not
+// activate module-sync, even for imports.
+if (process.features.require_module) WORKSPACE_NODE_CONDITIONS.push('module-sync');
+const WORKSPACE_IMPORT_CONDITIONS = {
+  runtime: new Set(['import', ...WORKSPACE_NODE_CONDITIONS]),
+  fallback: new Set(['module', 'types']),
+};
+const WORKSPACE_REQUIRE_CONDITIONS = {
+  runtime: new Set(['require', ...WORKSPACE_NODE_CONDITIONS]),
+  fallback: new Set(['module', 'types']),
+};
+
+/**
+ * Flatten an `exports` target (string | condition object | array) into the
+ * candidate strings to probe, in the order the manifest declares them.
+ * Unknown conditions are ignored. `source` (bundler convention) is kept ahead
+ * of runtime conditions, runtime keys follow manifest order, and non-runtime
+ * fallbacks (`module`, `types`) are appended last. Nested condition objects are
+ * flattened recursively so `{ "import": { "types": ..., "default": ... } }`
+ * works.
+ */
+function workspaceExportTargets(value, conditions) {
+  const runtime = [];
+  const fallback = [];
+  function visit(target, fallbackOnly = false) {
+    if (target === null) return true;
+    if (typeof target === 'string') {
+      (fallbackOnly ? fallback : runtime).push(target);
+      return;
+    }
+    if (Array.isArray(target)) {
+      const before = runtime.length + fallback.length;
+      let blocked = target.length === 0;
+      for (const entry of target) blocked = visit(entry, fallbackOnly) || blocked;
+      return blocked && runtime.length + fallback.length === before;
+    }
+    if (!target || typeof target !== 'object') return;
+    const keys = Object.keys(target);
+    if (keys.includes('source') && visit(target.source, fallbackOnly)) return true;
+    for (const key of keys) {
+      if (conditions.runtime.has(key) && visit(target[key], fallbackOnly)) return true;
+    }
+    for (const key of keys) {
+      if (conditions.fallback.has(key)) visit(target[key], true);
+    }
+  }
+  const blocked = visit(value);
+  if (blocked && runtime.length === 0) return [];
+  return [...runtime, ...fallback];
+}
+
+/** Whether a candidate stays inside a package directory ('' = pnpm workspace root). */
+function isWorkspaceTargetContained(dir, candidate) {
+  if (dir === '') return candidate !== '..' && !candidate.startsWith('../') && !candidate.startsWith('/');
+  return candidate.startsWith(dir + '/');
+}
+
+/**
+ * Probe one package-relative target string against the scanned file set.
+ * Returns null when the target escapes the package directory or is not a
+ * scanned file (e.g. `main: "dist/index.js"` in a build-output-only tree).
+ */
+function probeWorkspaceTarget(dir, target, ctx, legacyEntry = false) {
+  if (typeof target !== 'string' || target.length === 0) return null;
+  const candidate = posix.normalize(posix.join(dir, target));
+  const probe = legacyEntry ? candidate.replace(/\/+$/, '') : candidate;
+  // A legacy entry can point to the package root. Probe its index directly
+  // so a sibling file named after the directory cannot become the entry.
+  if (legacyEntry && probe === (dir || '.')) {
+    return probeWithExtensions(posix.join(dir, 'index'), ctx.fileSet);
+  }
+  // Ordinary exports and entry targets still have to stay inside the package.
+  if (!isWorkspaceTargetContained(dir, candidate)) return null;
+  return probeWithExtensions(probe, ctx.fileSet);
+}
+
+/**
+ * Return the candidate targets for a package's ROOT export.
+ *
+ * Node's `exports` field has three root-export grammars:
+ *   - A subpath map: every key starts with "." (".", "./sub", ...); the
+ *     package root is the "." entry.
+ *   - A top-level condition object: no subpath keys at all, e.g.
+ *     `{ "import": "./src/public.ts", "default": "./dist/index.js" }`. The
+ *     whole object describes the root export.
+ *   - An array of target strings (or nested condition objects): a fallback
+ *     list for the root export.
+ * A plain string is shorthand for the single root target. Returns [] when the
+ * package declares no resolvable root export, leaving the caller's
+ * `source`/`module`/`main`/conventional fallbacks in charge.
+ */
+function workspaceRootExportTargets(exports, conditions) {
+  if (typeof exports === 'string') return [exports];
+  if (Array.isArray(exports)) return workspaceExportTargets(exports, conditions);
+  if (!exports || typeof exports !== 'object') return [];
+  if (Object.prototype.hasOwnProperty.call(exports, '.')) {
+    return workspaceExportTargets(exports['.'], conditions);
+  }
+  const keys = Object.keys(exports);
+  if (keys.length === 0 || keys.some(key => key.startsWith('.'))) return [];
+  return workspaceExportTargets(exports, conditions);
+}
+
+/**
+ * Resolve the package-root specifier (`@acme/shared`) to a source file.
+ * Order: root `exports` (see `workspaceRootExportTargets`) →
+ * `package.json#source/module/main` → conventional `src/index` / `index`,
+ * each probed against the scanned inventory. `isRequire` selects the
+ * CommonJS condition family inside `exports` and the CommonJS metadata entry
+ * in the legacy fallback: `module` is the ESM entry, `main` the CommonJS one.
+ */
+function resolveWorkspaceEntry(pkg, ctx, isRequire, conditions) {
+  const rootTargets = workspaceRootExportTargets(pkg.exports, conditions);
+  if (pkg.exports != null && rootTargets.length === 0) return null;
+  for (const target of rootTargets) {
+    const probed = probeWorkspaceTarget(pkg.dir, target, ctx);
+    if (probed) return probed;
+  }
+  const entryFields = isRequire ? ['source', 'main', 'module'] : ['source', 'module', 'main'];
+  for (const field of entryFields) {
+    const probed = probeWorkspaceTarget(pkg.dir, pkg[field], ctx, true);
+    if (probed) return probed;
+  }
+  for (const fallback of ['src/index', 'index']) {
+    const probed = probeWithExtensions(posix.join(pkg.dir, fallback), ctx.fileSet);
+    if (probed) return probed;
+  }
+  return null;
+}
+
+/**
+ * Split a bare specifier into its package name and subpath. Scoped packages
+ * consume two segments (`@acme/shared/utils` → name `@acme/shared`, subpath
+ * `utils`); unscoped packages consume one (`utils/x` → name `utils`, subpath
+ * `x`). Returns null for malformed scoped specifiers.
+ */
+function splitWorkspaceSpecifier(specifier) {
+  const parts = specifier.split('/');
+  if (specifier.startsWith('@')) {
+    if (parts.length < 2 || parts[1].length === 0) return null;
+    return { name: parts[0] + '/' + parts[1], subpath: parts.slice(2).join('/') };
+  }
+  return { name: parts[0], subpath: parts.slice(1).join('/') };
+}
+
+/**
+ * Whether a bare specifier is a Node.js builtin module (or a builtin subpath
+ * such as `util/types`). Builtins always win over `node_modules` in Node's
+ * algorithm, so a workspace package that happens to share a builtin's name
+ * (e.g. a local `util` package) must never capture `import util from 'util'`.
+ */
+function isNodeBuiltinSpecifier(specifier) {
+  return specifier.startsWith('node:') || isBuiltin(specifier);
+}
+
+/** The exact key wins; wildcard ties prefer the longer prefix, then the longer key. */
+function matchWorkspaceSubpathExport(exports, key) {
+  if (Object.prototype.hasOwnProperty.call(exports, key)) {
+    return { value: exports[key], capture: null };
+  }
+  let best = null;
+  for (const pattern of Object.keys(exports)) {
+    const star = pattern.indexOf('*');
+    if (!pattern.startsWith('./') || star < 0 || star !== pattern.lastIndexOf('*')) continue;
+    const prefix = pattern.slice(0, star);
+    const suffix = pattern.slice(star + 1);
+    if (!key.startsWith(prefix) || !key.endsWith(suffix)
+      || key.length <= prefix.length + suffix.length) continue;
+    if (best && (star < best.star || (star === best.star && pattern.length <= best.length))) continue;
+    best = { star, length: pattern.length, value: exports[pattern],
+      capture: key.slice(star, key.length - suffix.length) };
+  }
+  return best;
+}
+
+/**
+ * Resolve a bare specifier against the workspace package index. Returns the
+ * resolved project-relative path, or null when the specifier is external or
+ * the workspace target is not in the scanned file set.
+ *
+ * Deep imports consult the matched package's `exports` map first — a subpath
+ * can point anywhere inside the package, so joining the subpath onto the
+ * package directory would miss targets like `./sub: ./src/features/sub.ts` —
+ * then fall back to `dir/<subpath>` and `dir/src/<subpath>` probes.
+ * `isRequire` selects the CommonJS condition family for require() sources.
+ */
+function resolveWorkspaceImport(specifier, ctx, isRequire = false, config) {
+  const baseConditions = isRequire ? WORKSPACE_REQUIRE_CONDITIONS : WORKSPACE_IMPORT_CONDITIONS;
+  const conditions = {
+    runtime: new Set([
+      ...(config?.moduleResolution === typescript.ModuleResolutionKind.Bundler
+        ? [isRequire ? 'require' : 'import', 'default'] : baseConditions.runtime),
+      ...(config?.customConditions ?? []),
+    ]),
+    fallback: baseConditions.fallback,
+  };
+  if (!ctx.workspacePackages || ctx.workspacePackages.size === 0) return null;
+  // Builtins are external even when a workspace package has the same name.
+  if (isNodeBuiltinSpecifier(specifier)) return null;
+  const directoryOnly = specifier.endsWith('/');
+  if (directoryOnly && !isRequire) return null;
+  const split = splitWorkspaceSpecifier(directoryOnly ? specifier.replace(/\/+$/, '') : specifier);
+  if (!split) return null;
+  const pkg = ctx.workspacePackages.get(split.name);
+  if (!pkg || (directoryOnly && pkg.exports != null)) return null;
+  if (split.subpath === '') return resolveWorkspaceEntry(pkg, ctx, isRequire, conditions);
+
+  if (pkg.exports && typeof pkg.exports === 'object' && !Array.isArray(pkg.exports)) {
+    const key = './' + split.subpath;
+    const match = matchWorkspaceSubpathExport(pkg.exports, key);
+    if (!match || match.value === null) return null;
+    if (match) {
+      const targets = workspaceExportTargets(match.value, conditions);
+      if (targets.length === 0) return null;
+      for (const target of targets) {
+        const expanded = match.capture === null ? target : target.replaceAll('*', () => match.capture);
+        const probed = probeWorkspaceTarget(pkg.dir, expanded, ctx);
+        if (probed) return probed;
+      }
+    }
+  } else if (pkg.exports != null) {
+    return null;
+  }
+
+  for (const base of [
+    posix.join(pkg.dir, split.subpath),
+    posix.join(pkg.dir, 'src', split.subpath),
+  ]) {
+    const normalized = posix.normalize(base);
+    // Defensive: a subpath containing `..` must not escape the package.
+    if (!isWorkspaceTargetContained(pkg.dir, normalized)) continue;
+    const target = directoryOnly ? posix.join(normalized, 'index') : normalized;
+    const probed = probeWithExtensions(target, ctx.fileSet);
+    if (probed) return probed;
+  }
+  return null;
+}
+
 /**
  * Resolve a TypeScript / JavaScript import. Returns project-relative resolved
  * path or null. External packages return null.
+ *
+ * `isRequire` marks specifiers recovered from CommonJS `require()` calls so
+ * workspace package `exports` resolution honors the `require` condition family
+ * instead of the ESM `import` one.
  *
  * Path-alias resolution walks up from the importer's directory to find the
  * nearest enclosing tsconfig.json (monorepo-friendly). `baseUrl`-relative
  * targets are anchored at THAT tsconfig's directory, matching the way the
  * TypeScript compiler resolves nested project configs.
  */
-export function resolveTsJsImport(rawImport, file, ctx) {
+export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDynamic = false) {
   if (!rawImport || typeof rawImport !== 'string') return null;
   const src = rawImport.trim();
   if (!src) return null;
@@ -693,8 +1258,8 @@ export function resolveTsJsImport(rawImport, file, ctx) {
   // Without the walk-up, a root tsconfig would either swallow aliases that
   // belong to a sub-package or fail to apply sub-package-defined aliases.
   const tsConfigDir = findNearestConfigDir(importerDir, ctx.tsConfigs);
-  if (tsConfigDir !== undefined) {
-    const tsConfig = ctx.tsConfigs.get(tsConfigDir);
+  const tsConfig = tsConfigDir === undefined ? undefined : ctx.tsConfigs.get(tsConfigDir);
+  if (tsConfig) {
     const { paths, pathsBase } = tsConfig;
     if (paths && paths.size > 0) {
       const aliases = [...paths].filter(([alias]) => matchTsAlias(alias, src) !== null)
@@ -720,6 +1285,15 @@ export function resolveTsJsImport(rawImport, file, ctx) {
       }
     }
   }
+
+  // Workspace monorepo packages: a bare specifier is not external when the
+  // root manifest declares it as a workspace member. Consult the workspace
+  // index before giving up; non-workspace bare specifiers still return null.
+  const commonJsTs = (!isDynamic && /[.]cts$/i.test(file.path))
+    || (/[.][cm]?tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs')
+    || (!isDynamic && ctx.typeScriptModuleFormats.get(file.path) === typescript.ModuleKind.CommonJS);
+  const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire || commonJsTs, tsConfig);
+  if (workspaceResolved) return workspaceResolved;
 
   // Bare specifier with no leading `./`, no alias match -> external package.
   return null;
@@ -2094,7 +2668,7 @@ function resolveImport(imp, file, ctx) {
   const lang = file.language;
   const src = imp.source;
   if (TS_JS_LANGS.has(lang)) {
-    const out = resolveTsJsImport(src, file, ctx);
+    const out = resolveTsJsImport(src, file, ctx, imp.isRequire === true, imp.isDynamic === true);
     return out ? [out] : [];
   }
   if (lang === 'python') {
@@ -2295,10 +2869,8 @@ async function main() {
               }
             }
           }
-          // Supplemental pass for sources tree-sitter doesn't capture (e.g.
-          // CJS require() calls, Kotlin imports). Dedup via the same set.
           for (const extra of extractExtraImportSources(file, content)) {
-            const outs = resolveImport({ source: extra, specifiers: [] }, file, ctx);
+            const outs = resolveImport({ source: extra, specifiers: [], isRequire: TS_JS_LANGS.has(file.language) }, file, ctx);
             for (const out of outs) {
               if (out && ctx.fileSet.has(out)) {
                 resolvedSet.add(out);

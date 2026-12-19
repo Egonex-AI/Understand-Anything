@@ -53,6 +53,7 @@
     "jsonc-parser": "^3.3.1",
     "json5": "^2.2.3",
     "minisearch": "^7.2.0",
+    "minimatch": "^11.0.19",
     "tree-sitter-bash": "^0.25.1",
     "tree-sitter-c-sharp": "^0.23.1",
     "tree-sitter-cpp": "^0.23.4",

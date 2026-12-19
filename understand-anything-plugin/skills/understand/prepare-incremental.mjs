@@ -104,8 +104,9 @@ function isImportResolverConfig(path) {
     || name.endsWith('.cs')
     || name.endsWith('.csproj')
     || name === 'go.mod'
-    || name === 'composer.json'
-    || name === 'Package.swift';
+    || name === 'Package.swift'
+    || name === 'pnpm-workspace.yaml'
+    || name === 'pnpm-workspace.yml';
 }
 
 function readJson(path, fallback = null) {
