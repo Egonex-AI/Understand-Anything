@@ -102,6 +102,9 @@ export const NON_DESIGN_NODE_TYPE_ALIASES: Record<string, string> = {
   page: "article",
 };
 
+/** Aliases that are the converse of their canonical type, so endpoints swap. */
+const CONVERSE_EDGE_ALIASES = new Set(["documented_by"]);
+
 // Aliases that LLMs commonly generate instead of canonical edge types
 export const EDGE_TYPE_ALIASES: Record<string, string> = {
   extends: "inherits",
@@ -119,7 +122,7 @@ export const EDGE_TYPE_ALIASES: Record<string, string> = {
   subscribe: "subscribes",
   // Non-code aliases
   describes: "documents",
-  documented_by: "documents",
+  documented_by: "documents", // converse: normalizeGraph swaps source/target
   creates: "provisions",
   exposes: "serves",
   listens: "serves",
@@ -560,7 +563,12 @@ export function normalizeGraph(data: unknown): unknown {
         typeof edge.type === "string" &&
         edge.type in edgeAliases
       ) {
-        return { ...edge, type: edgeAliases[edge.type] };
+        const aliased: Record<string, unknown> = { ...edge, type: edgeAliases[edge.type] };
+        if (CONVERSE_EDGE_ALIASES.has(edge.type)) {
+          aliased.source = edge.target;
+          aliased.target = edge.source;
+        }
+        return aliased;
       }
       return edge;
     });
